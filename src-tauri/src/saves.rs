@@ -18,7 +18,7 @@
 //! - The bytes go to an exclusively created temporary file in the destination
 //!   folder. Save a Copy requires a free name, and in-place Save requires
 //!   the original file. After the move the file identity is checked and the
-//!   folder flushed.
+//!   folder flushed. An in-place Save keeps the displaced file beside it.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::{File, OpenOptions};
@@ -513,7 +513,7 @@ fn exchange(from: &Path, to: &Path) -> io::Result<()> {
     if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
-// Keep the displaced file until we know which workbook the operation replaced.
+// Exchange the paths so the original inode remains available for recovery.
 #[cfg(unix)]
 fn displace(from: &Path, to: &Path) -> Result<PathBuf, WriteError> {
     exchange(from, to).map_err(WriteError::NotSaved)?;
@@ -523,9 +523,10 @@ fn displace(from: &Path, to: &Path) -> Result<PathBuf, WriteError> {
 #[cfg(windows)]
 fn displace(from: &Path, to: &Path) -> Result<PathBuf, WriteError> {
     let mut backup = from.as_os_str().to_os_string();
-    backup.push(".previous");
+    backup.push(".previous.xlsx");
     let backup = PathBuf::from(backup);
     let (from, to_wide, backup_wide) = (wide_path(from), wide_path(to), wide_path(&backup));
+    // ReplaceFileW merges the original's DACL and named streams with flags 0.
     // SAFETY: the paths remain NUL-terminated and valid throughout the call.
     let replaced = unsafe {
         ReplaceFileW(to_wide.as_ptr(), from.as_ptr(), backup_wide.as_ptr(), 0, std::ptr::null(), std::ptr::null())
@@ -548,28 +549,99 @@ fn recovery_error(path: &Path, error: impl std::fmt::Display) -> WriteError {
     )))
 }
 
-fn replace_opened(temporary: &Path, opened: &OpenedXlsx, candidate: &FileStamp) -> Result<(), WriteError> {
-    let displaced = displace(temporary, &opened.path)?;
-    if FileStamp::at(&displaced).is_ok_and(|stamp| stamp == opened.stamp) {
-        return std::fs::remove_file(&displaced).map_err(WriteError::Unconfirmed);
+fn finish_opened_replacement(
+    displaced: &Path,
+    opened: &OpenedXlsx,
+    candidate: &FileStamp,
+    after_displaced_check: impl FnOnce(&Path),
+) -> Result<(), WriteError> {
+    if FileStamp::at(displaced).is_ok_and(|stamp| stamp == opened.stamp) {
+        after_displaced_check(displaced);
+        // Another process can still write through an open descriptor. Keep
+        // the inode linked even after a successful stamp check.
+        return Ok(());
     }
     let changed = "the original workbook changed while it was being saved";
     if !FileStamp::at(&opened.path).is_ok_and(|stamp| stamp == *candidate) {
-        return Err(recovery_error(&displaced, changed));
+        return Err(recovery_error(displaced, changed));
     }
     // If another writer wins during restoration, the exchange keeps its
-    // version too. Only discard the candidate we wrote ourselves.
-    let restored = displace(&displaced, &opened.path)
-        .map_err(|error| recovery_error(&displaced, error))?;
+    // version too. Keep the displaced inode during rollback as well.
+    let restored = displace(displaced, &opened.path)
+        .map_err(|error| recovery_error(displaced, error))?;
     if !FileStamp::at(&restored).is_ok_and(|stamp| stamp == *candidate) {
         return Err(recovery_error(&restored, changed));
     }
-    std::fs::remove_file(&restored).map_err(WriteError::Unconfirmed)?;
     Err(WriteError::NotSaved(io::Error::other(changed)))
+}
+
+#[cfg(target_os = "linux")]
+fn copy_linux_xattrs(original: &File, output: &File) -> io::Result<()> {
+    // Linux caps both the name list and each individual value at 64 KiB.
+    const XATTR_LIMIT: usize = 64 * 1024;
+    let (original, output) = (original.as_raw_fd(), output.as_raw_fd());
+    let mut names = vec![0u8; XATTR_LIMIT];
+    // SAFETY: the descriptor is open and names is writable for its full length.
+    let size = unsafe { libc::flistxattr(original, names.as_mut_ptr().cast(), names.len()) };
+    if size < 0 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::ENOTSUP) {
+            return Ok(());
+        }
+        return Err(error);
+    }
+    let acl = c"system.posix_acl_access";
+    let mut has_acl = false;
+    let mut value = vec![0u8; XATTR_LIMIT];
+    let mut existing = vec![0u8; XATTR_LIMIT];
+    for name in names[..size as usize].split_inclusive(|byte| *byte == 0) {
+        let name = std::ffi::CStr::from_bytes_with_nul(name)
+            .expect("Linux xattr name is NUL-terminated");
+        has_acl |= name == acl;
+        // SAFETY: the descriptor, NUL-terminated name and buffer are valid.
+        let size = unsafe {
+            libc::fgetxattr(original, name.as_ptr(), value.as_mut_ptr().cast(), value.len())
+        };
+        if size < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let value = &value[..size as usize];
+        // A newly created file can already have the same security label.
+        // SAFETY: the descriptor, NUL-terminated name and buffer are valid.
+        let current_size = unsafe {
+            libc::fgetxattr(output, name.as_ptr(), existing.as_mut_ptr().cast(), existing.len())
+        };
+        if current_size < 0 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::ENODATA) {
+                return Err(error);
+            }
+        }
+        if current_size == size && &existing[..value.len()] == value {
+            continue;
+        }
+        // SAFETY: the descriptor, NUL-terminated name and value are valid.
+        if unsafe { libc::fsetxattr(output, name.as_ptr(), value.as_ptr().cast(), value.len(), 0) }
+            != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    // Creating the temporary file can inherit an ACL from the parent directory.
+    // SAFETY: the descriptor is open and acl is NUL-terminated.
+    if !has_acl && unsafe { libc::fremovexattr(output, acl.as_ptr()) } != 0 {
+        let error = io::Error::last_os_error();
+        if !matches!(error.raw_os_error(), Some(libc::ENODATA | libc::ENOTSUP)) {
+            return Err(error);
+        }
+    }
+    Ok(())
 }
 
 fn copy_opened_metadata(original: &File, output: &File) -> io::Result<()> {
     output.set_permissions(original.metadata()?.permissions())?;
+    #[cfg(target_os = "linux")]
+    copy_linux_xattrs(original, output)?;
     #[cfg(target_os = "macos")]
     {
         // SAFETY: both descriptors remain open, and no copyfile state is used.
@@ -632,8 +704,13 @@ fn write_at(bytes: &[u8], destination: &Path, opened: Option<&OpenedXlsx>) -> Re
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.subsec_nanos());
+    let extension = if cfg!(unix) && opened.is_some() {
+        "previous.xlsx"
+    } else {
+        "tmp"
+    };
     let temporary = folder.join(format!(
-        ".tachiko-save-{}-{nanos}-{}.tmp",
+        ".tachiko-save-{}-{nanos}-{}.{extension}",
         std::process::id(),
         UNIQUE.fetch_add(1, Ordering::SeqCst)
     ));
@@ -669,17 +746,24 @@ fn write_at(bytes: &[u8], destination: &Path, opened: Option<&OpenedXlsx>) -> Re
             if candidate.id != ours {
                 return Err(not_saved(io::Error::other("the temporary file was replaced by another program")));
             }
-            return replace_opened(&temporary, opened, &candidate);
+            return displace(&temporary, &opened.path)
+                .map(|displaced| Some((opened, candidate, displaced)));
         }
         rename_new(&temporary, destination).map_err(|error| {
             if error.kind() == io::ErrorKind::AlreadyExists { WriteError::Exists } else { not_saved(error) }
-        })
+        }).map(|()| None)
     });
-    if let Err(error) = placement {
-        if !matches!(error, WriteError::Unconfirmed(_)) && still_ours(&temporary) {
-            let _ = std::fs::remove_file(&temporary);
+    match placement {
+        Ok(Some((opened, candidate, displaced))) => {
+            finish_opened_replacement(&displaced, opened, &candidate, |_| {})?;
         }
-        return Err(error);
+        Ok(None) => {}
+        Err(error) => {
+            if !matches!(error, WriteError::Unconfirmed(_)) && still_ours(&temporary) {
+                let _ = std::fs::remove_file(&temporary);
+            }
+            return Err(error);
+        }
     }
     let unconfirmed = WriteError::Unconfirmed;
     if !still_ours(destination) {
@@ -741,8 +825,8 @@ mod tests {
     fn replacement_preserves_a_workbook_changed_after_the_original_check() {
         let dir = scratch("xlsx-race");
         let destination = dir.join("book.xlsx");
-        let temporary = dir.join(".candidate.tmp");
-        for replace_entry in [false, true] {
+        for (index, replace_entry) in [false, true].into_iter().enumerate() {
+            let temporary = dir.join(format!(".candidate-{index}.tmp"));
             std::fs::write(&destination, b"original").unwrap();
             let original = File::open(&destination).unwrap();
             let opened = OpenedXlsx::capture(&destination, &original).unwrap();
@@ -753,13 +837,80 @@ mod tests {
                 std::fs::remove_file(&destination).unwrap();
             }
             std::fs::write(&destination, b"newer data from another program").unwrap();
+            let displaced = displace(&temporary, &destination).unwrap();
             assert!(matches!(
-                replace_opened(&temporary, &opened, &candidate),
+                finish_opened_replacement(&displaced, &opened, &candidate, |_| {}),
                 Err(WriteError::NotSaved(_))
             ));
             assert_eq!(std::fs::read(&destination).unwrap(), b"newer data from another program");
-            assert_eq!(hidden_leftovers(&dir), 0);
+            assert_eq!(hidden_leftovers(&dir), index + 1);
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn write_after_displaced_check_remains_in_the_backup() {
+        let dir = scratch("xlsx-after-check");
+        let destination = dir.join("book.xlsx");
+        let temporary = dir.join(".candidate.tmp");
+        std::fs::write(&destination, b"original").unwrap();
+        let opened = OpenedXlsx::capture(&destination, &File::open(&destination).unwrap()).unwrap();
+        std::fs::write(&temporary, b"Sheet's export").unwrap();
+        let candidate = FileStamp::at(&temporary).unwrap();
+        let backup = displace(&temporary, &destination).unwrap();
+        finish_opened_replacement(&backup, &opened, &candidate, |displaced| {
+            std::fs::write(displaced, b"late external write").unwrap();
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"Sheet's export");
+        assert_eq!(std::fs::read(backup).unwrap(), b"late external write");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn in_place_save_preserves_linux_extended_attributes_and_acl() {
+        let dir = scratch("xlsx-linux-metadata");
+        let destination = dir.join("book.xlsx");
+        std::fs::write(&destination, b"original").unwrap();
+        let original = File::open(&destination).unwrap();
+        // Linux ACL xattr v2 with owner, a named user, group, mask and other.
+        let mut acl = 2u32.to_le_bytes().to_vec();
+        for (tag, permissions, id) in [
+            (1u16, 6u16, u32::MAX),
+            (2, 4, 65534),
+            (4, 4, u32::MAX),
+            (16, 4, u32::MAX),
+            (32, 0, u32::MAX),
+        ] {
+            acl.extend(tag.to_le_bytes());
+            acl.extend(permissions.to_le_bytes());
+            acl.extend(id.to_le_bytes());
+        }
+        let attributes = [
+            (c"user.tachikosheet.test", b"test\0tag".as_slice()),
+            (c"system.posix_acl_access", acl.as_slice()),
+        ];
+        for (name, value) in attributes {
+            // SAFETY: the descriptor, name, and value remain valid for the call.
+            let set = unsafe {
+                libc::fsetxattr(original.as_raw_fd(), name.as_ptr(), value.as_ptr().cast(), value.len(), 0)
+            };
+            assert_eq!(set, 0, "{name:?}: {}", io::Error::last_os_error());
+        }
+        let mut opened = OpenedXlsx::capture(&destination, &original).unwrap();
+        opened.write(b"Sheet's export").unwrap();
+        let saved = File::open(&destination).unwrap();
+        for (name, value) in attributes {
+            let mut actual = vec![0u8; value.len()];
+            // SAFETY: the descriptor, name, and output buffer remain valid for the call.
+            let read = unsafe {
+                libc::fgetxattr(saved.as_raw_fd(), name.as_ptr(), actual.as_mut_ptr().cast(), actual.len())
+            };
+            assert_eq!(read, value.len() as isize, "{name:?}: {}", io::Error::last_os_error());
+            assert_eq!(actual, value);
+        }
+        assert_eq!(std::fs::read(&destination).unwrap(), b"Sheet's export");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -794,7 +945,7 @@ mod tests {
         assert_eq!(tag.stdout, b"test tag\n");
         assert_eq!(acl(), original_acl);
         assert_eq!(std::fs::read(&destination).unwrap(), b"Sheet's export");
-        assert_eq!(hidden_leftovers(&dir), 0);
+        assert_eq!(hidden_leftovers(&dir), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
