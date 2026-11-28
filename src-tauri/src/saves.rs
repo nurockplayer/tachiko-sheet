@@ -25,7 +25,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::workbook_trash::move_to_trash;
+use crate::workbook_trash::{TRASH_NAME, move_to_trash};
 
 #[cfg(unix)]
 use std::ffi::CString;
@@ -45,7 +45,7 @@ use std::sync::{Mutex, MutexGuard};
 #[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
     MOVEFILE_WRITE_THROUGH, MoveFileExW, ReplaceFileW,
 };
 
@@ -76,6 +76,7 @@ struct State {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Published {
     Saved,
+    SavedWithNotice(String),
     /// Leaving was decided first, or the save belongs to an earlier page.
     Cancelled,
 }
@@ -223,13 +224,14 @@ impl Saves {
             if let Some(companion) = companion {
                 write_with_companion(&bytes, &companion, &destination)
             } else { write_new(&bytes, &destination) }
+            .map(|()| None)
         }).await
     }
 
     pub async fn publish_write(
         &self,
         epoch: u64,
-        write: impl FnOnce() -> Result<(), WriteError> + Send + 'static,
+        write: impl FnOnce() -> Result<Option<String>, WriteError> + Send + 'static,
     ) -> Result<Published, WriteError> {
         loop {
             let changed = self.changed.notified();
@@ -253,7 +255,7 @@ impl Saves {
                 )))
             });
         self.set(|state| state.writing -= 1);
-        written.map(|()| Published::Saved)
+        written.map(|notice| notice.map_or(Published::Saved, Published::SavedWithNotice))
     }
 }
 
@@ -499,9 +501,10 @@ impl OpenedXlsx {
         Ok(file)
     }
 
-    pub fn write(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-        self.stamp = write_at(bytes, &self.path, Some(self))?;
-        Ok(())
+    pub fn write(&mut self, bytes: &[u8]) -> Result<Option<String>, WriteError> {
+        let (stamp, notice) = write_at(bytes, &self.path, Some(self))?;
+        self.stamp = stamp;
+        Ok(notice)
     }
 }
 
@@ -558,19 +561,37 @@ fn finish_opened_replacement(
     displaced: &Path,
     opened: &OpenedXlsx,
     candidate: &FileStamp,
-    mut trash: impl FnMut(&Path) -> io::Result<()>,
-) -> Result<(), WriteError> {
-    let displaced_stamp = FileStamp::at(displaced).map_err(|error| recovery_error(displaced, error))?;
+    mut trash: impl FnMut(&Path) -> io::Result<std::ffi::OsString>,
+) -> Result<Option<String>, WriteError> {
+    // Keep the checked inode readable even when the Trash API gives no path.
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    options.read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    #[cfg(windows)]
+    options.access_mode(FILE_READ_ATTRIBUTES).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    let previous = options.open(displaced).map_err(|error| recovery_error(displaced, error))?;
+    let displaced_stamp = FileStamp::of(&previous).map_err(|error| recovery_error(displaced, error))?;
     let (reason, trash_failed) = if displaced_stamp == opened.stamp {
         // A late writer can still have this inode open. Trash moves it
         // without unlinking it or leaving the old contents beside the workbook.
         match trash(displaced) {
-            Ok(()) => return Ok(()),
+            Ok(name) => {
+                let name = name.to_string_lossy();
+                let after_trash = FileStamp::of(&previous).map_err(|error| {
+                    WriteError::Unconfirmed(io::Error::other(format!(
+                        "could not check the previous workbook “{name}” in the {TRASH_NAME} ({error})"
+                    )))
+                })?;
+                return Ok((after_trash != displaced_stamp).then(|| format!(
+                    "Another app changed the workbook during Save. Recover its version from the {TRASH_NAME} item “{name}”."
+                )));
+            }
             Err(error) => (error, true),
         }
     } else {
         (io::Error::other("the original workbook changed while it was being saved"), false)
     };
+    drop(previous);
     if !FileStamp::at(&opened.path).is_ok_and(|stamp| stamp == *candidate) {
         return Err(recovery_error(displaced, reason));
     }
@@ -694,7 +715,7 @@ pub fn write_new(bytes: &[u8], destination: &Path) -> Result<(), WriteError> {
     write_at(bytes, destination, None).map(|_| ())
 }
 
-fn write_at(bytes: &[u8], destination: &Path, opened: Option<&OpenedXlsx>) -> Result<FileStamp, WriteError> {
+fn write_at(bytes: &[u8], destination: &Path, opened: Option<&OpenedXlsx>) -> Result<(FileStamp, Option<String>), WriteError> {
     static UNIQUE: AtomicU64 = AtomicU64::new(0);
     let not_saved = WriteError::NotSaved;
     let folder = destination
@@ -768,18 +789,17 @@ fn write_at(bytes: &[u8], destination: &Path, opened: Option<&OpenedXlsx>) -> Re
             if error.kind() == io::ErrorKind::AlreadyExists { WriteError::Exists } else { not_saved(error) }
         }).map(|()| None)
     });
-    match placement {
-        Ok(Some((opened, candidate, displaced))) => {
-            finish_opened_replacement(&displaced, opened, &candidate, move_to_trash)?;
-        }
-        Ok(None) => {}
+    let notice = match placement {
+        Ok(Some((opened, candidate, displaced))) =>
+            finish_opened_replacement(&displaced, opened, &candidate, move_to_trash)?,
+        Ok(None) => None,
         Err(error) => {
             if !matches!(error, WriteError::Unconfirmed(_)) && still_ours(&temporary) {
                 let _ = std::fs::remove_file(&temporary);
             }
             return Err(error);
         }
-    }
+    };
     let unconfirmed = WriteError::Unconfirmed;
     if !still_ours(destination) {
         return Err(unconfirmed(io::Error::other(
@@ -805,7 +825,7 @@ fn write_at(bytes: &[u8], destination: &Path, opened: Option<&OpenedXlsx>) -> Re
             "another program changed the file while it was being saved",
         )));
     }
-    Ok(installed)
+    Ok((installed, notice))
 }
 
 #[cfg(test)]
@@ -855,7 +875,9 @@ mod tests {
             let displaced = displace(&temporary, &destination).unwrap();
             assert!(matches!(
                 finish_opened_replacement(&displaced, &opened, &candidate, |path| {
-                    std::fs::rename(path, dir.join(format!("discarded-{index}")))
+                    let name = format!("discarded-{index}");
+                    std::fs::rename(path, dir.join(&name))?;
+                    Ok(name.into())
                 }),
                 Err(WriteError::NotSaved(_))
             ));
@@ -866,7 +888,7 @@ mod tests {
     }
 
     #[test]
-    fn write_after_displaced_check_survives_in_trash() {
+    fn write_after_displaced_check_survives_in_trash_and_names_the_item() {
         let dir = scratch("xlsx-after-check");
         let destination = dir.join("book.xlsx");
         let temporary = dir.join(".candidate.tmp");
@@ -876,19 +898,25 @@ mod tests {
         std::fs::write(&temporary, b"Sheet's export").unwrap();
         let candidate = FileStamp::at(&temporary).unwrap();
         let backup = displace(&temporary, &destination).unwrap();
-        let mut trashed = dir.join("trashed.xlsx");
-        finish_opened_replacement(&backup, &opened, &candidate, |displaced| {
+        #[cfg(target_os = "macos")]
+        let mut trashed = PathBuf::new();
+        #[cfg(not(target_os = "macos"))]
+        let trashed = dir.join("trashed.xlsx");
+        let notice = finish_opened_replacement(&backup, &opened, &candidate, |displaced| {
             external.write_all(b"late external write").unwrap();
             #[cfg(target_os = "macos")]
             {
                 trashed = crate::workbook_trash::trash_macos(displaced)?.unwrap();
-                Ok(())
             }
             #[cfg(not(target_os = "macos"))]
-            std::fs::rename(displaced, &mut trashed)
+            std::fs::rename(displaced, &trashed)?;
+            Ok(trashed.file_name().unwrap().to_owned())
         })
+        .unwrap()
         .unwrap();
         drop(external);
+        assert!(notice.contains("Another app changed the workbook during Save"));
+        assert!(notice.contains(&*trashed.file_name().unwrap().to_string_lossy()));
         assert!(!backup.exists());
         assert_eq!(std::fs::read(&destination).unwrap(), b"Sheet's export");
         assert_eq!(std::fs::read(&trashed).unwrap(), b"late external write");

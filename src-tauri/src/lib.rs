@@ -539,6 +539,7 @@ async fn save_frame(app: &AppHandle, saves: &Saves, frame: &[u8], companion_leng
     e2e::log(&format!("saved {name}: {published:?}"));
     match published {
         Ok(Published::Saved) => Ok("saved".to_owned()),
+        Ok(Published::SavedWithNotice(notice)) => Ok(format!("notice:{notice}")),
         Ok(Published::Cancelled) => Ok("cancelled".to_owned()),
         Err(WriteError::Exists) => Err(format!(
             "“{name}” already exists. Exports are saved as new files and never replace one; choose another name."
@@ -547,7 +548,7 @@ async fn save_frame(app: &AppHandle, saves: &Saves, frame: &[u8], companion_leng
             "“{name}” was not saved ({error}). Nothing at the destination changed."
         )),
         Err(WriteError::TrashUnavailable(recovery)) => {
-            let mut reason = "copy:The Trash is unavailable. The original XLSX is unchanged.".to_owned();
+            let mut reason = format!("copy:The {} is unavailable. The original XLSX is unchanged.", workbook_trash::TRASH_NAME);
             if let Some(path) = recovery {
                 reason.push_str(&format!(" A recovery file remains at {}.", path.display()));
             }

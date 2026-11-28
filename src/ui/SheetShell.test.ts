@@ -573,6 +573,16 @@ describe("headerless worksheets use the existing grid", () => {
     expect(ui.onCreateCopy).not.toHaveBeenCalled();
   });
 
+  it("shows the named Trash item when another app changed the workbook during Save", async () => {
+    const saveNotice = "Another app changed the workbook during Save. Recover its version from the Trash item “previous.xlsx”.";
+    const ui = await mount(makeView(), { openedXlsxName: "book.xlsx", onSave: async () => ({ saveNotice }) });
+
+    await ui.key("s", { ctrlKey: true });
+
+    expect(ui.container.querySelector('[role="alert"]')?.textContent).toBe(saveNotice);
+    expect(ui.container.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull();
+  });
+
   it("restores clipboard, Find, Delete/Backspace and persisted styles on a headerless import", async () => {
     const view = makeView();
     view.table.native_table_profile = true;

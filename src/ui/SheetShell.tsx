@@ -5195,6 +5195,11 @@ export function SheetShell(props: SheetShellProps) {
     setLocalError(null);
     try {
       const saved = await onSave();
+      if (typeof saved === "object" && "saveNotice" in saved) {
+        if (forClose) keepEditing();
+        setLocalError(saved.saveNotice);
+        return;
+      }
       if (saved === "copy" || typeof saved === "object") {
         openCopyDialog(forClose, typeof saved === "object" ? saved.copyReason : null);
         return;

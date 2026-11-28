@@ -1,6 +1,6 @@
 import type { ImportCompanion } from "../contracts.js";
 import { openedFileCompanion } from "./import-companion.js";
-import { decodeOpenedFile, openedXlsxTargets, type OpenedFile } from "./opened-file.js";
+import { decodeOpenedFile, openedXlsxTargets, type OpenedFile, type XlsxSaveOutcome } from "./opened-file.js";
 import { invoke } from "@tauri-apps/api/core";
 import type { HostFiles, SaveOutcome } from "./host-files.js";
 import { pageIdentity } from "./tauri-page.js";
@@ -36,8 +36,8 @@ export function encodeSaveFrame(saveEpoch: number, name: string, bytes: Uint8Arr
 }
 
 function save(suggestedName: string, content: Blob | Promise<Blob>, companion?: ImportCompanion): Promise<"saved" | "cancelled">;
-function save(suggestedName: string, content: Blob, companion: undefined, xlsxToken: string): Promise<"saved" | "cancelled" | { copyReason: string }>;
-async function save(suggestedName: string, content: Blob | Promise<Blob>, companion?: ImportCompanion, xlsxToken?: string): Promise<"saved" | "cancelled" | { copyReason: string }> {
+function save(suggestedName: string, content: Blob, companion: undefined, xlsxToken: string): Promise<XlsxSaveOutcome>;
+async function save(suggestedName: string, content: Blob | Promise<Blob>, companion?: ImportCompanion, xlsxToken?: string): Promise<XlsxSaveOutcome> {
   const bytes = new Uint8Array(await (await content).arrayBuffer());
   const metadata = companion ? encoder.encode(JSON.stringify(companion)) : new Uint8Array(0);
   const payload = new Uint8Array(metadata.byteLength + bytes.byteLength);
@@ -58,6 +58,7 @@ async function save(suggestedName: string, content: Blob | Promise<Blob>, compan
     throw new Error(`“${suggestedName}” may not have been saved. Check the file before relying on it.`);
   }
   if (xlsxToken !== undefined && outcome.startsWith("copy:")) return { copyReason: outcome.slice(5) };
+  if (xlsxToken !== undefined && outcome.startsWith("notice:")) return { saveNotice: outcome.slice(7) };
   if (outcome !== "saved" && outcome !== "cancelled") {
     throw new Error(`“${suggestedName}” may not have been saved. Check the file before relying on it.`);
   }

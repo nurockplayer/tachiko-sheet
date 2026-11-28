@@ -464,7 +464,7 @@ export interface SheetShellProps {
   onCreateCopy(name: string): Promise<CreateCopyOutcome>;
   boundCopyName?: string | null;
   openedXlsxName?: string | null;
-  onSave?(): Promise<boolean | "copy" | { copyReason: string }>;
+  onSave?(): Promise<boolean | "copy" | { copyReason: string } | { saveNotice: string }>;
   onDeleteCopy?(copy: SavedCopySummary): Promise<void>;
   onClose(): Promise<void>;
   onRefresh(): Promise<void>;
