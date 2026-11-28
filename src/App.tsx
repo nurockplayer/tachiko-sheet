@@ -1821,6 +1821,12 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       return { kind: "refused", message: "This change belongs to an older view. Refresh before trying again." };
     }
     const { columns, collection } = view.table;
+    if (!values) {
+      const moves = source.entities.flatMap((entity, r) => source.fields.map((field, c) => ({
+        from: { entity, field }, row: row + r, column: column + c,
+      })));
+      return changeRows(witness, () => runtime.moveCellsAt(witness, collection.key, moves));
+    }
     const lastRow = row + source.entities.length - 1;
     const lastColumn = column + source.fields.length - 1;
     let allocationColumn = lastColumn;
@@ -1837,7 +1843,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
         return { kind: "refused", message: "A blank row cannot be allocated in this table. Choose an existing destination." };
       }
     }
-    // Work #1013 will combine this allocation and move into one history step.
+    // Work's positional move preserves formulas. Paste values still needs an edit after allocation.
     const allocation = await pasteCellsAt(witness, collection.key, lastRow, allocationColumn, [[blank]]);
     if (allocation.kind !== "confirmed") return allocation;
     const allocated = viewRef.current!;
@@ -1849,9 +1855,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
     const moves = source.entities.flatMap((entity, r) => source.fields.map((field, c) => ({
       from: { entity, field }, to: { entity: entities[r]!, field: fields[c]! },
     })));
-    const moved = await (values
-      ? editCells(witnessOf(allocated), cutValueEdits(moves, values))
-      : moveCells(witnessOf(allocated), moves));
+    const moved = await editCells(witnessOf(allocated), cutValueEdits(moves, values));
     if (moved.kind === "refused") {
       return { ...moved, message: `${moved.message} The source stayed in place. Use Undo to remove the blank allocation.` };
     }
