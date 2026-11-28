@@ -3148,8 +3148,9 @@ sys.stdout.buffer.write(target.getvalue())
       return Array.from(new Uint8Array(await (await handle.getFile()).arrayBuffer()));
     }));
     async function open(fromHandle = true) {
-      if (fromHandle) await page.getByText("Choose file…", { exact: true }).click();
-      else await (await homeImportInput(page)).setInputFiles(fileURLToPath(fixture));
+      const input = await homeImportInput(page);
+      if (fromHandle) await input.click();
+      else await input.setInputFiles(fileURLToPath(fixture));
       const dialog = page.getByRole("dialog", { name: "Review import preview", exact: true });
       await dialog.waitFor();
       for (const [index, type] of ["text", "text", "date"].entries()) await dialog.locator(".ts-import-column select").nth(index).selectOption(type);
