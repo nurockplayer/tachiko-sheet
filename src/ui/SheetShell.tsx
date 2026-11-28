@@ -637,6 +637,7 @@ export function SheetShell(props: SheetShellProps) {
     onHistory = async () => null,
     onCreateCopy,
     boundCopyName = null,
+    openedXlsxName = null,
     onSave,
     onDeleteCopy,
     onClose,
@@ -842,6 +843,7 @@ export function SheetShell(props: SheetShellProps) {
   const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
   const deletePendingFocusRef = useRef<HTMLHeadingElement | null>(null);
   const [copyOpen, setCopyOpen] = useState(false);
+  const [copyReason, setCopyReason] = useState<string | null>(null);
   const [copyForClose, setCopyForClose] = useState(false);
   const [closeSaveAttempted, setCloseSaveAttempted] = useState(false);
   const closeSaveIntentRef = useRef<symbol | null>(null);
@@ -5131,7 +5133,7 @@ export function SheetShell(props: SheetShellProps) {
     setSavedClose(null);
   }
 
-  function openCopyDialog(forClose = false): void {
+  function openCopyDialog(forClose = false, reason: string | null = null): void {
     if (view?.openedFromWorkFile && workFileSaveUnavailableReason) return;
     if (cellDraftActive) { setLocalError("Finish or clear the unfinished changes before saving a copy."); return; }
     // A copy snapshots the published revision, so it must never silently
@@ -5147,6 +5149,7 @@ export function SheetShell(props: SheetShellProps) {
     invalidateCloseSaveIntent();
     if (forClose) closeSaveIntentRef.current = Symbol("close after copy save");
     setCopyError(null);
+    setCopyReason(reason);
     setLocalError(null);
     setCopyName(suggestedCopyName(names.title ?? view?.title ?? null, copies.map((copy) => copy.name), savedCopyNamesInSessionRef.current));
     setCopyForClose(forClose);
@@ -5178,7 +5181,8 @@ export function SheetShell(props: SheetShellProps) {
       return;
     }
     if (cellDraftActive) { setLocalError("Finish or clear the unfinished changes before saving."); return; }
-    if (!boundCopyName) { openCopyDialog(forClose); return; }
+    const saveName = openedXlsxName ?? boundCopyName;
+    if (!saveName) { openCopyDialog(forClose); return; }
     if (!onSave || cellDraftActive || rowDraftActive || anyNotesDraft || hasInvalidReportDraft) {
       setLocalError(rowDraftActive ? "Add or discard the new row first."
         : "Finish or clear the unfinished changes before saving.");
@@ -5190,10 +5194,24 @@ export function SheetShell(props: SheetShellProps) {
     setCloseSaveAttempted(forClose);
     setLocalError(null);
     try {
-      if (await onSave() && intent && closeSaveIntentRef.current === intent) {
-        setSavedClose({ ...witness, intent, name: boundCopyName, phase: "confirm" });
+      const saved = await onSave();
+      if (typeof saved === "object" && "saveNotice" in saved) {
+        if (forClose) keepEditing();
+        setLocalError(saved.saveNotice);
+        return;
       }
-    } catch (error) { setLocalError(explain(error, "The copy could not be saved on this device.")); }
+      if (saved === "copy" || typeof saved === "object") {
+        openCopyDialog(forClose, typeof saved === "object" ? saved.copyReason : null);
+        return;
+      }
+      if (saved && intent && closeSaveIntentRef.current === intent) {
+        setSavedClose({ ...witness, intent, name: saveName, phase: "confirm" });
+      }
+    } catch (error) {
+      setLocalError(openedXlsxName && error instanceof Error
+        ? error.message
+        : explain(error, "The copy could not be saved on this device."));
+    }
   }
 
   useEffect(() => {
@@ -6014,7 +6032,18 @@ export function SheetShell(props: SheetShellProps) {
             <span className="ts-home-other-copy"><strong>Import a CSV or Excel file</strong><span>You check the columns and their types before anything is added. Up to 32 sheets of 32 columns and 128 rows each (1,024 rows in all). One plain sheet without formulas can hold up to 8,406 rows and 25,218 cells. {HOME_IMPORT_LIMITS_DESCRIPTION}</span></span>
             <label className={`ts-button ts-home-file-action${fileActionsLocked ? " ts-home-file-action--disabled" : ""}`} aria-disabled={fileActionsLocked}>
               <span>Choose file…</span>
-              <input ref={spreadsheetInputRef} id={spreadsheetInputId} type="file" accept=".csv,.xlsx,.tsv,.txt,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={fileActionsLocked} onChange={(event) => { const input = event.currentTarget; void inspectSpreadsheet(input.files?.[0] ?? null).finally(() => { input.value = ""; }); }} />
+              <input ref={spreadsheetInputRef} id={spreadsheetInputId} type="file" accept=".csv,.xlsx,.tsv,.txt,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={fileActionsLocked} onClick={async (event) => {
+                const pick = hostFiles.pickSpreadsheet;
+                if (!pick) return;
+                event.preventDefault();
+                setImportError(null);
+                try {
+                  const opened = await pick();
+                  if (!opened) return;
+                  if ("refused" in opened) { setImportError(opened.refused); return; }
+                  await inspectSpreadsheet(opened.file);
+                } catch (error) { setImportError(importRefusalMessage(error)); }
+              }} onChange={(event) => { const input = event.currentTarget; void inspectSpreadsheet(input.files?.[0] ?? null).finally(() => { input.value = ""; }); }} />
             </label>
           </div>
           {importError && !interop?.importInspection ? <p className="ts-dialog-error" role="alert">{importError}</p> : null}
@@ -6163,13 +6192,13 @@ export function SheetShell(props: SheetShellProps) {
           <span className={`ts-save-indicator ts-chip--${saveStatus}`} data-testid="save-status">
             {saveLabel(saveStatus)}
           </span>
-          <span className="ts-save-scope">{hostCopy.copiesScope}</span>
+          <span className="ts-save-scope">{openedXlsxName ?? hostCopy.copiesScope}</span>
         </div>
         <button
           type="button"
           className="ts-button ts-button--primary"
           onClick={() => void saveWork()}
-          title={boundCopyName ? SAVE_BOUND_DESCRIPTION : SAVE_UNBOUND_DESCRIPTION}
+          title={openedXlsxName ? `Save changes to “${openedXlsxName}”.` : boundCopyName ? SAVE_BOUND_DESCRIPTION : SAVE_UNBOUND_DESCRIPTION}
           disabled={controlsLocked || saveStatus === "saving" || Boolean(view?.openedFromWorkFile && workFileSaveUnavailableReason)}
           aria-describedby={view?.openedFromWorkFile && workFileSaveUnavailableReason ? saveUnavailableId : controlsLocked ? lockNoteId : undefined}
         >
@@ -8051,6 +8080,7 @@ export function SheetShell(props: SheetShellProps) {
         <Modal variant="save" label="Save a copy" onCancel={closeCopyDialog} dismissDisabled={copyPending}>
           <div className="ts-dialog-intro">
             <h2 className="ts-h2">Save a copy</h2>
+            {copyReason ? <p className="ts-subtle">{copyReason}</p> : null}
             <p className="ts-subtle">{hostCopy.createCopyScope}<br />It does not update an existing one.</p>
           </div>
           <div className="ts-dialog-field">

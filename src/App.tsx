@@ -72,6 +72,7 @@ import { copyFailureReason } from "./ui/save-close.js";
 import { copyColumnNames, sourceNames } from "./ui/source-names.js";
 import { escapeSequenceMessage, findingColumnTables, isEscapeSequenceRefusal } from "./ui/interop-copy.js";
 import { useHostFiles } from "./host/host-files.js";
+import { openedXlsxTargets, type XlsxSaveTarget } from "./host/opened-file.js";
 import { COPY_CHANGED_MESSAGE, validatePresentationAttachment, validateWorkFileCopy } from "./host/local-copies.js";
 
 /** Fixed same-origin transport inventory; bytes are opaque and never parsed. */
@@ -446,6 +447,10 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
     return () => { current = false; };
   }, [runtime, view]);
   const importBytesRef = useRef<ArrayBuffer | null>(null);
+  const inspectedXlsxRef = useRef(new WeakMap<ImportInspection, XlsxSaveTarget>());
+  const openedXlsxRef = useRef<{ occurrence: string; name: string; save: XlsxSaveTarget } | null>(null);
+  const openedXlsx = openedXlsxRef.current;
+  const openedXlsxName = openedXlsx && openedXlsx.occurrence === view?.occurrence ? openedXlsx.name : null;
   // Cancel bumps this, so an inspection still running (a Separator or Text
   // encoding re-read) cannot reopen the preview it was cancelled from.
   const inspectGenerationRef = useRef(0);
@@ -1505,6 +1510,8 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       const inspection = { name: file.name, format, source, ...(csvRead ? { csv: csvRead } : {}), ...(keepSummaryRows ? { keepSummaryRows } : {}) } as ImportInspection;
       if (generation !== inspectGenerationRef.current) return inspection;
       importBytesRef.current = bytes.slice(0);
+      const target = openedXlsxTargets.get(file);
+      if (target) inspectedXlsxRef.current.set(inspection, target);
       setInterop({ importInspection: inspection, metadata: null, ledger: source.ledger, cleanupPreview: null, downloadStatus: "idle", downloadError: null });
       setMessage(null);
       return inspection;
@@ -1531,7 +1538,9 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       // latest same-occurrence report, dirty marker, and save receipt.
       checkpointBeforeOpen(true);
       setCurrentness("pending");
-      const imported = await runtime.importSpreadsheet(bytes, pending.format, { delimiter: pending.csv?.delimiter ?? ",", header: true, ...(pending.keepSummaryRows ? { keep_summary_rows: true } : {}) }, selection);
+      const save = inspectedXlsxRef.current.get(pending);
+      const imported = await runtime.importSpreadsheet(bytes, pending.format, { delimiter: pending.csv?.delimiter ?? ",", header: true, ...(pending.keepSummaryRows ? { keep_summary_rows: true } : {}) }, selection, Boolean(save));
+      openedXlsxRef.current = save ? { occurrence: imported.view.occurrence, name: pending.name, save } : null;
       // Import installs a different work occurrence. Never present an older
       // work's groups or definition IDs against this newly imported view.
       installJ4DefinitionIds([]);
@@ -2026,6 +2035,43 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
     if (!begin()) return Promise.resolve(null);
     const witness = witnessOf(live);
     return mutationCompletion.run({ kind: "history", witness, direction, dispatch: () => runtime.trackerHistory(witness, direction) }, result => result.kind === "published" ? result.focusTarget : null, end);
+  }
+
+  async function saveOpenedXlsx(save: XlsxSaveTarget) {
+    const live = viewRef.current;
+    if (!live || blockUnknownOpenRecovery() || !begin()) return false;
+    saveInFlightRef.current = true;
+    setSaveStatus("saving");
+    setMessage(null);
+    try {
+      const result = await save(async () => {
+        if (reportRef.current || presentationDirtyRef.current) {
+          throw new Error("The workbook contains report settings that XLSX cannot store.");
+        }
+        const exported = await runtime.exportSpreadsheetOverwrite(witnessOf(live));
+        return exported.bytes;
+      });
+      if (result === "copy" || (typeof result === "object" && "copyReason" in result)) return result;
+      if (result === "cancelled") return false;
+      savedRevisionRef.current = live.revision;
+      pendingDirtyRef.current = false;
+      syncDirty();
+      setSaveStatus("saved");
+      return result === "saved" ? true : result;
+    } catch (error) {
+      setSaveStatus("failed");
+      const failure = (error as { failure?: { diagnostics?: Array<{ path: string; message: string }> } } | null)?.failure;
+      const reason = failure?.diagnostics?.[0];
+      const detail = reason
+        ? [reason.path, reason.message].filter(Boolean).join(": ")
+        : error instanceof Error ? error.message : String(error);
+      throw new Error(`Could not save to the original XLSX. ${detail} Use Save a copy to keep your changes.`);
+    } finally {
+      setOutcome("idle");
+      saveInFlightRef.current = false;
+      evaluateSavedStatus();
+      end();
+    }
   }
 
   async function createCopy(name: string, expected?: SavedCopySummary): Promise<CreateCopyOutcome> {
@@ -2583,7 +2629,10 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
           onHistory={runHistory}
           onCreateCopy={createCopy}
           boundCopyName={boundCopyRef.current?.occurrence === view?.occurrence ? boundCopyName : null}
+          openedXlsxName={openedXlsxName}
           onSave={async () => {
+            const target = openedXlsxRef.current;
+            if (target && target.occurrence === viewRef.current?.occurrence) return saveOpenedXlsx(target.save);
             const binding = boundCopyRef.current;
             if (!binding || binding.occurrence !== viewRef.current?.occurrence) return false;
             const outcome = await createCopy(binding.copy.name, binding.copy);
