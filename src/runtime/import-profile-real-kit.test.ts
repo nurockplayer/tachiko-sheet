@@ -147,7 +147,7 @@ describe("working-size imported sessions with the vendored kit", () => {
       const { table } = imported.view;
       const edited = await runtime.editCells(imported.view, table.columns.slice(0, 2).map(column => ({
         target: { entity: table.rows[0]!.id, field: column.id },
-        input: { kind: "text" as const, value: "x".repeat(35_000) },
+        input: { kind: "text" as const, value: "雪".repeat(12_000) },
       })));
       await expect(runtime.exportSpreadsheetOverwrite(edited.view)).resolves.toMatchObject({
         revision: edited.view.revision,
