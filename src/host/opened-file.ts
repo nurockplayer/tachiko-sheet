@@ -1,7 +1,7 @@
 import { openedCompanions } from "./import-companion.js";
 /** A file the desktop host opened for the page, or why it could not. */
 export type OpenedFile = { file: File; xlsxToken?: string } | { refused: string };
-export type XlsxSaveTarget = (exportBytes: () => Promise<ArrayBuffer>) => Promise<"saved" | "cancelled" | "copy">;
+export type XlsxSaveTarget = (exportBytes: () => Promise<ArrayBuffer>) => Promise<"saved" | "cancelled" | "copy" | { copyReason: string }>;
 export const openedXlsxTargets = new WeakMap<File, XlsxSaveTarget>();
 
 const TYPES: Record<string, string> = {

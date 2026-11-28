@@ -843,6 +843,7 @@ export function SheetShell(props: SheetShellProps) {
   const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
   const deletePendingFocusRef = useRef<HTMLHeadingElement | null>(null);
   const [copyOpen, setCopyOpen] = useState(false);
+  const [copyReason, setCopyReason] = useState<string | null>(null);
   const [copyForClose, setCopyForClose] = useState(false);
   const [closeSaveAttempted, setCloseSaveAttempted] = useState(false);
   const closeSaveIntentRef = useRef<symbol | null>(null);
@@ -5132,7 +5133,7 @@ export function SheetShell(props: SheetShellProps) {
     setSavedClose(null);
   }
 
-  function openCopyDialog(forClose = false): void {
+  function openCopyDialog(forClose = false, reason: string | null = null): void {
     if (view?.openedFromWorkFile && workFileSaveUnavailableReason) return;
     if (cellDraftActive) { setLocalError("Finish or clear the unfinished changes before saving a copy."); return; }
     // A copy snapshots the published revision, so it must never silently
@@ -5148,6 +5149,7 @@ export function SheetShell(props: SheetShellProps) {
     invalidateCloseSaveIntent();
     if (forClose) closeSaveIntentRef.current = Symbol("close after copy save");
     setCopyError(null);
+    setCopyReason(reason);
     setLocalError(null);
     setCopyName(suggestedCopyName(names.title ?? view?.title ?? null, copies.map((copy) => copy.name), savedCopyNamesInSessionRef.current));
     setCopyForClose(forClose);
@@ -5193,7 +5195,10 @@ export function SheetShell(props: SheetShellProps) {
     setLocalError(null);
     try {
       const saved = await onSave();
-      if (saved === "copy") { openCopyDialog(forClose); return; }
+      if (saved === "copy" || typeof saved === "object") {
+        openCopyDialog(forClose, typeof saved === "object" ? saved.copyReason : null);
+        return;
+      }
       if (saved && intent && closeSaveIntentRef.current === intent) {
         setSavedClose({ ...witness, intent, name: saveName, phase: "confirm" });
       }
@@ -8070,6 +8075,7 @@ export function SheetShell(props: SheetShellProps) {
         <Modal variant="save" label="Save a copy" onCancel={closeCopyDialog} dismissDisabled={copyPending}>
           <div className="ts-dialog-intro">
             <h2 className="ts-h2">Save a copy</h2>
+            {copyReason ? <p className="ts-subtle">{copyReason}</p> : null}
             <p className="ts-subtle">{hostCopy.createCopyScope}<br />It does not update an existing one.</p>
           </div>
           <div className="ts-dialog-field">

@@ -13,6 +13,7 @@ mod e2e;
 mod opened_file;
 mod runtime_channel;
 mod saves;
+mod workbook_trash;
 #[cfg(target_os = "macos")]
 mod termination;
 
@@ -545,6 +546,13 @@ async fn save_frame(app: &AppHandle, saves: &Saves, frame: &[u8], companion_leng
         Err(WriteError::NotSaved(error)) => Err(format!(
             "“{name}” was not saved ({error}). Nothing at the destination changed."
         )),
+        Err(WriteError::TrashUnavailable(recovery)) => {
+            let mut reason = "copy:The Trash is unavailable. The original XLSX is unchanged.".to_owned();
+            if let Some(path) = recovery {
+                reason.push_str(&format!(" A recovery file remains at {}.", path.display()));
+            }
+            Ok(reason)
+        }
         Err(WriteError::Unconfirmed(error)) => Err(format!(
             "“{name}” was written, but Tachiko Sheet could not confirm it ({error}). Check the file before relying on it."
         )),

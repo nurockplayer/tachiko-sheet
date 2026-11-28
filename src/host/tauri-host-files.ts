@@ -35,7 +35,9 @@ export function encodeSaveFrame(saveEpoch: number, name: string, bytes: Uint8Arr
   return frame;
 }
 
-async function save(suggestedName: string, content: Blob | Promise<Blob>, companion?: ImportCompanion, xlsxToken?: string): Promise<"saved" | "cancelled"> {
+function save(suggestedName: string, content: Blob | Promise<Blob>, companion?: ImportCompanion): Promise<SaveOutcome>;
+function save(suggestedName: string, content: Blob, companion: undefined, xlsxToken: string): Promise<SaveOutcome | { copyReason: string }>;
+async function save(suggestedName: string, content: Blob | Promise<Blob>, companion?: ImportCompanion, xlsxToken?: string): Promise<SaveOutcome | { copyReason: string }> {
   const bytes = new Uint8Array(await (await content).arrayBuffer());
   const metadata = companion ? encoder.encode(JSON.stringify(companion)) : new Uint8Array(0);
   const payload = new Uint8Array(metadata.byteLength + bytes.byteLength);
@@ -55,6 +57,7 @@ async function save(suggestedName: string, content: Blob | Promise<Blob>, compan
     if (typeof error === "string") throw new Error(error);
     throw new Error(`“${suggestedName}” may not have been saved. Check the file before relying on it.`);
   }
+  if (xlsxToken !== undefined && outcome.startsWith("copy:")) return { copyReason: outcome.slice(5) };
   if (outcome !== "saved" && outcome !== "cancelled") {
     throw new Error(`“${suggestedName}” may not have been saved. Check the file before relying on it.`);
   }

@@ -2037,7 +2037,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
     return mutationCompletion.run({ kind: "history", witness, direction, dispatch: () => runtime.trackerHistory(witness, direction) }, result => result.kind === "published" ? result.focusTarget : null, end);
   }
 
-  async function saveOpenedXlsx(save: XlsxSaveTarget): Promise<boolean | "copy"> {
+  async function saveOpenedXlsx(save: XlsxSaveTarget): Promise<boolean | "copy" | { copyReason: string }> {
     const live = viewRef.current;
     if (!live || blockUnknownOpenRecovery() || !begin()) return false;
     saveInFlightRef.current = true;
@@ -2051,7 +2051,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
         const exported = await runtime.exportSpreadsheetOverwrite(witnessOf(live));
         return exported.bytes;
       });
-      if (result === "copy") return "copy";
+      if (result === "copy" || typeof result === "object") return result;
       if (result === "cancelled") return false;
       savedRevisionRef.current = live.revision;
       pendingDirtyRef.current = false;
