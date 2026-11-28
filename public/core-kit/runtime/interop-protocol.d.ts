@@ -1,4 +1,4 @@
-import type { FieldProjection, FieldTarget, OpenedProjection, OpenedWindowProjection, StoredValueProjection } from "./protocol.ts";
+import type { FieldProjection, FieldTarget, OccurrenceProjection, OpenedProjection, OpenedWindowProjection, StoredValueProjection } from "./protocol.ts";
 export type SpreadsheetFormat = "csv" | "xlsx";
 export type ImportFieldType = "text" | "number" | "boolean" | "date";
 /** `header_rows` (1-based header row per sheet; missing or null = detect) and `keep_summary_rows` are XLSX only; CSV refuses them. */
@@ -8,8 +8,10 @@ export type ImportOptions = {
     header_rows?: (number | null)[];
     keep_summary_rows?: boolean;
 };
-/** Where the imported grid sat in the source sheet; omitted when the header is row 1 and no Total row was recognised. */
+/** Source grid layout. Hidden rows and columns use zero-based positions in the retained data. */
 export type SourceLayout = {
+    hidden_rows?: number[];
+    hidden_columns?: number[];
     rows_above_header?: number;
     summary_row?: {
         row: number;
@@ -166,11 +168,18 @@ export type SpreadsheetOperation = {
     metadata: InteropMetadata;
     profile?: "working_size";
 } | {
+    type: "reopen_imported_xlsx_working_size";
+    expected: OccurrenceProjection;
+    occurrence_id: string;
+} | {
     type: "export";
     expected_revision: string;
     metadata: InteropMetadata;
     format: SpreadsheetFormat;
     collection: string;
+} | {
+    type: "export_xlsx_overwrite";
+    expected: OccurrenceProjection;
 } | {
     type: "export_native_tables";
     expected_revision: string;

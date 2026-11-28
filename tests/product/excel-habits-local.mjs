@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { LOCAL_ORIGIN, installDistRoutes } from "./dist-routes.mjs";
+import { WORK_FIELD_CELL } from "./windowed-table-collector.mjs";
 import { homeImportInput, openReleasePlanExample, waitForColdHome } from "./home-entry.mjs";
 
 const dist = process.env.WORK_DIST;
@@ -326,6 +327,7 @@ const cases = [
   } },
   { id: "05", name: "Add data beside table", tier: "A", run: async (page) => {
     await example(page);
+    await saveCopy(page, "habits-05");
     const before = await projection(page);
     const ids = before.columns.map((column) => column.id);
     const last = page.getByTestId(cellIdFor(before, 0, before.columns.length - 1));
@@ -337,6 +339,22 @@ const cases = [
     const after = await projection(page);
     assert.equal(after.columns.length, before.columns.length + 1, "typing to the right of the last column created no field");
     assert.deepEqual(after.columns.slice(0, ids.length).map((column) => column.id), ids, "existing field ids changed");
+    assert.equal(fieldAt(after, 0, ids.length)?.stored?.value, "Extra", "Work did not store the text beside the table");
+    const addedCell = cellIdFor(after, 0, ids.length);
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await page.getByTestId(addedCell).waitFor({ state: "detached" });
+    assert.deepEqual((await projection(page)).columns.map((column) => column.id), ids, "one Undo did not remove the new field");
+    await page.getByRole("button", { name: "Redo", exact: true }).click();
+    await waitForCellText(page, addedCell, "Extra");
+
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByTestId("save-status").filter({ hasText: "Saved on this device" }).waitFor();
+    await home(page);
+    await page.getByRole("button", { name: "Open saved habits-05", exact: true }).click();
+    await waitForCellText(page, addedCell, "Extra");
+    const reopened = await projection(page);
+    assert.deepEqual(reopened.columns.map((column) => column.id), after.columns.map((column) => column.id), "field ids changed after Save and reopen");
+    assert.equal(fieldAt(reopened, 0, ids.length)?.stored?.value, "Extra", "the new field value did not survive Save and reopen");
   } },
   { id: "06", name: "Mixed values", tier: "A", run: async (page) => {
     await newTable(page, "Typed", [{ name: "Value", type: "number" }]);
@@ -508,29 +526,145 @@ const cases = [
     await page.keyboard.press("Escape");
     assert.equal(await page.locator(".ts-cell--range-selected").count(), 0, "second Escape did not clear the range selection");
   } },
-  { id: "14", name: "Cut/paste", tier: "A", run: async (page) => {
+  { id: "14", name: "Cut/paste", tier: "A", budgetMs: 60_000, run: async (page) => {
     await example(page);
     const table = await projection(page);
     const area = (row) => cellIdFor(table, row, 1);
     const source = (row) => cellIdFor(table, row, 6);
-    const original = await cellText(page, table, 0, 1);
+    const original = await Promise.all([0, 1].map(row => cellText(page, table, row, 1)));
+    const overwritten = await Promise.all([0, 1].map(row => cellText(page, table, row, 6)));
     await dragCells(page, area(0), area(1));
     await page.keyboard.press("Control+x");
     await page.locator(".ts-clipboard-status").filter({ hasText: "Cut 2 cells" }).waitFor();
-    await settle(page);
-    assert.equal(await cellText(page, await projection(page), 0, 1), "", "the cut source was not cleared");
+    assert.equal(await page.locator(".ts-cell--copied").count(), 2, "Cut did not mark both source cells");
+    assert.equal((await projection(page)).revision, table.revision, "Cut published before Paste");
+    for (const [row, value] of original.entries()) await waitForCellText(page, area(row), value);
     await page.getByTestId(source(0)).click();
     await page.keyboard.press("Control+v");
-    await settle(page);
-    assert.equal(await cellText(page, await projection(page), 0, 6), original, "the cut value did not arrive at the destination");
+    for (const [row, value] of original.entries()) {
+      await waitForCellText(page, source(row), value);
+      await waitForCellText(page, area(row), "");
+    }
+    assert.equal(await page.locator(".ts-cell--copied").count(), 0, "Paste did not consume the cut outline");
     await page.keyboard.press("Control+z");
+    for (const [row, value] of original.entries()) {
+      await waitForCellText(page, area(row), value);
+      await waitForCellText(page, source(row), overwritten[row]);
+    }
+
+    await home(page);
+    await page.keyboard.press("Control+n");
+    const id = (address) => `worksheet:${address}`;
+    const cell = (address) => page.getByTestId(id(address));
+    const weight = (address) => cell(address).evaluate(node => Number(getComputedStyle(node).fontWeight));
+    await cell("A1").click();
+    await page.evaluate(() => navigator.clipboard.writeText("7\t0\t0\t0\n2\t3\t0\t0"));
+    await page.keyboard.press("Control+v");
+    await waitForCellText(page, id("B2"), "3");
+    await replaceCell(page, id("B1"), "=A1*2");
+    await replaceCell(page, id("D1"), "=B1+1");
+    await cell("B1").click();
+    await page.keyboard.press("Control+b");
     await settle(page);
-    assert.equal(await cellText(page, await projection(page), 0, 1), original, "one Undo did not restore the cut source; the cut and the paste are two transactions");
-    await page.getByTestId(cellIdFor(table, 0, 4)).click();
+    assert.ok(await weight("B1") >= 600, "the source formula cell was not bold");
+    await saveCopy(page, "habits-14");
+
+    await cell("B1").click();
     await page.keyboard.press("Control+x");
-    await settle(page);
     const copied = (await clipboard(page)).trim();
     assert.ok(copied.startsWith("="), `cutting a formula cell put ${JSON.stringify(copied.slice(0, 30))} on the clipboard, not the formula`);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator(".ts-cell--copied").count(), 0, "Escape did not cancel Cut");
+    await waitForCellText(page, id("B1"), "14");
+
+    // #633: Paste values restores both cells on one Undo, including in newly allocated space.
+    for (const [destination, row, column, previous] of [["B2", 1, 1, "3"], ["B3", 2, 1, ""], ["E2", 1, 4, ""]]) {
+      await cell("B1").click();
+      await page.keyboard.press("Control+x");
+      await cell(destination).click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Paste values", exact: true }).click();
+      await waitForCellText(page, id(destination), "14");
+      await waitForCellText(page, id("B1"), "");
+      const pasted = fieldAt(await projection(page), row, column);
+      assert.deepEqual(pasted?.stored, { kind: "number", value: 14 });
+      assert.equal(pasted?.formula, null);
+      await page.keyboard.press("Control+z");
+      await waitForCellText(page, id("B1"), "14");
+      await waitForCellText(page, id(destination), previous);
+      assert.ok(fieldAt(await projection(page), 0, 1)?.formula, "Undo did not restore the cut formula");
+      if (destination !== "B2") {
+        await page.keyboard.press("Control+z");
+        await page.waitForFunction(() => {
+          const table = window.__readObservedTable(window.__habits);
+          return table?.rows.length === 2 && table.columns.length === 4;
+        });
+      }
+    }
+
+    await dragCells(page, id("A1"), id("B1"));
+    await page.keyboard.press("Control+x");
+    await cell("A2").click();
+    await page.keyboard.press("Control+v");
+    const assertMoved = async () => {
+      for (const [address, value] of [["A1", ""], ["B1", ""], ["A2", "7"], ["B2", "14"], ["D1", "15"]]) {
+        await waitForCellText(page, id(address), value);
+      }
+      assert.ok(fieldAt(await projection(page), 1, 1)?.formula, "the moved cell lost its formula");
+      assert.ok(await weight("B1") < 600 && await weight("B2") >= 600, "bold did not move with the formula");
+    };
+    await assertMoved();
+    await page.keyboard.press("Control+z");
+    for (const [address, value] of [["A1", "7"], ["B1", "14"], ["A2", "2"], ["B2", "3"], ["D1", "15"]]) {
+      await waitForCellText(page, id(address), value);
+    }
+    assert.ok(await weight("B1") >= 600 && await weight("B2") < 600, "one Undo did not restore both styles");
+    await page.keyboard.press("Control+y");
+    await assertMoved();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByTestId("save-status").filter({ hasText: "Saved on this device" }).waitFor();
+    await home(page);
+    await page.getByRole("button", { name: "Open saved habits-14", exact: true }).click();
+    await ready(page);
+    await assertMoved();
+    await replaceCell(page, id("A2"), "9");
+    await waitForCellText(page, id("B2"), "18");
+    await waitForCellText(page, id("D1"), "19");
+
+    await home(page);
+    await page.keyboard.press("Control+n");
+    await cell("A1").click();
+    await page.evaluate(() => navigator.clipboard.writeText("Apple\t7\n0\t8"));
+    await page.keyboard.press("Control+v");
+    await waitForCellText(page, id("B2"), "8");
+    await replaceCell(page, id("B1"), "=2+5");
+    await replaceCell(page, id("B2"), "=B1+1");
+    await cell("A1").click();
+    await page.keyboard.press("Control+b");
+    await settle(page);
+    for (const [destination, formulaDestination] of [["C1", "D1"], ["A3", "B3"]]) {
+      await dragCells(page, id("A1"), id("B1"));
+      await page.keyboard.press("Control+x");
+      await cell(destination).click();
+      await page.keyboard.press("Control+v");
+      await waitForCellText(page, id(destination), "Apple");
+      await waitForCellText(page, id("A1"), "");
+      await waitForCellText(page, id("B1"), "");
+      await waitForCellText(page, id(formulaDestination), "7");
+      await waitForCellText(page, id("B2"), "8");
+      assert.ok(await weight(destination) >= 600 && await weight("A1") < 600, "bold did not move into the new allocation");
+      await page.keyboard.press("Control+z");
+      await waitForCellText(page, id(destination), "");
+      await waitForCellText(page, id("A1"), "Apple");
+      await waitForCellText(page, id("B1"), "7");
+      assert.ok(await weight("A1") >= 600 && await weight(destination) < 600, "the first Undo did not restore the source style");
+      const allocated = await projection(page);
+      assert.deepEqual([allocated.rows.length, allocated.columns.length], destination === "C1" ? [2, 4] : [3, 2]);
+      await page.keyboard.press("Control+z");
+      await page.waitForFunction(() => {
+        const table = window.__readObservedTable(window.__habits);
+        return table?.rows.length === 2 && table.columns.length === 2;
+      });
+    }
   } },
   { id: "15", name: "Undo/redo", tier: "A", run: async (page) => {
     await example(page);
@@ -610,7 +744,7 @@ const cases = [
     assert.equal(selected, 6, `Shift+arrows selected ${selected} cells instead of B2:D3`);
     assert.equal(await page.getByTestId(start).getAttribute("aria-selected"), "true", "the anchor cell is not selected");
   } },
-  { id: "18", name: "Ordinary formulas", tier: "A", run: async (page) => {
+  { id: "18", name: "Ordinary formulas", tier: "A", waitMs: 20_000, budgetMs: 90_000, run: async (page) => {
     await newTable(page, "Formula", [{ name: "Qty", type: "number" }, { name: "Price", type: "number" }, { name: "Total", type: "number" }]);
     await addRow(page, ["2", "3"], 1);
     await addRow(page, ["3", "3"], 2);
@@ -624,6 +758,36 @@ const cases = [
     await page.keyboard.press("Enter");
     await waitForCellText(page, total, "6");
     assert.equal(await executeCount(page), before + 1, "Enter did not publish exactly one history transaction");
+
+    await page.getByTestId(total).click();
+    await page.keyboard.press("Control+c");
+    for (const blank of ["C5", "D2"]) {
+      await page.getByTestId(`table-space:${blank}`).click();
+      await page.keyboard.press("Control+v");
+      await page.getByText("Pasting a formula requires an existing cell. Nothing was pasted.", { exact: true }).waitFor();
+    }
+    const after = await projection(page);
+    assert.equal(after.rows.length, 2, "pasting a formula into a blank row allocated records");
+    assert.equal(after.columns.length, 3, "pasting a formula beside the table allocated a field");
+
+    await page.getByRole("button", { name: "Close project", exact: true }).click();
+    await page.getByRole("button", { name: "Close without saving", exact: true }).click();
+    await waitForColdHome(page);
+    await (await homeImportInput(page)).setInputFiles({
+      name: "large-formulas.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("Item,Amount,Result\nfirst,2,0\n" + "middle,0,0\n".repeat(9_998) + "last,5,0\n"),
+    });
+    const dialog = page.getByRole("dialog", { name: "Review import preview", exact: true });
+    await dialog.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(page);
+    const large = await projection(page);
+    assert.equal(large.rows.length, 10_000);
+    for (const [row, formula, result] of [[0, "=SUM(B2:B10001)", "7"], [1, "=1+2", "3"]]) {
+      const target = cellIdFor(large, row, 2);
+      await replaceCell(page, target, formula);
+      await waitForCellText(page, target, result);
+    }
   } },
   { id: "19", name: "Point-and-click formula references", tier: "A", budgetMs: 60_000, waitMs: 10_000, run: async (page) => {
     await newTable(page, "Refs", [{ name: "Qty", type: "number" }, { name: "Price", type: "number" }, { name: "Total", type: "number" }]);
@@ -1213,7 +1377,7 @@ const cases = [
     assert.equal(leftFormula, `(${sheet}A$2+${sheet}$A$2)`);
     assert.equal(rightFormula, `(${sheet}B$2+${sheet}$A$2)`);
   } },
-  { id: "23", name: "Row operations", tier: "A", run: async (page) => {
+  { id: "23", name: "Row operations", tier: "A", budgetMs: 45_000, run: async (page) => {
     await example(page);
     const table = await projection(page);
     await page.getByTestId(cellIdFor(table, 1, 0)).click();
@@ -1223,10 +1387,97 @@ const cases = [
     await page.keyboard.press("Control+z");
     await settle(page);
     assert.deepEqual((await projection(page)).rows, table.rows, "Undo did not restore the deleted record with its identity");
-    await page.getByTestId(cellIdFor(table, 1, 0)).click();
+    await newTable(page, "Row operations", [{ name: "Input", type: "number" }, { name: "Result", type: "number" }]);
+    for (const [index, value] of ["10", "20", "30", "40"].entries()) await addRow(page, [value], index + 1);
+    const original = await projection(page);
+    const ids = original.rows.map(rowEntity);
+    const formula = cellIdFor(original, 3, 1);
+    await replaceCell(page, formula, "=A3*2");
+    await waitForCellText(page, formula, "40");
+    const headers = page.locator("tbody tr.ts-row > th.ts-row-head");
+    const projectedIds = rows => rows.map(row => row.fields.find(field => field?.target?.entity)?.target.entity ?? row.id);
+    const currentIds = async () => projectedIds((await projection(page)).rows);
+    const undo = async () => { await page.keyboard.press("Control+z"); await settle(page); };
+
+    await page.getByTestId(cellIdFor(original, 1, 0)).click();
+    await page.keyboard.press("Shift+Space");
     await page.keyboard.press("Control+=");
     await settle(page);
-    assert.equal((await projection(page)).rows.length, 4, "Ctrl+= inserted no record between existing records");
+    const inserted = await projection(page);
+    assert.equal(inserted.rows.length, 5, "Ctrl+= inserted no record between existing records");
+    const blank = projectedIds(inserted.rows)[1];
+    const withBlank = [ids[0], blank, ...ids.slice(1)];
+    assert.ok(!ids.includes(blank), "inserted row has a fresh identity");
+    assert.deepEqual(await currentIds(), withBlank, "existing rows kept their identities and order");
+    for (const column of inserted.columns) {
+      assert.equal((await page.getByTestId(`cell:${blank}:${column.id}`).textContent()).trim(), "");
+    }
+    await waitForCellText(page, formula, "40");
+    await undo();
+    assert.deepEqual(await currentIds(), ids, "one Undo removes the inserted row");
+
+    await headers.nth(1).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Insert row", exact: true }).click();
+    await settle(page);
+    const viaMenu = await currentIds();
+    assert.deepEqual(viaMenu.filter((_, index) => index !== 1), ids, "row menu inserts above the clicked row");
+    await undo();
+    assert.deepEqual(await currentIds(), ids);
+
+    await headers.nth(1).click();
+    await page.keyboard.press("Control+Shift+Equal");
+    await settle(page);
+    const shifted = await currentIds();
+    assert.deepEqual(shifted.filter((_, index) => index !== 1), ids, "Ctrl+Shift+= inserts above");
+    await undo();
+
+    const selectTwoRows = async () => {
+      await headers.nth(2).click();
+      await headers.nth(1).click({ modifiers: ["Shift"] });
+    };
+    await selectTwoRows();
+    await page.keyboard.press("Control+=");
+    await settle(page);
+    const multi = await currentIds();
+    assert.deepEqual([multi[0], ...multi.slice(3)], ids, "Ctrl+= inserts two rows above the top of a backwards selection");
+    assert.equal(new Set(multi).size, ids.length + 2, "both inserted rows have fresh identities");
+    for (const entity of multi.slice(1, 3)) {
+      for (const column of original.columns) {
+        assert.equal((await page.getByTestId(`cell:${entity}:${column.id}`).textContent()).trim(), "");
+      }
+    }
+    await waitForCellText(page, formula, "40");
+    await undo();
+    assert.deepEqual(await currentIds(), ids, "one Undo removes both inserted rows");
+
+    await selectTwoRows();
+    await headers.nth(2).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Insert 2 rows", exact: true }).click();
+    await settle(page);
+    const multiMenu = await currentIds();
+    assert.deepEqual([multiMenu[0], ...multiMenu.slice(3)], ids, "row menu inserts two rows above the selection");
+
+    await headers.nth(1).click();
+    await headers.nth(2).click({ modifiers: ["Shift"] });
+    await page.keyboard.press("Control+-");
+    await settle(page);
+    assert.deepEqual(await currentIds(), ids, "Ctrl+- deletes both selected rows");
+    await undo();
+    assert.deepEqual(await currentIds(), multiMenu, "one Undo restores both deleted row identities");
+
+    await headers.nth(4).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete row", exact: true }).click();
+    await settle(page);
+    const finalIds = [...multiMenu.slice(0, 4), ids[3]];
+    assert.deepEqual(await currentIds(), finalIds);
+    await saveCopy(page, "habit-23-rows");
+    await home(page);
+    await page.getByRole("button", { name: "Open saved habit-23-rows", exact: true }).click();
+    await waitForCellText(page, formula, "40");
+    const reopened = await projection(page);
+    assert.deepEqual(projectedIds(reopened.rows), finalIds, "save and reopen preserve the structural edits");
+    await replaceCell(page, cellIdFor(reopened, 3, 0), "25");
+    await waitForCellText(page, formula, "50");
   } },
   { id: "24", name: "Workbook sheets", tier: "A", note: "Native and imported add/rename/delete; standalone .ro names/order and XLSX re-import are exercised by the same journey as workbook-tabs step 8.", budgetMs: 120_000, run: async () => {
     const profile = await mkdtemp(path.join(tmpdir(), "habits-24-"));
@@ -2045,14 +2296,19 @@ const cases = [
     await page.keyboard.press("Control+z");
     await waitForCellText(page, id(0, 6), source);
 
-    // Cut clears the cell it copies; one Undo restores it.
+    // Cut marks its source until Paste; one Undo restores both cells.
     await page.getByTestId(id(0, 6)).click({ button: "right" });
     await item("Cut").click();
-    await waitForCellText(page, id(0, 6), "");
+    await waitForCellText(page, id(0, 6), source);
+    assert.ok(await page.getByTestId(id(0, 6)).evaluate(cell => cell.classList.contains("ts-cell--copied")), "Cut from the menu did not mark the source");
     assert.equal((await clipboard(page)).trim(), source, "Cut from the cell menu did not put the cell on the clipboard");
-    await settle(page);
+    await page.getByTestId(id(0, 1)).click({ button: "right" });
+    await item("Paste").click();
+    await waitForCellText(page, id(0, 1), source);
+    await waitForCellText(page, id(0, 6), "");
     await page.keyboard.press("Control+z");
     await waitForCellText(page, id(0, 6), source);
+    await waitForCellText(page, id(0, 1), areas[0]);
 
     // Clear contents, and one Undo restores it.
     const original = await cellText(page, await projection(page), 0, 0);
@@ -2373,13 +2629,73 @@ const cases = [
     assert.equal((await projection(page)).columns[numberColumn].number_format?.kind.type, "percent", "Number format did not survive reopen");
   } },
   { id: "48", name: "Table creation", tier: "B", run: async (page) => {
-    await example(page);
+    await newTable(page, "Produce", [{ name: "First" }, { name: "Second" }]);
+    await addRow(page, ["Fruit", "Color"], 1);
+    await addRow(page, ["Pear", "Green"], 2);
+    await addRow(page, ["Plum", "Purple"], 3);
+    await saveCopy(page, "habits-48");
     const table = await projection(page);
     const tabs = await page.locator(".ts-table-tab").count();
     await dragCells(page, cellIdFor(table, 0, 0), cellIdFor(table, table.rows.length - 1, table.columns.length - 1));
+    const dialog = page.getByRole("dialog", { name: "Create table", exact: true });
+    await page.keyboard.press("Meta+t");
+    await dialog.getByText("Selected range: A2:B4", { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    await settle(page);
+    assert.equal(await page.locator(".ts-table-tab").count(), tabs, "Cancel created a table");
     await page.keyboard.press("Control+t");
+    await dialog.getByLabel("My table has headers").check();
+    await dialog.getByRole("button", { name: "Create table", exact: true }).press("Enter");
+    await dialog.waitFor({ state: "detached" });
     await settle(page);
     assert.equal(await page.locator(".ts-table-tab").count(), tabs + 1, "Ctrl+T created no table from the selected region");
+    const created = await projection(page);
+    const assertTable = async () => {
+      const current = await projection(page);
+      assert.equal(current.collection.id, created.collection.id);
+      assert.deepEqual(current.columns.map(column => column.display_name), ["Fruit", "Color"]);
+      assert.deepEqual(current.rows.map((_, row) => current.columns.map((_, col) => fieldAt(current, row, col)?.stored?.value)), [["Pear", "Green"], ["Plum", "Purple"]]);
+    };
+    await assertTable();
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await settle(page);
+    assert.equal(await page.locator(".ts-table-tab").count(), tabs, "One Undo did not remove the new table");
+    assert.equal(fieldAt(await projection(page), 0, 0)?.stored?.value, "Fruit", "The source lost the header cell");
+    await page.getByRole("button", { name: "Redo", exact: true }).click();
+    await settle(page);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByTestId("save-status").filter({ hasText: "Saved on this device" }).waitFor();
+    await home(page);
+    await page.getByRole("button", { name: "Open saved habits-48", exact: true }).click();
+    await ready(page);
+    await page.locator(".ts-table-tab").and(page.getByTitle("Table 1", { exact: true })).click();
+    await settle(page);
+    await assertTable();
+
+    await home(page);
+    await (await homeImportInput(page)).setInputFiles({
+      name: "produce.csv", mimeType: "text/csv", buffer: Buffer.from("Item,Quantity\nPear,2\nPlum,3\n"),
+    });
+    const importDialog = page.getByRole("dialog", { name: "Review import preview", exact: true });
+    await importDialog.locator(".ts-import-column select").nth(0).selectOption("text");
+    await importDialog.locator(".ts-import-column select").nth(1).selectOption("number");
+    await importDialog.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(page);
+    const imported = await projection(page);
+    const importedTabs = await page.locator(".ts-table-tab").count();
+    await dragCells(page, cellIdFor(imported, 0, 0), cellIdFor(imported, 1, 1));
+    await page.keyboard.press("Control+t");
+    await dialog.getByText("Selected range: A2:B3", { exact: true }).waitFor();
+    await dialog.getByRole("button", { name: "Create table", exact: true }).click();
+    const refusal = dialog.getByRole("alert");
+    const tableTab = page.locator(".ts-table-tab").and(page.getByTitle("Table 1", { exact: true }));
+    await tableTab.or(refusal).first().waitFor();
+    assert.equal(await refusal.count(), 0, await refusal.allTextContents().then(messages => messages.join("\n")));
+    await settle(page);
+    assert.equal(await page.locator(".ts-table-tab").count(), importedTabs + 1, "Ctrl+T did not create a table from the CSV range");
+    const csvTable = await projection(page);
+    assert.deepEqual(csvTable.rows.map((_, row) => csvTable.columns.map((_, col) => fieldAt(csvTable, row, col)?.stored?.value)), [["Pear", 2], ["Plum", 3]]);
   } },
   { id: "49", name: "Show formulas", tier: "C", run: async (page) => {
     await example(page);
@@ -2493,26 +2809,76 @@ const cases = [
     assert.equal(source.collection.id, original.collection.id, "reordering changed the source identity");
     await waitForCellText(page, cellIdFor(source, 0, 4), "10");
   } },
-  { id: "52", name: "Hide rows or columns", tier: "C", run: async (page) => {
-    await example(page);
+  { id: "52", name: "Hide rows or columns", tier: "C", budgetMs: 60_000, run: async (page) => {
+    await newTable(page, "Visibility", ["Base", "Input", "Result"].map(name => ({ name, type: "number" })));
+    await addRow(page, ["1", "10", "0"], 1);
+    await addRow(page, ["2", "20", "0"], 2);
+    await addRow(page, ["3", "30", "0"], 3);
     const table = await projection(page);
-    const id = (row, column) => cellIdFor(table, row, column);
-    await page.getByTestId(id(1, 1)).click();
-    await page.keyboard.press("Control+9");
-    await settle(page);
-    const hidden = await page.getByTestId(id(1, 0)).evaluate((node) => {
-      const row = node.closest("tr");
-      const style = getComputedStyle(row);
-      return row.hidden || style.display === "none" || style.visibility === "hidden";
-    });
-    assert.ok(hidden, "Ctrl+9 did not hide the selected row");
-    await page.keyboard.press("Control+0");
-    await settle(page);
-    const columnHidden = await page.getByTestId(id(0, 1)).evaluate((node) => {
-      const style = getComputedStyle(node);
-      return style.display === "none" || style.visibility === "hidden";
-    });
-    assert.ok(columnHidden, "Ctrl+0 did not hide the selected column");
+    const grid = page.getByRole("grid", { name: "Table", exact: true });
+    const row = grid.getByRole("rowheader", { name: "3", exact: true });
+    const column = grid.getByRole("columnheader", { name: "Input", exact: true });
+    const input = page.getByTestId(cellIdFor(table, 1, 1));
+    const result = cellIdFor(table, 0, 2);
+    const undo = page.getByRole("button", { name: "Undo", exact: true });
+
+    await input.click();
+    for (const [digit, header, neighbor] of [["9", row, "rows"], ["0", column, "columns"]]) {
+      await page.keyboard.press(`Control+${digit}`);
+      await header.waitFor({ state: "hidden" });
+      await input.waitFor({ state: "hidden" });
+      await ready(page);
+      await grid.locator("td:focus").waitFor();
+      await page.keyboard.press(`Control+Shift+${digit}`);
+      await header.waitFor();
+      await undo.click();
+      await header.waitFor({ state: "hidden" });
+      await undo.click();
+      await header.waitFor();
+      await header.click({ button: "right" });
+      await page.getByRole("menuitem", { name: `Hide ${neighbor}`, exact: true }).click();
+      await header.waitFor({ state: "hidden" });
+      if (digit === "9") await page.getByTestId(cellIdFor(table, 0, 1)).click();
+    }
+
+    await grid.locator('th[scope="row"][data-hidden-gap~="after"]').filter({ hasText: /^2$/ }).waitFor();
+    await grid.locator('th[data-column-letter="C"][data-hidden-gap~="before"]').waitFor();
+    await replaceCell(page, result, "=B3*2");
+    await waitForCellText(page, result, "40");
+    await saveCopy(page, "habits-52");
+    await home(page);
+    await page.getByRole("button", { name: "Open saved habits-52", exact: true }).click();
+    await ready(page);
+    await waitForCellText(page, result, "40");
+    assert.equal(await row.count(), 0, "the hidden row returned after reopening the saved work");
+    assert.equal(await column.count(), 0, "the hidden column returned after reopening the saved work");
+
+    await page.getByRole("tab", { name: "Import & export", exact: true }).click();
+    await page.getByRole("button", { name: "Prepare XLSX", exact: true }).click();
+    const download = page.waitForEvent("download");
+    await page.getByRole("dialog", { name: "Confirm download", exact: true }).getByRole("button", { name: "Download", exact: true }).click();
+    const file = await (await download).path();
+    const xml = sheetXml(file);
+    assert.match(xml, /<row\b(?=[^>]*\br="3")(?=[^>]*\bhidden="1")/);
+    assert.match(xml, /<col\b(?=[^>]*\bmin="2")(?=[^>]*\bmax="2")(?=[^>]*\bhidden="1")/);
+
+    await home(page);
+    await (await homeImportInput(page)).setInputFiles({ name: "visibility.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: await readFile(file) });
+    const preview = page.getByRole("dialog", { name: "Review import preview", exact: true });
+    await preview.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(page);
+    await grid.locator('th[data-column-letter="C"][data-hidden-gap~="before"]').waitFor();
+    assert.equal(await row.count(), 0, "XLSX import showed the hidden row");
+    assert.equal(await column.count(), 0, "XLSX import showed the hidden column");
+    for (const [header, axis] of [[grid.getByRole("rowheader", { name: "2", exact: true }), "rows"], [grid.locator('th[data-column-letter="C"]'), "columns"]]) {
+      await header.click({ button: "right" });
+      await page.getByRole("menuitem", { name: `Unhide ${axis}`, exact: true }).click();
+      await settle(page);
+    }
+    await row.waitFor();
+    await column.waitFor();
+    const imported = await projection(page);
+    await waitForCellText(page, cellIdFor(imported, 1, 1), "20");
   } },
   { id: "53", name: "Chart from totals", tier: "B", budgetMs: 60_000, waitMs: 10_000, note: "Bar, line and pie of a column's totals. Not stored with the work, and not a chart placed on the sheet.", run: async (page) => {
     await newTable(page, "Spending", [{ name: "Category" }, { name: "Amount", type: "number" }]);
@@ -2553,7 +2919,7 @@ const cases = [
     assert.deepEqual(missing, [], `commands not reachable from visible chrome: ${missing.join(", ")}`);
   } },
   { id: "N2", name: "Grid chrome", tier: "A", run: async (page) => {
-    await newTable(page, "Grid chrome", [{ name: "One" }, { name: "Two" }, { name: "Three" }]);
+    await newTable(page, "Grid chrome", [{ name: "One" }, { name: "Two" }, { name: "Three", type: "number" }]);
     // Inspect the new sheet before any grid click, focus or selection.
     const missing = await page.getByRole("grid", { name: "Table", exact: true }).evaluate((grid) => {
       const missing = [];
@@ -2577,6 +2943,59 @@ const cases = [
       return missing;
     });
     assert.deepEqual(missing, [], `new sheet does not show ${missing.join(", ")} at once`);
+
+    const before = await projection(page);
+    assert.equal(before.rows.length, 0, "opening the grid materialized blank rows");
+    const blank = page.getByTestId("table-space:B4");
+    await blank.click();
+    await page.keyboard.type("Apple");
+    await page.keyboard.press("Escape");
+    assert.equal((await projection(page)).rows.length, 0, "cancelling a blank cell edit materialized rows");
+
+    // Match the packaged named-table snapshot while preserving adjacent grid entry.
+    const values = ["Tea", "飲食", "4.5"];
+    await addRow(page, values, 1);
+    const readCells = (selector) => page.locator(selector).evaluateAll((cells) => cells.map((cell) => cell.textContent.trim()));
+    assert.deepEqual(await readCells("tbody tr.ts-row td"), [...values, ""]);
+    assert.deepEqual(await readCells(`tbody tr.ts-row ${WORK_FIELD_CELL}`), values);
+    assert.equal((await projection(page)).columns.length, 3, "the adjacent blank materialized a Work column");
+
+    await blank.click();
+    await page.keyboard.type("Apple");
+    await page.keyboard.press("Enter");
+    await settle(page);
+    const after = await projection(page);
+    assert.equal(after.rows.length, 3, "typing in row 4 did not extend the table to that row");
+    assert.equal(fieldAt(after, 2, 1)?.stored?.value, "Apple", "Work did not store the value in B4");
+    const savedCell = cellIdFor(after, 2, 1);
+    await saveCopy(page, "habits-N2");
+    await page.reload();
+    await waitForColdHome(page);
+    await page.getByRole("button", { name: "Open saved habits-N2", exact: true }).click();
+    await ready(page);
+    assert.equal(await page.getByTestId(savedCell).textContent(), "Apple", "B4 changed after Save and reopen");
+    assert.equal((await projection(page)).rows.length, 3, "reopen materialized additional blank rows");
+    assert.equal(await page.getByTestId("table-space:B6").textContent(), "", "the reopened grid did not show blank rows below the data");
+
+    await page.getByTestId(savedCell).click();
+    await page.keyboard.press("Control+c");
+    await page.getByTestId("table-space:B6").click();
+    await page.keyboard.press("Control+v");
+    await page.waitForFunction(() => !window.__habits.stale && window.__readObservedTable(window.__habits)?.rows.length === 5);
+    assert.equal(fieldAt(await projection(page), 4, 1)?.stored?.value, "Apple", "pasting below the table did not store the copied value in B6");
+
+    await page.getByTestId("table-space:D4").click();
+    await page.keyboard.press("Control+v");
+    await page.waitForFunction(() => !window.__habits.stale && window.__readObservedTable(window.__habits)?.columns.length === 4);
+    assert.equal(fieldAt(await projection(page), 2, 3)?.stored?.value, "Apple", "pasting beside the table did not store the copied value in D4");
+
+    await filterValues(page, "Two", ["Apple"]);
+    assert.equal(await page.locator("tbody tr.ts-row").count(), 2, "the filter did not hide rows");
+    assert.match(await page.getByTestId("row-view-status").textContent(), /Clear the filter to edit blank grid rows\./);
+    assert.equal(await page.locator('[data-unallocated-entity^="table-space-row:"]').count(), 0, "the filtered view still offered blank rows for editing");
+    await page.getByRole("button", { name: "Clear filter", exact: true }).click();
+    await page.getByTestId("table-space:B8").waitFor();
+    assert.equal((await projection(page)).rows.length, 5, "filtering changed the stored row count");
   } },
   { id: "N3", name: "Status bar statistics", tier: "A", run: async (page) => {
     await newTable(page, "Statistics", [{ name: "Amount", type: "number" }]);

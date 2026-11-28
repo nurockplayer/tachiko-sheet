@@ -28,6 +28,7 @@ import {
   type LocalCopies,
   type A1TranslationRequest,
   LOCAL_RUNTIME_RELOAD_REQUIRED_MESSAGE,
+  rowEntity,
   type OperationOutcome,
   type PresentationAttachment,
   type ReportConfiguration,
@@ -41,6 +42,8 @@ import {
   type NewTableColumn,
   type RowInitializer,
   type CellEdit,
+  type CellMove,
+  type CellMoveSource,
   type CellStyleRows,
   type CommitOutcome,
   type CreateCopyOutcome,
@@ -59,6 +62,8 @@ import {
   RuntimeStartupError,
 } from "./runtime/session.js";
 import { SheetShell } from "./ui/SheetShell.js";
+import { rowSource } from "./ui/row-source.js";
+import { cutValueEdits } from "./ui/clipboard.js";
 import { csvSampleLines, detectCsvDelimiter, guessCsvEncoding, toUtf8Bytes, type CsvDelimiter, type CsvEncoding } from "./ui/csv-text.js";
 import { capacityForView, type CapacityReading } from "./ui/capacity-message.js";
 import { workFileOpenRefusal } from "./ui/work-file-copy.js";
@@ -1798,12 +1803,59 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
     })();
   }
 
-  function insertRow(witness: ViewWitness, collection: string, initializers: RowInitializer[]) {
-    return changeRows(witness, () => runtime.insertRow(witness, collection, initializers));
+  function insertRow(witness: ViewWitness, collection: string, initializers: RowInitializer[], before?: string, count?: number) {
+    return changeRows(witness, () => runtime.insertRow(witness, collection, initializers, before, count));
   }
 
   function editCells(witness: ViewWitness, edits: CellEdit[]) {
     return changeRows(witness, () => runtime.editCells(witness, edits));
+  }
+
+  function moveCells(witness: ViewWitness, moves: CellMove[]) {
+    return changeRows(witness, () => runtime.moveCells(witness, moves));
+  }
+
+  async function moveCellsAt(witness: ViewWitness, row: number, column: number, source: CellMoveSource, values?: CellEdit["input"][]): Promise<RowCommandOutcome> {
+    const view = viewRef.current;
+    if (!view || view.occurrence !== witness.occurrence || view.revision !== witness.revision) {
+      return { kind: "refused", message: "This change belongs to an older view. Refresh before trying again." };
+    }
+    const { columns, collection } = view.table;
+    const lastRow = row + source.entities.length - 1;
+    const lastColumn = column + source.fields.length - 1;
+    let allocationColumn = lastColumn;
+    let blank: PasteCellInput = { kind: "clear" };
+    // Touch one new cell at the extent of the block. An already allocated
+    // column in a new row must still satisfy Work's requiredness.
+    if (lastColumn < columns.length) {
+      allocationColumn = columns.findIndex(field => !field.required);
+      if (allocationColumn === -1) {
+        allocationColumn = columns.findIndex(field => field.field_type === "text" && !field.constraint);
+        blank = "";
+      }
+      if (allocationColumn === -1) {
+        return { kind: "refused", message: "A blank row cannot be allocated in this table. Choose an existing destination." };
+      }
+    }
+    // Work #1013 will combine this allocation and move into one history step.
+    const allocation = await pasteCellsAt(witness, collection.key, lastRow, allocationColumn, [[blank]]);
+    if (allocation.kind !== "confirmed") return allocation;
+    const allocated = viewRef.current!;
+    const entities = rowSource(allocated.table).rows(row, source.entities.length).map(rowEntity);
+    const fields = allocated.table.columns.slice(column, column + source.fields.length).map(field => field.id);
+    if (entities.length !== source.entities.length || fields.length !== source.fields.length) {
+      return { kind: "refused", message: "The allocated destination could not be found. Use Undo to remove the allocation." };
+    }
+    const moves = source.entities.flatMap((entity, r) => source.fields.map((field, c) => ({
+      from: { entity, field }, to: { entity: entities[r]!, field: fields[c]! },
+    })));
+    const moved = await (values
+      ? editCells(witnessOf(allocated), cutValueEdits(moves, values))
+      : moveCells(witnessOf(allocated), moves));
+    if (moved.kind === "refused") {
+      return { ...moved, message: `${moved.message} The source stayed in place. Use Undo to remove the blank allocation.` };
+    }
+    return moved.kind === "confirmed" ? { ...moved, addedEntities: allocation.addedEntities } : moved;
   }
 
   function writeCellAt(witness: ViewWitness, collection: string, row: number, column: number, input: string | ScalarValueEdit) {
@@ -1832,6 +1884,10 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
 
   function setColumnWidth(witness: ViewWitness, collection: string, field: string, width: number | null) {
     return changeRows(witness, () => runtime.setColumnWidth(witness, collection, field, width), "column");
+  }
+
+  function setTableVisibility(witness: ViewWitness, collection: string, entities: string[], fields: string[], hidden: boolean) {
+    return changeRows(witness, () => runtime.setTableVisibility(witness, collection, entities, fields, hidden));
   }
 
   function setCellStyle(witness: ViewWitness, collection: string, rows: CellStyleRows, fields: string[], changes: CellStyleChange[]) {
@@ -1919,6 +1975,10 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
 
   function addTable(witness: ViewWitness, name: string, columns: NewTableColumn[]) {
     return changeRows(witness, () => runtime.addTable(witness, name, columns), (importedSourceRef.current?.format === "xlsx" || interop?.metadata) ? null : "add", name, true);
+  }
+
+  function rangeToTable(witness: ViewWitness, range: SelectionStatisticsRange, name: string, hasHeader: boolean) {
+    return changeRows(witness, () => runtime.rangeToTable(witness, range, name, hasHeader), (importedSourceRef.current || interop?.metadata) ? null : "add", undefined, true);
   }
 
   function querySelectionStatistics(witness: ViewWitness, selection: FieldTarget[] | SelectionStatisticsRange) {
@@ -2479,6 +2539,8 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
           onNewBlankWorkbook={newBlankWorkbook}
           onWriteCellAt={writeCellAt}
           onEditCells={editCells}
+          onMoveCells={moveCells}
+          onMoveCellsAt={moveCellsAt}
           onCopyFormula={copyFormula}
           onPasteCells={pasteCells}
           onPasteCellsAt={pasteCellsAt}
@@ -2489,12 +2551,14 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
           onSetColumnRequiredness={copies.createWorkFile ? setColumnRequiredness : undefined}
           onSetColumnConstraint={copies.createWorkFile ? setColumnConstraint : undefined}
           onSetColumnWidth={copies.createWorkFile ? setColumnWidth : undefined}
+          onSetTableVisibility={copies.createWorkFile ? setTableVisibility : undefined}
           onSetCellStyle={copies.createWorkFile ? setCellStyle : undefined}
           onSetColumnAlignment={copies.createWorkFile ? setColumnAlignment : undefined}
           onSetColumnDateFormat={copies.createWorkFile ? setColumnDateFormat : undefined}
           onSetColumnNumberFormat={copies.createWorkFile ? setColumnNumberFormat : undefined}
           onRenameTable={importedSourceRef.current?.format === "xlsx" || interop?.metadata || copies.createWorkFile ? renameTable : undefined}
           onAddTable={importedSourceRef.current?.format === "xlsx" || interop?.metadata || copies.createWorkFile ? addTable : undefined}
+          onRangeToTable={importedSourceRef.current || interop?.metadata || copies.createWorkFile ? rangeToTable : undefined}
           onDeleteTable={deleteTable}
           onMoveTable={moveTable}
           onRenameColumn={copies.createWorkFile ? renameColumn : undefined}

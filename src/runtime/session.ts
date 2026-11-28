@@ -37,6 +37,7 @@ import {
   type NewTableColumn,
   type RowInitializer,
   type CellEdit,
+  type CellMove,
   type CellStyleRows,
   type PasteCellInput,
   type ColumnInitializer,
@@ -442,6 +443,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     return { columnsRevision: first.columns_revision, display: true, table: {
       ...(first.tracker_profile ? { tracker_profile: true } : {}),
       ...(first.native_table_profile ? { native_table_profile: true } : {}),
+      cell_styling: first.cell_styling,
       revision: first.revision, collection: first.collection, columns: first.columns, rows,
       ...(first.column_totals ? { column_totals: first.column_totals } : {}),
     } };
@@ -1121,12 +1123,16 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     return confirmedMutation(witness, (client, revision) => dispatchScalarEdit(client, revision, target, change));
   }
 
-  function insertRow(witness: ViewWitness, collection: string, initializers: RowInitializer[]) {
+  function insertRow(witness: ViewWitness, collection: string, initializers: RowInitializer[], before?: string, count?: number) {
     const inputs = initializers.map(({ field, input }) => ({ field, input: { ...input } }));
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.trackerCommand, "row insertion");
-      return command.call(client, { type: "insert_row", expected_revision: revision, collection, initializers: inputs });
-    });
+      return command.call(client, {
+        type: "insert_row", expected_revision: revision, collection, initializers: inputs,
+        ...(before !== undefined ? { position: { before } } : {}),
+        ...(count !== undefined ? { count } : {}),
+      });
+    }, false, before !== undefined);
   }
 
   function editCells(witness: ViewWitness, edits: CellEdit[]) {
@@ -1135,6 +1141,15 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       const command = capability(client.trackerCommand, "cell edits");
       return command.call(client, { type: "edit_cells", expected_revision: revision, edits: inputs });
     });
+  }
+
+  function moveCells(witness: ViewWitness, moves: CellMove[]) {
+    const inputs = moves.map(({ from, to }) => ({ from: { ...from }, to: { ...to } }));
+    // Refresh the rows because a move also changes stored styles and formula references.
+    return confirmedMutation(witness, (client, revision) => {
+      const command = capability(client.trackerCommand, "cell move");
+      return command.call(client, { type: "move_cells", expected_revision: revision, moves: inputs });
+    }, false, true);
   }
 
   function writeCellAt(witness: ViewWitness, collection: string, row: number, column: number, input: string | ScalarValueEdit) {
@@ -1182,6 +1197,13 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.setColumnWidth, "column width");
       return command.call(client, revision, collection, field, width);
+    }, true);
+  }
+
+  function setTableVisibility(witness: ViewWitness, collection: string, entities: string[], fields: string[], hidden: boolean) {
+    return confirmedMutation(witness, (client, revision) => {
+      const command = capability(client.setTableVisibility, "row and column visibility");
+      return command.call(client, revision, collection, entities, fields, hidden);
     }, true);
   }
 
@@ -1347,17 +1369,26 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
   }
 
   function addTable(witness: ViewWitness, name: string, columns: NewTableColumn[]): Promise<ConfirmedPublication> {
+    return publishNewTable(witness, (client, revision) =>
+      capability(client.addTable, "table addition").call(client, revision, name, columns));
+  }
+
+  function rangeToTable(witness: ViewWitness, range: SelectionStatisticsRange, name: string, hasHeader: boolean): Promise<ConfirmedPublication> {
+    return publishNewTable(witness, (client, revision) =>
+      capability(client.rangeToTable, "table creation from a range").call(client, revision, range, name, hasHeader));
+  }
+
+  function publishNewTable(witness: ViewWitness, create: (client: PublicClient, revision: string) => Promise<DuplicateCollectionProjection>): Promise<ConfirmedPublication> {
     return enqueue(async () => {
       const live = requireWitness(witness);
       const expected = epoch;
       const { kit, client } = await loadKitOnce();
       assertUsable(expected);
-      const add = capability(client.addTable, "table addition");
       let added: DuplicateCollectionProjection;
       try {
         added = await afterUsable(
           expected,
-          dispatch(kit, () => add.call(client, live.revision, name, columns)),
+          dispatch(kit, () => create(client, live.revision)),
         );
       } catch (error) {
         if (error instanceof UnknownOperationOutcomeError) {
@@ -1624,12 +1655,14 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     return enqueue(async () => {
       const { kit, client } = await loadKitOnce();
       const inspect = capability(client.inspectSpreadsheet, "spreadsheet inspection");
+      let source: SourceWorkbook;
       try {
-        return await dispatch(kit, () => inspect.call(client, bytes.slice(0), format, options));
+        source = await dispatch(kit, () => inspect.call(client, bytes.slice(0), format, options));
       } catch (error) {
         if (!hasFailureCode(kit, error, "capacity_exceeded")) throw error;
-        return inspectLosslessWorkingSize(kit, client, bytes, format, options, error);
+        source = await inspectLosslessWorkingSize(kit, client, bytes, format, options, error);
       }
+      return source;
     });
   }
 
@@ -1886,7 +1919,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
   return {
     get requestByteLimit() { return requestByteLimit; },
     prepare,
-    addTable, newTable, newBlankWorkbook, writeCellAt, insertRow, editCells, pasteCells, pasteCellsAt, addColumn, setColumnRequiredness, setColumnConstraint, setColumnNumberFormat, setColumnDateFormat, setColumnAlignment, setCellStyle, setColumnWidth, queryCapacity, querySelectionStatistics, queryColumnTotals, queryDistinctValues, queryGroupTotals, translateA1Formula, copyFormula, renameTable, deleteTable, moveCollection, renameColumn, removeColumn, moveColumn, removeRows, duplicateCollection, openFiles, openCanonical, openOpaque, openWorkFile, exportWorkFile, read, selectCollection, readFields, edit, editConfirmed, trackerHistory, exportCanonical, exportOpaque,
+    addTable, rangeToTable, newTable, newBlankWorkbook, writeCellAt, insertRow, editCells, moveCells, pasteCells, pasteCellsAt, addColumn, setColumnRequiredness, setColumnConstraint, setColumnNumberFormat, setColumnDateFormat, setColumnAlignment, setCellStyle, setColumnWidth, setTableVisibility, queryCapacity, querySelectionStatistics, queryColumnTotals, queryDistinctValues, queryGroupTotals, translateA1Formula, copyFormula, renameTable, deleteTable, moveCollection, renameColumn, removeColumn, moveColumn, removeRows, duplicateCollection, openFiles, openCanonical, openOpaque, openWorkFile, exportWorkFile, read, selectCollection, readFields, edit, editConfirmed, trackerHistory, exportCanonical, exportOpaque,
     listKeyedGroupedSumBindings, createKeyedGroupedSum, queryKeyedGroupedSum, discoverKeyedGroupedSums,
     inspectSpreadsheet, importSpreadsheet, previewCleanup, commitCleanup, exportSpreadsheet, exportNativeTables, validateImportedProject, close,
   };

@@ -1,13 +1,15 @@
 {
   "schema": "tachiko-experimental-designer-client-kit-manifest-v1",
   "sourceRepository": "nurockplayer/tachiko-work",
-  "sourceCommit": "2565365c6bb5252776ecf1c1fc3fe96bb81aafbe",
+  "sourceCommit": "ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe",
   "stability": "experimental",
   "entry": "experimental-client.js",
   "capabilities": [
     "translateA1Formula",
     "renderA1Formula",
     "pasteCellsAt",
+    "moveCellsAt",
+    "rangeToTable",
     "createExperimentalDesignerClient",
     "projectTransferFromFiles",
     "projectTransferFromEntries",
@@ -49,6 +51,7 @@
     "setColumnWidth",
     "setCellStyle",
     "setCellStyleRange",
+    "setTableVisibility",
     "moveColumn",
     "moveCollection",
     "columnDisplayNameExplicit",
@@ -72,7 +75,9 @@
     "inspectImportedProject",
     "inspectImportedProjectWorkingSize",
     "openImportedProjectWorkingSize",
+    "reopenImportedXlsxWorkingSize",
     "exportSpreadsheet",
+    "exportSpreadsheetOverwrite",
     "exportNativeTrackerSpreadsheet",
     "exportNativeBudgetSpreadsheet",
     "exportNativeTablesSpreadsheet",
@@ -103,15 +108,15 @@
   "files": [
     {
       "path": "README.md",
-      "sha256": "100c0df6c0f69015b633b1a434e0ad85956bc434de209d0a8ff8056a563ba549"
+      "sha256": "446f70b952131939dc86e1afb3ddd43c34bc438ed666588b5b7210aa95ce8cb1"
     },
     {
       "path": "designer_runtime.wasm",
-      "sha256": "557500a9cd6b28fcc565bbc44cddb993c2814f390941dbbf588700ed641b52f7"
+      "sha256": "003f727702fceac3250839ec6e37465231c087cdda35112bf500f923ef34d8c8"
     },
     {
       "path": "experimental-client.d.ts",
-      "sha256": "5ed9af75a32ddd212496bc058c3a6767f5a165151a60f9415bd3a8a781f6c38e"
+      "sha256": "4daf094ed566c647aa9c1cd905629ab817f5917cd0af1b821ffa225fedfcfe4c"
     },
     {
       "path": "experimental-client.js",
@@ -151,7 +156,7 @@
     },
     {
       "path": "runtime/client.d.ts",
-      "sha256": "95d211b4bb25e7e53f26c9129b26f6618f8d118e2a17bf87a45c4b3b0ccd1274"
+      "sha256": "289fc75e2b16ab7f57ed900188333b22cc8f396968845949d21cb48777a59137"
     },
     {
       "path": "runtime/client.js",
@@ -159,7 +164,7 @@
     },
     {
       "path": "runtime/interop-protocol.d.ts",
-      "sha256": "7d17148575cee1cd995b6496c6b770c9306d5799c46aab86e57a1c207706b008"
+      "sha256": "a885a494b87001957d5b5966f27744682dda7e10183fe6cbfdb9c69aea938f0e"
     },
     {
       "path": "runtime/interop-protocol.js",
@@ -167,7 +172,7 @@
     },
     {
       "path": "runtime/protocol.d.ts",
-      "sha256": "7a677a9103b7ea078c1385649406767a90cb813bb9b8922f57011b9bfdd42517"
+      "sha256": "3992c89f421117472bba4b8d1c4c24928b7aeb0ecbcc1807e8be8bbe205c9717"
     },
     {
       "path": "runtime/protocol.js",
@@ -183,11 +188,11 @@
     },
     {
       "path": "runtime/worker-client.d.ts",
-      "sha256": "d9d5f4a35ee7bb817895ed8a77c5f676d70f441b3b6cbc8d1ebbca78e01c5d73"
+      "sha256": "6768920052121c83bd78fbe3ec69fb005d91985e336080f2bdef7f10d49fa5e0"
     },
     {
       "path": "runtime/worker-client.js",
-      "sha256": "f51ba61b21f394e84bae4530232bdcb40f586060fa1aeb98e2012c2fcde85260"
+      "sha256": "38df7a77b23ceb1cb06f3e2cf802daf42f5493b66f972e526c6780807ca6c4e3"
     },
     {
       "path": "runtime/worker-runtime.d.ts",

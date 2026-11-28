@@ -13,6 +13,27 @@ import { fileURLToPath } from 'node:url';
 // tuple for an explicit rollback, never mix receipts between qualified kits.
 const qualifiedArtifacts = [
   {
+    // Work #1015, #1016 and #1024 re-pin. The producer export is recorded on #246.
+    sourceCommit: 'ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe',
+    artifactManifestSha256: '4584a7bf788131e5545ab58633dfe64da2641910cd71e8351265999cac5d56b8',
+    review: 'https://github.com/nurockplayer/tachiko-sheet/issues/246#issuecomment-7239807533',
+    handback: 'https://github.com/nurockplayer/tachiko-sheet/issues/246#issuecomment-7239807533',
+  },
+  {
+    // Work #1002, #978 and #979 re-pin. The producer export is recorded on #246.
+    sourceCommit: '0b12f8b332d54d7b0825be4ccb21671f4ab87223',
+    artifactManifestSha256: 'c8de49ecdb8e035e5e247b1c044a27352528fb80cc59ad0d01e8366296ed0315',
+    review: 'https://github.com/nurockplayer/tachiko-sheet/issues/246#issuecomment-7229948512',
+    handback: 'https://github.com/nurockplayer/tachiko-sheet/issues/246#issuecomment-7229948512',
+  },
+  {
+    // Work #973, #974, #975 and #965 re-pin. The producer export is recorded on #246.
+    sourceCommit: '44f36dc7aa114cdc9c170e77336f946e2cc72b09',
+    artifactManifestSha256: 'fb8f46a0e5d0ec2c1b7439a9191026f4cf2054e5b7ae081fd11ec3772157cebc',
+    review: 'https://github.com/nurockplayer/tachiko-sheet/issues/246#issuecomment-7225056477',
+    handback: 'https://github.com/nurockplayer/tachiko-sheet/issues/246#issuecomment-7225056477',
+  },
+  {
     // Work #948 XLSX open performance re-pin. Byte-identical exports recorded on #246.
     sourceCommit: '2565365c6bb5252776ecf1c1fc3fe96bb81aafbe',
     artifactManifestSha256: '21cb67c25c3658c065a5837feafc2fcfe99203419f43a721a82c529b8edde96d',

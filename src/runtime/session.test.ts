@@ -37,6 +37,7 @@ import {
 } from "./session.js";
 
 const TITLE = "Qualification workbook";
+const CELL_STYLING = { status: "supported" } as const;
 const COLLECTION: CollectionSummary = { id: "col-1", key: "tasks", display_name: "tasks", headerless: false, data_start_row: 2, entity_count: 1 };
 const COPY: CollectionSummary = { id: "col-2", key: "tasks-copy", display_name: "tasks copy", headerless: false, data_start_row: 2, entity_count: 1 };
 const IMPACT: FieldTarget = { entity: "e1", field: "impact" };
@@ -179,6 +180,7 @@ class FakeClient {
 
   #table(): TableProjection {
     return {
+      cell_styling: CELL_STYLING,
       revision: this.#revision,
       collection: COLLECTION,
       columns: [
@@ -228,6 +230,7 @@ class FakeClient {
       return hook();
     }
     this.#requireRevision(request.expected_revision);
+    if (request.type === "move_cells") return this.#publish(request.moves[0]!.to);
     if (request.type === "edit_cells" || request.type === "insert_row" || request.type === "paste_cells" || request.type === "remove_table_rows" || request.type === "add_column" || request.type === "set_column_requiredness" || request.type === "rename_column" || request.type === "remove_column" || request.type === "move_column") return this.#publish(IMPACT);
     const available = request.type === "undo" ? this.#undoCount : this.#redoCount;
     if (available < 1) throw new FakeDesignerRuntimeError("no_history", this.#revision);
@@ -417,6 +420,7 @@ class FakeClient {
     this.#requireRevision(revision);
     const table = count === 0 ? this.#table() : await this.queryTable(collection);
     return {
+      cell_styling: table.cell_styling,
       revision,
       collection: table.collection,
       columns: table.columns,
@@ -692,6 +696,7 @@ function installCatalog(
     if (!definition) throw new Error(`missing test table ${key}`);
     const rows = definition.rows ?? [];
     return {
+      cell_styling: CELL_STYLING,
       revision: windowRevision,
       collection: definition.collection,
       columns: definition.columns.map(column => ({ ...column, required: true, display_name: column.key })),
@@ -1332,6 +1337,22 @@ describe("createSheetRuntime", () => {
   });
 
   it.each([
+    { layout: { hidden_rows: [0] }, workingSize: false },
+    { layout: { hidden_columns: [0] }, workingSize: true },
+  ])("passes through XLSX visibility: $layout", async ({ layout, workingSize }) => {
+    const { client, runtime, view } = await opened();
+    const inspect = vi.fn(async (_bytes: ArrayBuffer, _format: string, _options: unknown, profile?: string) => {
+      if (workingSize && !profile) throw new FakeDesignerRuntimeError("capacity_exceeded", client.currentRevision);
+      return { sheets: [{ name: "Sheet1", has_header: true, layout, columns: [{ name: "Status", width: null }], rows: [[]] }], ledger: [] };
+    });
+    Object.assign(client, { inspectSpreadsheet: inspect });
+
+    await expect(runtime.inspectSpreadsheet(new ArrayBuffer(4), "xlsx", { delimiter: ",", header: true }))
+      .resolves.toMatchObject({ sheets: [{ layout }] });
+    expect(await runtime.read()).toEqual(view);
+  });
+
+  it.each([
     { width: 12 }, { number_format: "0.00" }, { bold: true }, { fill: "#ff0000" },
     { wrap: true }, { border: true }, { alignment: "right" },
   ])("retains the capacity refusal when working-size would drop %j", async presentation => {
@@ -1573,6 +1594,7 @@ describe("createSheetRuntime", () => {
   it("refuses a catalog reply that names a different table", async () => {
     const { client, runtime, view } = await opened();
     client.hooks.queryTableWindow = async (revision, _collection, start) => ({
+      cell_styling: view.table.cell_styling,
       revision,
       collection: { ...view.table.collection, key: "other" },
       columns: view.table.columns,
@@ -1640,6 +1662,7 @@ describe("createSheetRuntime", () => {
         }),
       install: (client: FakeClient) => {
         client.hooks.queryTableWindow = async (_revision, _collection, start) => ({
+          cell_styling: CELL_STYLING,
           revision: "stale", collection: COLLECTION, columns_revision: "c1", total_rows: 0, unfiltered_rows: 0, start,
           columns: [
             { id: "f1", key: "impact", display_name: "impact", field_type: "number", required: true },
@@ -1664,7 +1687,7 @@ describe("createSheetRuntime", () => {
         ] });
         client.hooks.queryTableWindow = async (_revision, key, start) => {
           if (key === "inventory") throw new Error("unavailable table");
-          return { revision: "r1", collection: COLLECTION, columns_revision: "c1", total_rows: 0, unfiltered_rows: 0, start, columns: [
+          return { cell_styling: CELL_STYLING, revision: "r1", collection: COLLECTION, columns_revision: "c1", total_rows: 0, unfiltered_rows: 0, start, columns: [
             { id: "f1", key: "impact", display_name: "impact", field_type: "number", required: true },
             { id: "f2", key: "notes", display_name: "notes", field_type: "text", required: true },
           ], rows: [] };
@@ -2017,13 +2040,22 @@ describe("native table and row adapter", () => {
     expect(client.calls.newTable).toEqual([]);
   });
 
+  it("sends one Work command for a counted blank row insert", async () => {
+    const { runtime, client, view } = await opened();
+    await runtime.insertRow(witnessOf(view), COLLECTION.key, [], "e1", 2);
+    expect(client.calls.trackerCommand).toEqual([{
+      type: "insert_row", expected_revision: view.revision, collection: COLLECTION.key,
+      initializers: [], position: { before: "e1" }, count: 2,
+    }]);
+  });
+
   it("snapshots row initializers and removal identities before the serialized dispatch", async () => {
     const { runtime, client, view } = await opened();
     const inputs = [{ field: "f1", input: { kind: "number" as const, input: "" } }];
-    const inserted = runtime.insertRow(witnessOf(view), COLLECTION.key, inputs);
+    const inserted = runtime.insertRow(witnessOf(view), COLLECTION.key, inputs, "e1");
     inputs[0]!.input.input = "0";
     const next = await inserted;
-    expect(client.calls.trackerCommand[0]).toMatchObject({ initializers });
+    expect(client.calls.trackerCommand[0]).toMatchObject({ initializers, position: { before: "e1" } });
     const entities = ["e1"];
     const removed = runtime.removeRows(witnessOf(next.view), COLLECTION.key, entities);
     entities[0] = "different-entity";
@@ -2058,6 +2090,19 @@ describe("native table and row adapter", () => {
     await pending;
     expect(client.calls.trackerCommand[0]).toEqual({ type: "edit_cells", expected_revision: view.revision,
       edits: [{ target: { entity: "e1", field: "f1" }, input: { kind: "number", input: "1,300" } }] });
+  });
+
+  it("dispatches one revision-checked move with stable cell IDs", async () => {
+    const { runtime, client, view } = await opened();
+    const moves = [{ from: { entity: "e1", field: "f1" }, to: { entity: "e2", field: "f1" } }];
+    const pending = runtime.moveCells(witnessOf(view), moves);
+    moves[0]!.to.entity = "other";
+    const confirmed = await pending;
+    expect(client.calls.trackerCommand).toEqual([{
+      type: "move_cells", expected_revision: view.revision,
+      moves: [{ from: { entity: "e1", field: "f1" }, to: { entity: "e2", field: "f1" } }],
+    }]);
+    expect(confirmed.view.revision).toBe(confirmed.publication.resulting_revision);
   });
 
   const edits = [{ target: { entity: "e1", field: "f1" }, input: { kind: "number" as const, input: "1,300" } },
@@ -2563,6 +2608,7 @@ describe("whole-table reads above Work's 1,000-row query", () => {
     client.calls.queryTableWindow.length = 0;
     client.hooks.queryTable = async () => { throw new FakeDesignerRuntimeError("use_window_query", client.currentRevision); };
     const windowOf = (revision: string, start: number, count: number): TableWindowProjection => ({
+      cell_styling: base.cell_styling,
       revision,
       collection: base.collection,
       columns: base.columns,
@@ -2664,6 +2710,7 @@ describe("table addition adapter", () => {
       collections: [COPY, COLLECTION],
     });
     client.hooks.queryTable = async key => ({
+      cell_styling: CELL_STYLING,
       revision: client.currentRevision, collection: key === COPY.key ? COPY : COLLECTION,
       columns: [{ id: "f1", key: "a", display_name: "A", field_type: "text", required: false }], rows: [],
     });
@@ -2723,6 +2770,7 @@ describe("table duplication adapter", () => {
       collections: [COLLECTION, COPY],
     });
     client.hooks.queryTable = async (key) => ({
+      cell_styling: CELL_STYLING,
       revision: client.currentRevision,
       collection: key === COPY.key ? COPY : COLLECTION,
       columns: [{ id: "f1", key: "impact", display_name: "impact", field_type: "number", required: true }],
@@ -2773,7 +2821,7 @@ describe("table duplication adapter", () => {
     });
     client.hooks.queryTable = async (key) => {
       if (key === COPY.key) throw new FakeDesignerRuntimeError("missing_collection", client.currentRevision);
-      return { revision: client.currentRevision, collection: COLLECTION, columns: [], rows: [] };
+      return { cell_styling: CELL_STYLING, revision: client.currentRevision, collection: COLLECTION, columns: [], rows: [] };
     };
 
     const undone = await runtime.trackerHistory(witnessOf(confirmed.view), "undo");

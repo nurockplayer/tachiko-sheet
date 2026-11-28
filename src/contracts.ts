@@ -90,6 +90,8 @@ export type NewTableColumn = { name: string; field_type: "text" | "number" | "da
 export type ColumnInitializer = { entity: string; input: ScalarValueEdit };
 /** Cell and row payloads are tracker scalars; formula text never rides them. */
 export type CellEdit = { target: FieldTarget; input: ScalarValueEdit | { kind: "clear" } };
+export type CellMove = { from: FieldTarget; to: FieldTarget };
+export type CellMoveSource = { entities: string[]; fields: string[] };
 export type RowInitializer = { field: string; input: ScalarValueEdit };
 /** Refusals retain the draft; recovery must never replay a dispatched command. */
 export type RowCommandOutcome =
@@ -115,8 +117,10 @@ export interface SheetRuntime {
   newBlankWorkbook(): Promise<WorkbookView>;
   writeCellAt(witness: ViewWitness, collection: string, row: number, column: number, input: string | ScalarValueEdit): Promise<ConfirmedPublication>;
   addTable(witness: ViewWitness, name: string, columns: NewTableColumn[]): Promise<ConfirmedPublication>;
-  insertRow(witness: ViewWitness, collection: string, initializers: RowInitializer[]): Promise<ConfirmedPublication>;
+  rangeToTable(witness: ViewWitness, range: SelectionStatisticsRange, name: string, hasHeader: boolean): Promise<ConfirmedPublication>;
+  insertRow(witness: ViewWitness, collection: string, initializers: RowInitializer[], before?: string, count?: number): Promise<ConfirmedPublication>;
   editCells(witness: ViewWitness, edits: CellEdit[]): Promise<ConfirmedPublication>;
+  moveCells(witness: ViewWitness, moves: CellMove[]): Promise<ConfirmedPublication>;
   pasteCells(witness: ViewWitness, collection: string, startEntity: string | null, startField: string, rows: PasteCellInput[][]): Promise<ConfirmedPublication>;
   pasteCellsAt(witness: ViewWitness, collection: string, row: number, column: number, rows: PasteCellInput[][]): Promise<ConfirmedPublication>;
   addColumn(witness: ViewWitness, collection: string, name: string, fieldType: NewTableColumn["field_type"], initializers: ColumnInitializer[] | undefined, required?: boolean): Promise<ConfirmedPublication>;
@@ -125,6 +129,7 @@ export interface SheetRuntime {
   /** Read Work's capacity accounting for a revision; null when the kit lacks the capability. */
   queryCapacity(expectedRevision?: string): Promise<CapacityProjection | null>;
   setColumnWidth(witness: ViewWitness, collection: string, field: string, width: number | null): Promise<ConfirmedPublication>;
+  setTableVisibility(witness: ViewWitness, collection: string, entities: string[], fields: string[], hidden: boolean): Promise<ConfirmedPublication>;
   setCellStyle(witness: ViewWitness, collection: string, rows: CellStyleRows, fields: string[], changes: CellStyleChange[]): Promise<ConfirmedPublication>;
   setColumnAlignment(witness: ViewWitness, collection: string, field: string, alignment: CellAlignment | null): Promise<ConfirmedPublication>;
   setColumnDateFormat(witness: ViewWitness, collection: string, field: string, format: DateFormat | null): Promise<ConfirmedPublication>;
@@ -413,20 +418,24 @@ export interface SheetShellProps {
   onNewBlankWorkbook?(): Promise<boolean>;
   onWriteCellAt?(witness: ViewWitness, collection: string, row: number, column: number, input: string | ScalarValueEdit): Promise<RowCommandOutcome>;
   onEditCells?(witness: ViewWitness, edits: CellEdit[]): Promise<RowCommandOutcome>;
+  onMoveCells?(witness: ViewWitness, moves: CellMove[]): Promise<RowCommandOutcome>;
+  onMoveCellsAt?(witness: ViewWitness, row: number, column: number, source: CellMoveSource, values?: CellEdit["input"][]): Promise<RowCommandOutcome>;
   onCopyFormula?(witness: ViewWitness, request: FormulaCopy): Promise<RowCommandOutcome>;
   onPasteCells?(witness: ViewWitness, collection: string, startEntity: string | null, startField: string, rows: PasteCellInput[][]): Promise<RowCommandOutcome>;
   onPasteCellsAt?(witness: ViewWitness, collection: string, row: number, column: number, rows: PasteCellInput[][]): Promise<RowCommandOutcome>;
-  onInsertRow?(witness: ViewWitness, collection: string, initializers: RowInitializer[]): Promise<RowCommandOutcome>;
+  onInsertRow?(witness: ViewWitness, collection: string, initializers: RowInitializer[], before?: string, count?: number): Promise<RowCommandOutcome>;
   onAddColumn?(witness: ViewWitness, collection: string, name: string, fieldType: NewTableColumn["field_type"], initializers: ColumnInitializer[] | undefined, required?: boolean): Promise<RowCommandOutcome>;
   onSetColumnRequiredness?(witness: ViewWitness, collection: string, field: string, required: boolean): Promise<RowCommandOutcome>;
   onSetColumnConstraint?(witness: ViewWitness, collection: string, field: string, constraint: FieldConstraintInput): Promise<RowCommandOutcome>;
   onSetColumnWidth?(witness: ViewWitness, collection: string, field: string, width: number | null): Promise<RowCommandOutcome>;
+  onSetTableVisibility?(witness: ViewWitness, collection: string, entities: string[], fields: string[], hidden: boolean): Promise<RowCommandOutcome>;
   onSetCellStyle?(witness: ViewWitness, collection: string, rows: CellStyleRows, fields: string[], changes: CellStyleChange[]): Promise<RowCommandOutcome>;
   onSetColumnAlignment?(witness: ViewWitness, collection: string, field: string, alignment: CellAlignment | null): Promise<RowCommandOutcome>;
   onSetColumnDateFormat?(witness: ViewWitness, collection: string, field: string, format: DateFormat | null): Promise<RowCommandOutcome>;
   onSetColumnNumberFormat?(witness: ViewWitness, collection: string, field: string | readonly string[], format: NumberFormat | null): Promise<RowCommandOutcome>;
   onRenameTable?(witness: ViewWitness, collection: string, name: string): Promise<RowCommandOutcome>;
   onAddTable?(witness: ViewWitness, name: string, columns: NewTableColumn[]): Promise<RowCommandOutcome>;
+  onRangeToTable?(witness: ViewWitness, range: SelectionStatisticsRange, name: string, hasHeader: boolean): Promise<RowCommandOutcome>;
   onDeleteTable?(witness: ViewWitness, collection: string): Promise<RowCommandOutcome>;
   onRenameColumn?(witness: ViewWitness, collection: string, field: string, name: string): Promise<RowCommandOutcome>;
   onRemoveColumn?(witness: ViewWitness, collection: string, field: string): Promise<RowCommandOutcome>;

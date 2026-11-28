@@ -97,10 +97,24 @@ export class WorkerDesignerClient {
             throw new Error("Expected imported project open.");
         return expectResponse("opened_window", reply.response);
     }
+    async reopenImportedXlsxWorkingSize(expected) {
+        const reply = await this.#spreadsheet({
+            type: "reopen_imported_xlsx_working_size", expected, occurrence_id: freshOccurrenceId(),
+        });
+        if (reply.status !== "ok")
+            throw new Error("Expected working-size XLSX reopen.");
+        return expectResponse("opened_window", reply.response);
+    }
     async exportSpreadsheet(expectedRevision, metadata, format, collection) {
         const reply = await this.#spreadsheet({ type: "export", expected_revision: expectedRevision, metadata, format, collection });
         if (reply.status !== "spreadsheet_exported")
             throw new Error("Expected spreadsheet export.");
+        return reply.export;
+    }
+    async exportSpreadsheetOverwrite(expected) {
+        const reply = await this.#spreadsheet({ type: "export_xlsx_overwrite", expected });
+        if (reply.status !== "spreadsheet_exported")
+            throw new Error("Expected XLSX overwrite export.");
         return reply.export;
     }
     async exportNativeTablesSpreadsheet(expectedRevision, collection, format) {
@@ -164,12 +178,18 @@ export class WorkerDesignerClient {
     async pasteCellsAt(expectedRevision, collection, row, column, rows) {
         return this.trackerCommand({ type: "paste_cells_at", expected_revision: expectedRevision, collection, row, column, rows });
     }
+    async moveCellsAt(expectedRevision, collection, moves) {
+        return this.trackerCommand({ type: "move_cells_at", expected_revision: expectedRevision, collection, moves });
+    }
     async newTable(name, columns) {
         return expectResponse("opened", await this.#command({ type: "new_table", occurrence_id: freshOccurrenceId(), name, columns }));
     }
     /** Create a table whose session profile is the working-size one. */
     async newTableWorkingSize(name, columns) {
         return expectResponse("opened_window", await this.#command({ type: "new_table", occurrence_id: freshOccurrenceId(), name, columns, profile: "working_size" }));
+    }
+    async rangeToTable(expectedRevision, range, name, hasHeader) {
+        return expectResponse("duplicated", await this.#command({ type: "range_to_table", expected_revision: expectedRevision, range, name, has_header: hasHeader }));
     }
     async duplicateCollection(expectedRevision, collection, name, columnNames, toIndex) {
         const columns = columnNames === undefined ? {} : { column_names: columnNames };
@@ -226,6 +246,9 @@ export class WorkerDesignerClient {
     }
     async setCellStyleRange(expectedRevision, collection, row, rowCount, fields, changes) {
         return this.trackerCommand({ type: "set_cell_style_range", expected_revision: expectedRevision, collection, row, row_count: rowCount, fields, changes });
+    }
+    async setTableVisibility(expectedRevision, collection, entities, fields, hidden) {
+        return this.trackerCommand({ type: "set_table_visibility", expected_revision: expectedRevision, collection, entities, fields, hidden });
     }
     async setColumnWidth(expectedRevision, collection, field, width) {
         return this.trackerCommand({ type: "set_column_width", expected_revision: expectedRevision, collection, field, width });
