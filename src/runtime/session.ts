@@ -1700,6 +1700,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     format: SpreadsheetFormat,
     options: ImportOptions,
     selection: ImportSelection,
+    writableXlsx = false,
   ): Promise<ImportedWorkbook> {
     const requestedAt = epoch;
     return enqueue(async () => {
@@ -1752,18 +1753,23 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
           // opaque v3 snapshot through Work's supported working-size boundary
           // so edits reach Work's value checks instead of the 64 KiB wire cap.
           const revision = imported.opened.bootstrap.revision;
-          const project = await afterNotReplaced(requestedAt,
-            dispatch(kit, () => client.exportProjectV3(revision)));
-          requireCurrentProjectionRevision(revision, project.revision, "imported project export");
-          const open = capability(client.openImportedProjectWorkingSize, "working-size imported-project open");
-          let opened;
+          const expected = { scope: read.view.occurrence, revision };
+          let reopen: () => Promise<OpenedWindowProjection>;
+          if (writableXlsx) {
+            const open = capability(client.reopenImportedXlsxWorkingSize, "working-size XLSX reopen");
+            reopen = () => open.call(client, expected);
+          } else {
+            const project = await afterNotReplaced(requestedAt, dispatch(kit, () => client.exportProjectV3(revision)));
+            requireCurrentProjectionRevision(revision, project.revision, "imported project export");
+            const open = capability(client.openImportedProjectWorkingSize, "working-size imported-project open");
+            reopen = () => open.call(client, project.bytes.slice(0), imported.metadata);
+          }
           try {
-            opened = await afterNotReplaced(requestedAt,
-              dispatch(kit, () => open.call(client, project.bytes.slice(0), imported.metadata)));
+            const opened = await afterNotReplaced(requestedAt, dispatch(kit, reopen));
+            requestByteLimit = opened.profile === "working_size" ? MAX_PROJECT_TRANSFER_BYTES : MAX_WIRE_REQUEST_BYTES;
           } catch (error) {
             throw new OpenedProjectionRecoveryError(error, error instanceof UnknownOperationOutcomeError ? "unknown" : "opened");
           }
-          requestByteLimit = opened.profile === "working_size" ? MAX_PROJECT_TRANSFER_BYTES : MAX_WIRE_REQUEST_BYTES;
           read = await loadCoherentView(kit, client, requestedAt, null);
         }
       } catch (error) {
@@ -1817,6 +1823,19 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
         residentCollection = live.collection;
         throw new PublishedProjectionRecoveryError(publication, error);
       }
+    });
+  }
+
+  function exportSpreadsheetOverwrite(witness: ViewWitness) {
+    return enqueue(async () => {
+      const live = requireWitness(witness);
+      const expected = epoch;
+      const { kit, client } = await loadKitOnce();
+      const overwrite = capability(client.exportSpreadsheetOverwrite, "XLSX overwrite export");
+      const exported = await afterUsable(expected,
+        dispatch(kit, () => overwrite.call(client, { scope: live.scope, revision: live.revision })));
+      requireCurrentProjectionRevision(live.revision, exported.revision, "XLSX overwrite export");
+      return exported;
     });
   }
 
@@ -1921,6 +1940,6 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     prepare,
     addTable, rangeToTable, newTable, newBlankWorkbook, writeCellAt, insertRow, editCells, moveCells, pasteCells, pasteCellsAt, addColumn, setColumnRequiredness, setColumnConstraint, setColumnNumberFormat, setColumnDateFormat, setColumnAlignment, setCellStyle, setColumnWidth, setTableVisibility, queryCapacity, querySelectionStatistics, queryColumnTotals, queryDistinctValues, queryGroupTotals, translateA1Formula, copyFormula, renameTable, deleteTable, moveCollection, renameColumn, removeColumn, moveColumn, removeRows, duplicateCollection, openFiles, openCanonical, openOpaque, openWorkFile, exportWorkFile, read, selectCollection, readFields, edit, editConfirmed, trackerHistory, exportCanonical, exportOpaque,
     listKeyedGroupedSumBindings, createKeyedGroupedSum, queryKeyedGroupedSum, discoverKeyedGroupedSums,
-    inspectSpreadsheet, importSpreadsheet, previewCleanup, commitCleanup, exportSpreadsheet, exportNativeTables, validateImportedProject, close,
+    inspectSpreadsheet, importSpreadsheet, previewCleanup, commitCleanup, exportSpreadsheet, exportSpreadsheetOverwrite, exportNativeTables, validateImportedProject, close,
   };
 }

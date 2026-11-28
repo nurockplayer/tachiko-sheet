@@ -1,6 +1,8 @@
 import { openedCompanions } from "./import-companion.js";
 /** A file the desktop host opened for the page, or why it could not. */
-export type OpenedFile = { file: File } | { refused: string };
+export type OpenedFile = { file: File; xlsxToken?: string } | { refused: string };
+export type XlsxSaveTarget = (exportBytes: () => Promise<ArrayBuffer>) => Promise<"saved" | "cancelled" | "copy">;
+export const openedXlsxTargets = new WeakMap<File, XlsxSaveTarget>();
 
 const TYPES: Record<string, string> = {
   csv: "text/csv",
@@ -26,7 +28,11 @@ export function decodeOpenedFile(frame: Uint8Array): OpenedFile | null {
     companion = new TextDecoder().decode(frame.subarray(offset, offset + size));
     offset += size;
   }
+  const xlsxToken = frame[0] === 3
+    ? new DataView(frame.buffer, frame.byteOffset, frame.byteLength).getBigUint64(offset, true).toString()
+    : undefined;
+  if (xlsxToken !== undefined) offset += 8;
   const file = new File([frame.slice(offset)], text, { type: TYPES[extension] ?? "" });
   if (companion !== undefined) openedCompanions.set(file, companion);
-  return { file };
+  return { file, ...(xlsxToken !== undefined ? { xlsxToken } : {}) };
 }

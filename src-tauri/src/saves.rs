@@ -4,8 +4,8 @@
 //! destination with a Save sheet and creates the file. WebKit downloads are not
 //! used, so one owner sees an export from request to file.
 //!
-//! - Exports are saved as new files only ("Save a copy"): an existing name —
-//!   a file, a folder, a symlink, a pipe — is never opened or replaced.
+//! - Save a Copy creates a new file. In-place Save receives an XLSX
+//!   destination from the native Open path, with the original file identity.
 //! - The page orders its saves; the host serves one Save sheet at a time.
 //! - Each page load the host allows starts a new page epoch; a page learns it
 //!   when it starts, and a save from an earlier page is refused.
@@ -16,8 +16,8 @@
 //! - Each save has an id; its receipt is kept, so a transport retry of the
 //!   same save returns the original outcome instead of a guess.
 //! - The bytes go to an exclusively created temporary file in the destination
-//!   folder, which is moved into place only if the name is still free
-//!   (`RENAME_EXCL`, or the OS's equivalent), checked to be that file, and the
+//!   folder. Save a Copy requires a free name, and in-place Save requires
+//!   the original file. After the move the file identity is checked and the
 //!   folder flushed.
 
 use std::collections::{HashMap, VecDeque};
@@ -44,7 +44,7 @@ use std::sync::{Mutex, MutexGuard};
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
-    MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -217,6 +217,18 @@ impl Saves {
         destination: PathBuf,
         companion: Option<Vec<u8>>,
     ) -> Result<Published, WriteError> {
+        self.publish_write(epoch, move || {
+            if let Some(companion) = companion {
+                write_with_companion(&bytes, &companion, &destination)
+            } else { write_new(&bytes, &destination) }
+        }).await
+    }
+
+    pub async fn publish_write(
+        &self,
+        epoch: u64,
+        write: impl FnOnce() -> Result<(), WriteError> + Send + 'static,
+    ) -> Result<Published, WriteError> {
         loop {
             let changed = self.changed.notified();
             {
@@ -231,11 +243,7 @@ impl Saves {
             }
             changed.await;
         }
-        let written = tauri::async_runtime::spawn_blocking(move || {
-            if let Some(companion) = companion {
-                write_with_companion(&bytes, &companion, &destination)
-            } else { write_new(&bytes, &destination) }
-        })
+        let written = tauri::async_runtime::spawn_blocking(write)
             .await
             .unwrap_or_else(|_| {
                 Err(WriteError::Unconfirmed(io::Error::other(
@@ -419,14 +427,66 @@ fn wide_path(path: &Path) -> Vec<u16> {
     wide
 }
 
+#[derive(Debug, PartialEq)]
+struct FileStamp {
+    id: Identity,
+    length: u64,
+    modified: std::time::SystemTime,
+}
+
+impl FileStamp {
+    fn of(file: &File) -> io::Result<Self> {
+        let metadata = file.metadata()?;
+        Ok(Self { id: open_identity(file)?, length: metadata.len(), modified: metadata.modified()? })
+    }
+}
+
+/// A destination selected by the user and tied to the file the host read.
+#[derive(Debug, PartialEq)]
+pub struct OpenedXlsx {
+    path: PathBuf,
+    stamp: FileStamp,
+}
+
+impl OpenedXlsx {
+    pub fn capture(path: &Path, file: &File) -> io::Result<Self> {
+        let target = Self { path: path.to_owned(), stamp: FileStamp::of(file)? };
+        target.unchanged()?;
+        Ok(target)
+    }
+
+    fn unchanged(&self) -> io::Result<std::fs::Permissions> {
+        let changed = || io::Error::other("the original workbook changed since it was opened or last saved");
+        let metadata = std::fs::symlink_metadata(&self.path)?;
+        if !metadata.is_file() || identity(&self.path)? != self.stamp.id {
+            return Err(changed());
+        }
+        let file = OpenOptions::new().write(true).open(&self.path)?;
+        if FileStamp::of(&file)? != self.stamp {
+            return Err(changed());
+        }
+        Ok(metadata.permissions())
+    }
+
+    pub fn write(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+        self.stamp = write_at(bytes, &self.path, Some(self))?;
+        Ok(())
+    }
+}
+
 /// Move `from` to `to` only if `to` does not exist (`MoveFileExW` without
 /// `MOVEFILE_REPLACE_EXISTING`): an existing entry is never replaced.
 #[cfg(windows)]
 fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    move_windows(from, to, MOVEFILE_WRITE_THROUGH)
+}
+
+#[cfg(windows)]
+fn move_windows(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
     let (from, to) = (wide_path(from), wide_path(to));
     // SAFETY: both are valid NUL-terminated wide strings for the call, which
     // does not keep them.
-    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } != 0 {
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) } != 0 {
         Ok(())
     } else {
         Err(io::Error::last_os_error())
@@ -436,6 +496,10 @@ fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 /// Create `destination` with `bytes` as a new file; never open or replace
 /// anything already there.
 pub fn write_new(bytes: &[u8], destination: &Path) -> Result<(), WriteError> {
+    write_at(bytes, destination, None).map(|_| ())
+}
+
+fn write_at(bytes: &[u8], destination: &Path, opened: Option<&OpenedXlsx>) -> Result<FileStamp, WriteError> {
     static UNIQUE: AtomicU64 = AtomicU64::new(0);
     let not_saved = WriteError::NotSaved;
     let folder = destination
@@ -454,9 +518,11 @@ pub fn write_new(bytes: &[u8], destination: &Path) -> Result<(), WriteError> {
         )));
     }
     // Looked at without opening or following it.
-    if std::fs::symlink_metadata(destination).is_ok() {
-        return Err(WriteError::Exists);
-    }
+    let permissions = match opened {
+        Some(opened) => Some(opened.unchanged().map_err(not_saved)?),
+        None if std::fs::symlink_metadata(destination).is_ok() => return Err(WriteError::Exists),
+        None => None,
+    };
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.subsec_nanos());
@@ -474,6 +540,7 @@ pub fn write_new(bytes: &[u8], destination: &Path) -> Result<(), WriteError> {
     let still_ours = |path: &Path| identity(path).is_ok_and(|named| named == ours);
     let prepared = output
         .write_all(bytes)
+        .and_then(|()| permissions.map_or(Ok(()), |mode| output.set_permissions(mode)))
         .and_then(|()| output.sync_all())
         .and_then(|()| {
             if still_ours(&temporary) {
@@ -484,7 +551,17 @@ pub fn write_new(bytes: &[u8], destination: &Path) -> Result<(), WriteError> {
                 ))
             }
         });
-    if let Err(error) = prepared.and_then(|()| rename_new(&temporary, destination)) {
+    let placement = prepared.and_then(|()| {
+        if let Some(opened) = opened {
+            opened.unchanged()?;
+            #[cfg(unix)]
+            return std::fs::rename(&temporary, destination);
+            #[cfg(windows)]
+            return move_windows(&temporary, destination, MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING);
+        }
+        rename_new(&temporary, destination)
+    });
+    if let Err(error) = placement {
         if still_ours(&temporary) {
             let _ = std::fs::remove_file(&temporary);
         }
@@ -513,7 +590,7 @@ pub fn write_new(bytes: &[u8], destination: &Path) -> Result<(), WriteError> {
     {
         // Nothing to flush: MOVEFILE_WRITE_THROUGH already flushed the move.
     }
-    Ok(())
+    FileStamp::of(&output).map_err(unconfirmed)
 }
 
 #[cfg(test)]

@@ -391,6 +391,7 @@ fn on_navigation(app: &AppHandle, url: &Url) -> bool {
         // A page the host allowed: it starts with saving and the runtime open.
         *lock(&guard.deciding) = Deciding::Idle;
         app.state::<Saves>().new_page();
+        app.state::<opened_file::OpenedFiles>().new_page();
         app.state::<RuntimeChannel>().new_page();
         return true;
     }
@@ -487,7 +488,14 @@ async fn save_export(
             let length = request.headers().get("tachiko-companion-length")
                 .and_then(|value| value.to_str().ok()).unwrap_or("0").parse::<usize>();
             match length {
-                Ok(length) => save_frame(&app, &saves, frame, length).await,
+                Ok(length) => {
+                    let token = request.headers().get("tachiko-opened-xlsx")
+                        .map(|value| value.to_str().ok().and_then(|text| text.parse::<u64>().ok()));
+                    match token {
+                        Some(None) => Err("The XLSX save target could not be read. Nothing was saved.".to_owned()),
+                        _ => save_frame(&app, &saves, frame, length, token.flatten()).await,
+                    }
+                },
                 Err(_) => Err("The companion could not be read. Nothing was saved.".to_owned()),
             }
         },
@@ -503,7 +511,7 @@ async fn save_export(
 
 const SAVE_ID_HEADER: &str = "tachiko-save-id";
 
-async fn save_frame(app: &AppHandle, saves: &Saves, frame: &[u8], companion_length: usize) -> Result<String, String> {
+async fn save_frame(app: &AppHandle, saves: &Saves, frame: &[u8], companion_length: usize, xlsx_token: Option<u64>) -> Result<String, String> {
     let Some((epoch, name, bytes)) = parse_save_frame(frame) else {
         return Err("The export could not be read. Nothing was saved.".to_owned());
     };
@@ -515,10 +523,17 @@ async fn save_frame(app: &AppHandle, saves: &Saves, frame: &[u8], companion_leng
     e2e::log(&format!("save requested {name}"));
     // One Save sheet at a time; the leave decision never waits on this.
     let _turn = saves.turn.lock().await;
-    let Some(destination) = choose_destination(app, &name).await else {
-        return Ok("cancelled".to_owned());
+    let published = if let Some(token) = xlsx_token {
+        let target = app.state::<opened_file::OpenedFiles>().xlsx_target(epoch, token)
+            .ok_or_else(|| "The original XLSX is no longer open. Nothing was saved.".to_owned())?;
+        let bytes = bytes.to_vec();
+        saves.publish_write(epoch, move || lock(&target).write(&bytes)).await
+    } else {
+        let Some(destination) = choose_destination(app, &name).await else {
+            return Ok("cancelled".to_owned());
+        };
+        saves.publish_with_companion(epoch, bytes.to_vec(), destination, (!companion.is_empty()).then(|| companion.to_vec())).await
     };
-    let published = saves.publish_with_companion(epoch, bytes.to_vec(), destination, (!companion.is_empty()).then(|| companion.to_vec())).await;
     #[cfg(feature = "e2e")]
     e2e::log(&format!("saved {name}: {published:?}"));
     match published {

@@ -1,6 +1,6 @@
 import type { ImportCompanion } from "../contracts.js";
 import { openedFileCompanion } from "./import-companion.js";
-import { decodeOpenedFile } from "./opened-file";
+import { decodeOpenedFile, openedXlsxTargets, type OpenedFile } from "./opened-file.js";
 import { invoke } from "@tauri-apps/api/core";
 import type { HostFiles, SaveOutcome } from "./host-files.js";
 import { pageIdentity } from "./tauri-page.js";
@@ -35,7 +35,7 @@ export function encodeSaveFrame(saveEpoch: number, name: string, bytes: Uint8Arr
   return frame;
 }
 
-async function save(suggestedName: string, content: Blob | Promise<Blob>, companion?: ImportCompanion): Promise<SaveOutcome> {
+async function save(suggestedName: string, content: Blob | Promise<Blob>, companion?: ImportCompanion, xlsxToken?: string): Promise<"saved" | "cancelled"> {
   const bytes = new Uint8Array(await (await content).arrayBuffer());
   const metadata = companion ? encoder.encode(JSON.stringify(companion)) : new Uint8Array(0);
   const payload = new Uint8Array(metadata.byteLength + bytes.byteLength);
@@ -44,7 +44,11 @@ async function save(suggestedName: string, content: Blob | Promise<Blob>, compan
   let outcome: string;
   try {
     // The id lets a transport retry of this save return its original receipt.
-    outcome = await invoke<string>("save_export", frame, { headers: { "tachiko-save-id": crypto.randomUUID(), "tachiko-companion-length": String(metadata.byteLength) } });
+    outcome = await invoke<string>("save_export", frame, { headers: {
+      "tachiko-save-id": crypto.randomUUID(),
+      "tachiko-companion-length": String(metadata.byteLength),
+      ...(xlsxToken !== undefined ? { "tachiko-opened-xlsx": xlsxToken } : {}),
+    } });
   } catch (error) {
     // The host answers a failure with its own message; anything else means
     // the reply was lost and the file may or may not have been written.
@@ -57,23 +61,31 @@ async function save(suggestedName: string, content: Blob | Promise<Blob>, compan
   return outcome;
 }
 
-/** The desktop host writes exports itself, after asking with a Save sheet. */
+async function takeFile(options?: { pick?: boolean; spreadsheet?: boolean }): Promise<OpenedFile | null> {
+  const opened = decodeOpenedFile(new Uint8Array(await invoke<ArrayBuffer>("take_opened_file", options)));
+  if (opened && "file" in opened && opened.xlsxToken !== undefined) {
+    const { file, xlsxToken } = opened;
+    openedXlsxTargets.set(file, (exportBytes) => enqueueSave(async () =>
+      save(file.name, new Blob([await exportBytes()]), undefined, xlsxToken)));
+  }
+  return opened;
+}
+
+function enqueueSave<T>(write: () => Promise<T>): Promise<T> {
+  // Count and order the save before awaits, so leaving sees the pending write.
+  pending += 1;
+  const run = queue.then(write);
+  queue = run.catch(() => undefined);
+  return run.finally(() => { pending -= 1; });
+}
+
+/** The desktop host writes picked XLSX files and asks where to save exports. */
 export const tauriHostFiles: HostFiles = {
-  async pickWorkFile() {
-    return decodeOpenedFile(new Uint8Array(await invoke<ArrayBuffer>("take_opened_file", { pick: true })));
-  },
-  async takeOpenedFile() {
-    return decodeOpenedFile(new Uint8Array(await invoke<ArrayBuffer>("take_opened_file")));
-  },
+  pickWorkFile: () => takeFile({ pick: true }),
+  pickSpreadsheet: () => takeFile({ spreadsheet: true }),
+  takeOpenedFile: () => takeFile(),
   async readImportCompanion(file) { return openedFileCompanion(file); },
-  saveFile(suggestedName, content, companion) {
-    // Count and order the save before any await, so it is never invisible to
-    // the guard and a slower encoding cannot be overtaken by a later save.
-    pending += 1;
-    const run = queue.then(() => save(suggestedName, content, companion));
-    queue = run.catch(() => undefined);
-    return run.finally(() => {
-      pending -= 1;
-    });
+  saveFile(suggestedName, content, companion): Promise<SaveOutcome> {
+    return enqueueSave(() => save(suggestedName, content, companion));
   },
 };

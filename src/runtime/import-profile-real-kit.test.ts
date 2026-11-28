@@ -134,6 +134,27 @@ describe("working-size imported sessions with the vendored kit", () => {
     } finally { client.close(); }
   }, 30_000);
 
+  it("retains XLSX overwrite proof and the working-size editing limit", async () => {
+    const client = await realClient();
+    const runtime = createSheetRuntime(async () => ({ ...kit, createExperimentalDesignerClient: () => client }));
+    try {
+      const source = await readFile(new URL("../../tests/fixtures/excel/n24-original.xlsx", import.meta.url));
+      const bytes = Uint8Array.from(source).buffer;
+      const types = { column_types: [["text", "text", "date"] as ("text" | "date")[]], extra_columns: [[]] };
+      const imported = await runtime.importSpreadsheet(bytes, "xlsx", options, types, true);
+      expect(imported.metadata.version).toBe(1);
+      expect(runtime.requestByteLimit).toBeGreaterThan(70_000);
+      const { table } = imported.view;
+      const edited = await runtime.editCells(imported.view, table.columns.slice(0, 2).map(column => ({
+        target: { entity: table.rows[0]!.id, field: column.id },
+        input: { kind: "text" as const, value: "x".repeat(35_000) },
+      })));
+      await expect(runtime.exportSpreadsheetOverwrite(edited.view)).resolves.toMatchObject({
+        revision: edited.view.revision,
+      });
+    } finally { client.close(); }
+  }, 30_000);
+
   it("admits a 129-row XLSX with a formula through application inspection and import", async () => {
     const client = await realClient();
     const runtime = createSheetRuntime(async () => ({ ...kit, createExperimentalDesignerClient: () => client }));

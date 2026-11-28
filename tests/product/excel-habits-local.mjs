@@ -3110,24 +3110,94 @@ const cases = [
     for (const gap of missing) console.error(`N16: ${gap}`);
     assert.deepEqual(missing, [], missing.join("; "));
   } },
-  { id: "N24", name: "Save semantics", tier: "A", manualAfterRun: true, note: "Native desktop verification must compare the opened XLSX and directory after Save for original-file update, stray copies and wrong-file overwrites; Chromium cannot write back an uploaded file.", run: async (page) => {
+  { id: "N24", name: "Save semantics", tier: "A", run: async (page) => {
+    const fixture = new URL("../fixtures/excel/n24-original.xlsx", import.meta.url);
+    const original = await readFile(fixture);
+    const refused = execFileSync("python3", ["-I", "-c", String.raw`
+import io, sys, zipfile
+target = io.BytesIO()
+with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as source, zipfile.ZipFile(target, "w") as out:
+    for name in source.namelist():
+        out.writestr(name, source.read(name))
+    out.writestr("docProps/custom.xml", "<Properties/>")
+sys.stdout.buffer.write(target.getvalue())
+`], { input: original });
+    // Replace only the OS picker and its permission prompt. The browser's
+    // real file handle and createWritable commit into the same OPFS path.
+    await page.addInitScript(() => {
+      window.showOpenFilePicker = async () => {
+        const root = await navigator.storage.getDirectory();
+        const handle = await root.getFileHandle("opened.xlsx");
+        return [{
+          requestPermission: async () => "granted",
+          getFile: () => handle.getFile(),
+          createWritable: () => handle.createWritable(),
+        }];
+      };
+    });
+    const seed = (bytes) => page.evaluate(async (input) => {
+      const root = await navigator.storage.getDirectory();
+      const handle = await root.getFileHandle("opened.xlsx", { create: true });
+      const writer = await handle.createWritable();
+      await writer.write(new Uint8Array(input));
+      await writer.close();
+    }, [...bytes]);
+    const originalPathBytes = async () => Buffer.from(await page.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const handle = await root.getFileHandle("opened.xlsx");
+      return Array.from(new Uint8Array(await (await handle.getFile()).arrayBuffer()));
+    }));
+    async function open(fromHandle = true) {
+      if (fromHandle) await page.getByText("Choose file…", { exact: true }).click();
+      else await (await homeImportInput(page)).setInputFiles(fileURLToPath(fixture));
+      const dialog = page.getByRole("dialog", { name: "Review import preview", exact: true });
+      await dialog.waitFor();
+      for (const [index, type] of ["text", "text", "date"].entries()) await dialog.locator(".ts-import-column select").nth(index).selectOption(type);
+      await dialog.getByRole("button", { name: "Import file", exact: true }).click();
+      await ready(page);
+      return projection(page);
+    }
+    const copy = page.getByRole("button", { name: "Save a copy", exact: true });
+    const copyDialog = page.getByRole("dialog", { name: "Save a copy", exact: true });
     await home(page);
-    await (await homeImportInput(page)).setInputFiles(invoice);
-    const dialog = page.getByRole("dialog", { name: "Review import preview", exact: true });
-    await dialog.waitFor();
-    for (const [index, type] of ["text", "number", "number", "number"].entries()) await dialog.locator(".ts-import-column select").nth(index).selectOption(type);
-    await dialog.getByRole("button", { name: "Import file", exact: true }).click();
-    await ready(page);
-    const table = await projection(page);
+    await seed(original);
+    let table = await open();
     await replaceCell(page, cellIdFor(table, 0, 0), "Edited XLSX");
     const save = page.getByRole("button", { name: "Save", exact: true });
-    const target = await save.getAttribute("title") ?? "";
+    assert.match(await save.getAttribute("title"), /opened\.xlsx/);
     await page.keyboard.press("Control+s");
-    await settle(page);
-    assert.ok(!await page.getByRole("dialog", { name: "Save a copy", exact: true }).isVisible(), "Save on an opened XLSX asks for a new copy; it does not update the original file");
-    assert.doesNotMatch(target, /file you opened from is not changed/i, "Save explicitly leaves the opened XLSX unchanged");
-    assert.ok(target.includes("invoice.xlsx"), `Save does not identify the opened XLSX target: ${target}`);
-    assert.ok(await page.getByRole("button", { name: "Save a copy", exact: true }).isVisible(), "Save a Copy is not a separate command");
+    await page.getByTestId("save-status").filter({ hasText: /^Saved on this device$/ }).waitFor();
+    assert.equal(await copyDialog.isVisible(), false, "Save opened a copy dialog");
+    assert.ok(await copy.isVisible(), "Save a Copy is not a separate command");
+    const saved = await originalPathBytes();
+    assert.notDeepEqual(saved, original, "Save did not update the opened file");
+    const styles = execFileSync("python3", ["-I", "-c", "import io, sys, zipfile; print(zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).read('xl/styles.xml').decode())"], { input: saved, encoding: "utf8" });
+    assert.match(styles, /\[\$-411\]yyyy-mm-dd/, "Save lost the original locale date format");
+    const close = () => page.getByRole("button", { name: "Close project", exact: true }).click();
+    const discard = () => page.getByRole("button", { name: "Close without saving", exact: true }).click();
+    await close();
+    await waitForColdHome(page);
+    table = await open();
+    await waitForCellText(page, cellIdFor(table, 0, 0), "Edited XLSX");
+
+    await close();
+    await discard();
+    await waitForColdHome(page);
+    await seed(refused);
+    table = await open();
+    await replaceCell(page, cellIdFor(table, 0, 0), "Must stay unsaved");
+    await save.click();
+    await page.getByRole("alert").filter({ hasText: /docProps\/custom\.xml.*Use Save a copy/ }).waitFor();
+    assert.deepEqual(await originalPathBytes(), refused, "a refused overwrite changed the original");
+    await copy.click();
+    await copyDialog.waitFor();
+    await copyDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await close();
+    await discard();
+    await waitForColdHome(page);
+    await open(false);
+    await save.click();
+    await copyDialog.waitFor();
   } },
 ];
 
