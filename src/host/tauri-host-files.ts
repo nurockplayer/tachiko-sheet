@@ -35,9 +35,9 @@ export function encodeSaveFrame(saveEpoch: number, name: string, bytes: Uint8Arr
   return frame;
 }
 
-function save(suggestedName: string, content: Blob | Promise<Blob>, companion?: ImportCompanion): Promise<SaveOutcome>;
-function save(suggestedName: string, content: Blob, companion: undefined, xlsxToken: string): Promise<SaveOutcome | { copyReason: string }>;
-async function save(suggestedName: string, content: Blob | Promise<Blob>, companion?: ImportCompanion, xlsxToken?: string): Promise<SaveOutcome | { copyReason: string }> {
+function save(suggestedName: string, content: Blob | Promise<Blob>, companion?: ImportCompanion): Promise<"saved" | "cancelled">;
+function save(suggestedName: string, content: Blob, companion: undefined, xlsxToken: string): Promise<"saved" | "cancelled" | { copyReason: string }>;
+async function save(suggestedName: string, content: Blob | Promise<Blob>, companion?: ImportCompanion, xlsxToken?: string): Promise<"saved" | "cancelled" | { copyReason: string }> {
   const bytes = new Uint8Array(await (await content).arrayBuffer());
   const metadata = companion ? encoder.encode(JSON.stringify(companion)) : new Uint8Array(0);
   const payload = new Uint8Array(metadata.byteLength + bytes.byteLength);
