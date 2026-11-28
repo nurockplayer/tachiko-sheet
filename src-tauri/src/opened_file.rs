@@ -4,16 +4,18 @@
 //! The host reads the file and holds it; the page asks for it when it can act
 //! on it. The page never names a path.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tauri::ipc::Response;
 use tauri::{AppHandle, Manager};
 
 use crate::{lock, MAIN_WINDOW};
+use crate::saves::{OpenedXlsx, Saves};
 
 pub const EXTENSIONS: [&str; 5] = ["ro", "xlsx", "csv", "tsv", "txt"];
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
@@ -24,6 +26,7 @@ const READY_EVENT: &str =
 #[derive(Debug, PartialEq)]
 enum Held {
     File { name: String, bytes: Vec<u8> },
+    Xlsx { name: String, bytes: Vec<u8>, target: OpenedXlsx },
     ImportedFile { name: String, bytes: Vec<u8>, companion: Vec<u8> },
     Refused { message: String },
 }
@@ -34,9 +37,30 @@ enum Held {
 pub struct OpenedFiles {
     waiting: Mutex<Option<Held>>,
     latest_request: AtomicU64,
+    xlsx_tokens: AtomicU64,
+    xlsx_targets: Mutex<HashMap<(u64, u64), Arc<Mutex<OpenedXlsx>>>>,
 }
 
 impl OpenedFiles {
+    pub fn new_page(&self) {
+        lock(&self.xlsx_targets).clear();
+    }
+
+    pub fn xlsx_target(&self, epoch: u64, token: u64) -> Option<Arc<Mutex<OpenedXlsx>>> {
+        lock(&self.xlsx_targets).get(&(epoch, token)).cloned()
+    }
+
+    fn encode(&self, held: Option<Held>, epoch: u64) -> Vec<u8> {
+        match held {
+            Some(Held::Xlsx { name, bytes, target }) => {
+                let token = self.xlsx_tokens.fetch_add(1, Ordering::Relaxed);
+                lock(&self.xlsx_targets).insert((epoch, token), Arc::new(Mutex::new(target)));
+                frame(3, &name, &[&token.to_le_bytes(), &bytes])
+            }
+            other => encode(other),
+        }
+    }
+
     /// A new request also drops an older file still waiting.
     fn begin(&self) -> u64 {
         let mut waiting = lock(&self.waiting);
@@ -78,7 +102,13 @@ fn read(path: &Path, limit: u64) -> Held {
         };
     }
     let mut bytes = Vec::new();
-    let result = File::open(path).and_then(|file| file.take(limit + 1).read_to_end(&mut bytes));
+    let mut target = None;
+    let result = File::open(path).and_then(|mut file| {
+        if name.to_ascii_lowercase().ends_with(".xlsx") {
+            target = OpenedXlsx::capture(path, &file).ok();
+        }
+        (&mut file).take(limit + 1).read_to_end(&mut bytes)
+    });
     match result {
         Err(_) => Held::Refused {
             message: format!("“{name}” could not be read. Nothing was opened."),
@@ -95,7 +125,10 @@ fn read(path: &Path, limit: u64) -> Held {
             if result.is_err() || companion.len() > 4 * 1024 * 1024 { companion.clear(); }
             Held::ImportedFile { name, bytes, companion }
         },
-        Ok(_) => Held::File { name, bytes },
+        Ok(_) => match target {
+            Some(target) => Held::Xlsx { name, bytes, target },
+            None => Held::File { name, bytes },
+        },
     }
 }
 
@@ -113,12 +146,17 @@ fn encode(held: Option<Held>) -> Vec<u8> {
         None => return Vec::new(),
         Some(Held::File { name, bytes }) => (0, name, bytes),
         Some(Held::Refused { message }) => (1, message, Vec::new()),
+        Some(Held::Xlsx { .. }) => unreachable!("XLSX must be encoded with its native target"),
     };
-    let mut frame = Vec::with_capacity(5 + text.len() + bytes.len());
+    frame(status, &text, &[&bytes])
+}
+
+fn frame(status: u8, text: &str, parts: &[&[u8]]) -> Vec<u8> {
+    let mut frame = Vec::with_capacity(5 + text.len() + parts.iter().map(|part| part.len()).sum::<usize>());
     frame.push(status);
     frame.extend_from_slice(&(text.len() as u32).to_le_bytes());
     frame.extend_from_slice(text.as_bytes());
-    frame.extend_from_slice(&bytes);
+    for part in parts { frame.extend_from_slice(part); }
     frame
 }
 
@@ -139,20 +177,25 @@ pub fn offer(app: &AppHandle, path: PathBuf) {
 }
 
 #[tauri::command]
-pub async fn take_opened_file(app: AppHandle, pick: Option<bool>) -> Response {
-    if pick == Some(true) {
-        let mut dialog = rfd::AsyncFileDialog::new().add_filter("Work files", &["ro"]);
+pub async fn take_opened_file(app: AppHandle, pick: Option<bool>, spreadsheet: Option<bool>) -> Response {
+    let epoch = app.state::<Saves>().page();
+    let held = if pick == Some(true) || spreadsheet == Some(true) {
+        let mut dialog = if spreadsheet == Some(true) {
+            rfd::AsyncFileDialog::new().add_filter("Spreadsheets", &EXTENSIONS[1..])
+        } else {
+            rfd::AsyncFileDialog::new().add_filter("Work files", &["ro"])
+        };
         if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
             dialog = dialog.set_parent(&window);
         }
         let Some(handle) = dialog.pick_file().await else { return Response::new(Vec::<u8>::new()); };
         let path = handle.path().to_path_buf();
-        let frame = tauri::async_runtime::spawn_blocking(move || encode(Some(read(&path, MAX_BYTES))))
-            .await.expect("work file picker read worker");
-        return Response::new(frame);
-    }
-    let held = lock(&app.state::<OpenedFiles>().waiting).take();
-    Response::new(encode(held))
+        Some(tauri::async_runtime::spawn_blocking(move || read(&path, MAX_BYTES))
+            .await.expect("file picker read worker"))
+    } else {
+        lock(&app.state::<OpenedFiles>().waiting).take()
+    };
+    Response::new(app.state::<OpenedFiles>().encode(held, epoch))
 }
 
 #[cfg(test)]
@@ -177,6 +220,21 @@ mod tests {
         std::fs::remove_file(sidecar).unwrap();
         assert!(matches!(read(&path, 100), Held::ImportedFile { bytes, companion, .. }
             if bytes == b"original-ro" && companion.is_empty()));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn opened_xlsx_replaces_the_same_path_and_refuses_a_changed_file() {
+        let path = temp_file("overwrite.xlsx", b"original");
+        let Held::Xlsx { mut target, .. } = read(&path, 100) else {
+            panic!("expected a writable workbook");
+        };
+        target.write(b"first save").unwrap();
+        target.write(b"second save").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"second save");
+        std::fs::write(&path, b"changed outside Sheet").unwrap();
+        assert!(target.write(b"stale save").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"changed outside Sheet");
         std::fs::remove_file(path).unwrap();
     }
 

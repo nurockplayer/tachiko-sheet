@@ -180,9 +180,10 @@ export interface SheetRuntime {
   discoverKeyedGroupedSums(witness: ViewWitness): Promise<KeyedGroupedSumResult[]>;
   /** The public kit parses all spreadsheet bytes; Sheet retains no parser. */
   inspectSpreadsheet(bytes: ArrayBuffer, format: SpreadsheetFormat, options: ImportOptions): Promise<SourceWorkbook>;
-  importSpreadsheet(bytes: ArrayBuffer, format: SpreadsheetFormat, options: ImportOptions, selection: ImportSelection): Promise<ImportedWorkbook>;
+  importSpreadsheet(bytes: ArrayBuffer, format: SpreadsheetFormat, options: ImportOptions, selection: ImportSelection, writableXlsx?: boolean): Promise<ImportedWorkbook>;
   previewCleanup(witness: ViewWitness, operation: CleanupOperation): Promise<CleanupPreview>;
   commitCleanup(witness: ViewWitness, previewId: string): Promise<ConfirmedPublication>;
+  exportSpreadsheetOverwrite(witness: ViewWitness): Promise<SpreadsheetExport>;
   exportSpreadsheet(witness: ViewWitness, metadata: InteropMetadata, format: SpreadsheetFormat): Promise<SpreadsheetExport>;
   exportNativeTables(witness: ViewWitness, collection: string, format: SpreadsheetFormat): Promise<SpreadsheetExport>;
   validateImportedProject(files: readonly CanonicalProjectFile[], metadata: InteropMetadata): Promise<void>;
@@ -464,7 +465,8 @@ export interface SheetShellProps {
   onHistory(direction: "undo" | "redo"): Promise<FieldTarget | null>;
   onCreateCopy(name: string): Promise<CreateCopyOutcome>;
   boundCopyName?: string | null;
-  onSave?(): Promise<boolean>;
+  openedXlsxName?: string | null;
+  onSave?(): Promise<boolean | "copy" | { copyReason: string } | { saveNotice: string }>;
   onDeleteCopy?(copy: SavedCopySummary): Promise<void>;
   onClose(): Promise<void>;
   onRefresh(): Promise<void>;

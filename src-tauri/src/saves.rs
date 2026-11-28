@@ -4,8 +4,8 @@
 //! destination with a Save sheet and creates the file. WebKit downloads are not
 //! used, so one owner sees an export from request to file.
 //!
-//! - Exports are saved as new files only ("Save a copy"): an existing name —
-//!   a file, a folder, a symlink, a pipe — is never opened or replaced.
+//! - Save a Copy creates a new file. In-place Save receives an XLSX
+//!   destination from the native Open path, with the original file identity.
 //! - The page orders its saves; the host serves one Save sheet at a time.
 //! - Each page load the host allows starts a new page epoch; a page learns it
 //!   when it starts, and a save from an earlier page is refused.
@@ -16,14 +16,16 @@
 //! - Each save has an id; its receipt is kept, so a transport retry of the
 //!   same save returns the original outcome instead of a guess.
 //! - The bytes go to an exclusively created temporary file in the destination
-//!   folder, which is moved into place only if the name is still free
-//!   (`RENAME_EXCL`, or the OS's equivalent), checked to be that file, and the
-//!   folder flushed.
+//!   folder. Save a Copy requires a free name, and in-place Save requires
+//!   the original file. After the move the file identity is checked and the
+//!   folder flushed. An in-place Save moves the displaced file to the OS Trash.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+
+use crate::workbook_trash::{TRASH_NAME, move_to_trash};
 
 #[cfg(unix)]
 use std::ffi::CString;
@@ -43,8 +45,8 @@ use std::sync::{Mutex, MutexGuard};
 #[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
-    MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
+    MOVEFILE_WRITE_THROUGH, MoveFileExW, ReplaceFileW,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +76,7 @@ struct State {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Published {
     Saved,
+    SavedWithNotice(String),
     /// Leaving was decided first, or the save belongs to an earlier page.
     Cancelled,
 }
@@ -217,6 +220,19 @@ impl Saves {
         destination: PathBuf,
         companion: Option<Vec<u8>>,
     ) -> Result<Published, WriteError> {
+        self.publish_write(epoch, move || {
+            if let Some(companion) = companion {
+                write_with_companion(&bytes, &companion, &destination)
+            } else { write_new(&bytes, &destination) }
+            .map(|()| None)
+        }).await
+    }
+
+    pub async fn publish_write(
+        &self,
+        epoch: u64,
+        write: impl FnOnce() -> Result<Option<String>, WriteError> + Send + 'static,
+    ) -> Result<Published, WriteError> {
         loop {
             let changed = self.changed.notified();
             {
@@ -231,11 +247,7 @@ impl Saves {
             }
             changed.await;
         }
-        let written = tauri::async_runtime::spawn_blocking(move || {
-            if let Some(companion) = companion {
-                write_with_companion(&bytes, &companion, &destination)
-            } else { write_new(&bytes, &destination) }
-        })
+        let written = tauri::async_runtime::spawn_blocking(write)
             .await
             .unwrap_or_else(|_| {
                 Err(WriteError::Unconfirmed(io::Error::other(
@@ -243,7 +255,7 @@ impl Saves {
                 )))
             });
         self.set(|state| state.writing -= 1);
-        written.map(|()| Published::Saved)
+        written.map(|notice| notice.map_or(Published::Saved, Published::SavedWithNotice))
     }
 }
 
@@ -264,6 +276,8 @@ pub enum WriteError {
     Exists,
     /// Nothing was created; nothing at the destination changed.
     NotSaved(io::Error),
+    /// The original was restored. The displaced replacement remains recoverable.
+    TrashUnavailable(Option<PathBuf>),
     /// The new file was created, but it could not be confirmed (another
     /// program changed it, or the folder could not be flushed).
     Unconfirmed(io::Error),
@@ -274,6 +288,7 @@ impl std::fmt::Display for WriteError {
         match self {
             Self::Exists => formatter.write_str("the name is already in use"),
             Self::NotSaved(error) | Self::Unconfirmed(error) => error.fmt(formatter),
+            Self::TrashUnavailable(_) => formatter.write_str("the Trash is unavailable"),
         }
     }
 }
@@ -419,14 +434,275 @@ fn wide_path(path: &Path) -> Vec<u16> {
     wide
 }
 
+#[derive(Debug, PartialEq)]
+struct FileStamp {
+    id: Identity,
+    length: u64,
+    modified: std::time::SystemTime,
+}
+
+impl FileStamp {
+    fn of(file: &File) -> io::Result<Self> {
+        let metadata = file.metadata()?;
+        Ok(Self { id: open_identity(file)?, length: metadata.len(), modified: metadata.modified()? })
+    }
+
+    fn at(path: &Path) -> io::Result<Self> {
+        #[cfg(unix)]
+        {
+            let metadata = std::fs::symlink_metadata(path)?;
+            Ok(Self {
+                id: (metadata.dev(), metadata.ino()),
+                length: metadata.len(),
+                modified: metadata.modified()?,
+            })
+        }
+        #[cfg(windows)]
+        {
+            let file = OpenOptions::new()
+                .read(true)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+                .open(path)?;
+            Self::of(&file)
+        }
+    }
+}
+
+/// A destination selected by the user and tied to the file the host read.
+#[derive(Debug, PartialEq)]
+pub struct OpenedXlsx {
+    path: PathBuf,
+    stamp: FileStamp,
+}
+
+impl OpenedXlsx {
+    pub fn capture(path: &Path, file: &File) -> io::Result<Self> {
+        let target = Self { path: path.to_owned(), stamp: FileStamp::of(file)? };
+        target.unchanged()?;
+        Ok(target)
+    }
+
+    fn unchanged(&self) -> io::Result<File> {
+        let changed = || io::Error::other("the original workbook changed since it was opened or last saved");
+        let metadata = std::fs::symlink_metadata(&self.path)?;
+        if !metadata.is_file() || FileStamp::at(&self.path)? != self.stamp {
+            return Err(changed());
+        }
+        let mut options = OpenOptions::new();
+        options.read(true).write(true);
+        #[cfg(unix)]
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        #[cfg(windows)]
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        let file = options.open(&self.path)?;
+        if FileStamp::of(&file)? != self.stamp {
+            return Err(changed());
+        }
+        Ok(file)
+    }
+
+    pub fn write(&mut self, bytes: &[u8]) -> Result<Option<String>, WriteError> {
+        let (stamp, notice) = write_at(bytes, &self.path, Some(self))?;
+        self.stamp = stamp;
+        Ok(notice)
+    }
+}
+
+#[cfg(unix)]
+fn exchange(from: &Path, to: &Path) -> io::Result<()> {
+    let (from, to) = (c_path(from)?, c_path(to)?);
+    // SAFETY: both paths are valid NUL-terminated strings for the call.
+    let result = unsafe {
+        #[cfg(target_os = "macos")]
+        { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) }
+        #[cfg(target_os = "linux")]
+        { libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_EXCHANGE) }
+    };
+    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+// Exchange the paths so the original inode remains available for recovery.
+#[cfg(unix)]
+fn displace(from: &Path, to: &Path) -> Result<PathBuf, WriteError> {
+    exchange(from, to).map_err(WriteError::NotSaved)?;
+    Ok(from.to_owned())
+}
+
+#[cfg(windows)]
+fn displace(from: &Path, to: &Path) -> Result<PathBuf, WriteError> {
+    let mut backup = from.as_os_str().to_os_string();
+    backup.push(".xlsx");
+    let backup = PathBuf::from(backup);
+    let (from, to_wide, backup_wide) = (wide_path(from), wide_path(to), wide_path(&backup));
+    // ReplaceFileW merges the original's DACL and named streams with flags 0.
+    // SAFETY: the paths remain NUL-terminated and valid throughout the call.
+    let replaced = unsafe {
+        ReplaceFileW(to_wide.as_ptr(), from.as_ptr(), backup_wide.as_ptr(), 0, std::ptr::null(), std::ptr::null())
+    };
+    if replaced != 0 {
+        return Ok(backup);
+    }
+    let error = io::Error::last_os_error();
+    // ReplaceFileW can fail after it moves the original to the backup name.
+    if error.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 as i32) {
+        rename_new(&backup, to).map_err(|restore| recovery_error(&backup, restore))?;
+    }
+    Err(WriteError::NotSaved(error))
+}
+
+fn recovery_error(path: &Path, error: impl std::fmt::Display) -> WriteError {
+    WriteError::Unconfirmed(io::Error::other(format!(
+        "could not confirm the replacement: {error}. The displaced file was kept at {}",
+        path.display()
+    )))
+}
+
+fn finish_opened_replacement(
+    displaced: &Path,
+    opened: &OpenedXlsx,
+    candidate: &FileStamp,
+    mut trash: impl FnMut(&Path) -> io::Result<std::ffi::OsString>,
+) -> Result<Option<String>, WriteError> {
+    // Keep the checked inode readable even when the Trash API gives no path.
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    options.read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    #[cfg(windows)]
+    options.access_mode(FILE_READ_ATTRIBUTES).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    let previous = options.open(displaced).map_err(|error| recovery_error(displaced, error))?;
+    let displaced_stamp = FileStamp::of(&previous).map_err(|error| recovery_error(displaced, error))?;
+    let (reason, trash_failed) = if displaced_stamp == opened.stamp {
+        // A late writer can still have this inode open. Trash moves it
+        // without unlinking it or leaving the old contents beside the workbook.
+        match trash(displaced) {
+            Ok(name) => {
+                let name = name.to_string_lossy();
+                let after_trash = FileStamp::of(&previous).map_err(|error| {
+                    WriteError::Unconfirmed(io::Error::other(format!(
+                        "could not check the previous workbook “{name}” in the {TRASH_NAME} ({error})"
+                    )))
+                })?;
+                return Ok((after_trash != displaced_stamp).then(|| format!(
+                    "Another app changed the workbook during Save. Recover its version from the {TRASH_NAME} item “{name}”."
+                )));
+            }
+            Err(error) => (error, true),
+        }
+    } else {
+        (io::Error::other("the original workbook changed while it was being saved"), false)
+    };
+    drop(previous);
+    if !FileStamp::at(&opened.path).is_ok_and(|stamp| stamp == *candidate) {
+        return Err(recovery_error(displaced, reason));
+    }
+    // If another writer wins during restoration, the exchange keeps its
+    // version too. Keep the displaced inode during rollback as well.
+    let restored = displace(displaced, &opened.path)
+        .map_err(|error| recovery_error(displaced, error))?;
+    if !FileStamp::at(&opened.path).is_ok_and(|stamp| stamp.id == displaced_stamp.id)
+        || !FileStamp::at(&restored).is_ok_and(|stamp| stamp == *candidate)
+    {
+        return Err(recovery_error(&restored, reason));
+    }
+    // The candidate was briefly at the original path and may now have an
+    // external writer of its own. Move it to Trash too, or disclose its path.
+    let recovery = trash(&restored).err().map(|_| restored);
+    if trash_failed || recovery.is_some() {
+        return Err(WriteError::TrashUnavailable(recovery));
+    }
+    Err(WriteError::NotSaved(reason))
+}
+
+#[cfg(target_os = "linux")]
+fn copy_linux_xattrs(original: &File, output: &File) -> io::Result<()> {
+    // Linux caps both the name list and each individual value at 64 KiB.
+    const XATTR_LIMIT: usize = 64 * 1024;
+    let (original, output) = (original.as_raw_fd(), output.as_raw_fd());
+    let mut names = vec![0u8; XATTR_LIMIT];
+    // SAFETY: the descriptor is open and names is writable for its full length.
+    let size = unsafe { libc::flistxattr(original, names.as_mut_ptr().cast(), names.len()) };
+    if size < 0 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::ENOTSUP) {
+            return Ok(());
+        }
+        return Err(error);
+    }
+    let acl = c"system.posix_acl_access";
+    let mut has_acl = false;
+    let mut value = vec![0u8; XATTR_LIMIT];
+    let mut existing = vec![0u8; XATTR_LIMIT];
+    for name in names[..size as usize].split_inclusive(|byte| *byte == 0) {
+        let name = std::ffi::CStr::from_bytes_with_nul(name)
+            .expect("Linux xattr name is NUL-terminated");
+        has_acl |= name == acl;
+        // SAFETY: the descriptor, NUL-terminated name and buffer are valid.
+        let size = unsafe {
+            libc::fgetxattr(original, name.as_ptr(), value.as_mut_ptr().cast(), value.len())
+        };
+        if size < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let value = &value[..size as usize];
+        // A newly created file can already have the same security label.
+        // SAFETY: the descriptor, NUL-terminated name and buffer are valid.
+        let current_size = unsafe {
+            libc::fgetxattr(output, name.as_ptr(), existing.as_mut_ptr().cast(), existing.len())
+        };
+        if current_size < 0 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::ENODATA) {
+                return Err(error);
+            }
+        }
+        if current_size == size && &existing[..value.len()] == value {
+            continue;
+        }
+        // SAFETY: the descriptor, NUL-terminated name and value are valid.
+        if unsafe { libc::fsetxattr(output, name.as_ptr(), value.as_ptr().cast(), value.len(), 0) }
+            != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    // Creating the temporary file can inherit an ACL from the parent directory.
+    // SAFETY: the descriptor is open and acl is NUL-terminated.
+    if !has_acl && unsafe { libc::fremovexattr(output, acl.as_ptr()) } != 0 {
+        let error = io::Error::last_os_error();
+        if !matches!(error.raw_os_error(), Some(libc::ENODATA | libc::ENOTSUP)) {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+fn copy_opened_metadata(original: &File, output: &File) -> io::Result<()> {
+    output.set_permissions(original.metadata()?.permissions())?;
+    #[cfg(target_os = "linux")]
+    copy_linux_xattrs(original, output)?;
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: both descriptors remain open, and no copyfile state is used.
+        if unsafe { libc::fcopyfile(original.as_raw_fd(), output.as_raw_fd(), std::ptr::null_mut(), libc::COPYFILE_ACL | libc::COPYFILE_XATTR) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
 /// Move `from` to `to` only if `to` does not exist (`MoveFileExW` without
 /// `MOVEFILE_REPLACE_EXISTING`): an existing entry is never replaced.
 #[cfg(windows)]
 fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    move_windows(from, to, MOVEFILE_WRITE_THROUGH)
+}
+
+#[cfg(windows)]
+fn move_windows(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
     let (from, to) = (wide_path(from), wide_path(to));
     // SAFETY: both are valid NUL-terminated wide strings for the call, which
     // does not keep them.
-    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } != 0 {
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) } != 0 {
         Ok(())
     } else {
         Err(io::Error::last_os_error())
@@ -436,6 +712,10 @@ fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 /// Create `destination` with `bytes` as a new file; never open or replace
 /// anything already there.
 pub fn write_new(bytes: &[u8], destination: &Path) -> Result<(), WriteError> {
+    write_at(bytes, destination, None).map(|_| ())
+}
+
+fn write_at(bytes: &[u8], destination: &Path, opened: Option<&OpenedXlsx>) -> Result<(FileStamp, Option<String>), WriteError> {
     static UNIQUE: AtomicU64 = AtomicU64::new(0);
     let not_saved = WriteError::NotSaved;
     let folder = destination
@@ -454,26 +734,32 @@ pub fn write_new(bytes: &[u8], destination: &Path) -> Result<(), WriteError> {
         )));
     }
     // Looked at without opening or following it.
-    if std::fs::symlink_metadata(destination).is_ok() {
-        return Err(WriteError::Exists);
-    }
+    let original = match opened {
+        Some(opened) => Some(opened.unchanged().map_err(not_saved)?),
+        None if std::fs::symlink_metadata(destination).is_ok() => return Err(WriteError::Exists),
+        None => None,
+    };
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.subsec_nanos());
-    let temporary = folder.join(format!(
-        ".tachiko-save-{}-{nanos}-{}.tmp",
-        std::process::id(),
-        UNIQUE.fetch_add(1, Ordering::SeqCst)
-    ));
+    let serial = UNIQUE.fetch_add(1, Ordering::SeqCst);
+    let pid = std::process::id();
+    let temporary = if opened.is_some() {
+        // A readable name remains visible when the OS lists the trashed file.
+        folder.join(format!("Tachiko Sheet previous workbook {pid}-{nanos}-{serial}.xlsx"))
+    } else {
+        folder.join(format!(".tachiko-save-{pid}-{nanos}-{serial}.tmp"))
+    };
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
-    options.mode(0o666);
+    options.mode(if opened.is_some() { 0o600 } else { 0o666 });
     let mut output = options.open(&temporary).map_err(not_saved)?;
     let ours = open_identity(&output).map_err(not_saved)?;
     let still_ours = |path: &Path| identity(path).is_ok_and(|named| named == ours);
     let prepared = output
         .write_all(bytes)
+        .and_then(|()| original.as_ref().map_or(Ok(()), |file| copy_opened_metadata(file, &output)))
         .and_then(|()| output.sync_all())
         .and_then(|()| {
             if still_ours(&temporary) {
@@ -484,16 +770,36 @@ pub fn write_new(bytes: &[u8], destination: &Path) -> Result<(), WriteError> {
                 ))
             }
         });
-    if let Err(error) = prepared.and_then(|()| rename_new(&temporary, destination)) {
-        if still_ours(&temporary) {
-            let _ = std::fs::remove_file(&temporary);
-        }
-        return Err(if error.kind() == io::ErrorKind::AlreadyExists {
-            WriteError::Exists
-        } else {
-            not_saved(error)
-        });
+    drop(original);
+    #[cfg(windows)]
+    if opened.is_some() {
+        // ReplaceFileW opens the candidate without sharing.
+        drop(output);
     }
+    let placement = prepared.map_err(not_saved).and_then(|()| {
+        if let Some(opened) = opened {
+            let candidate = FileStamp::at(&temporary).map_err(not_saved)?;
+            if candidate.id != ours {
+                return Err(not_saved(io::Error::other("the temporary file was replaced by another program")));
+            }
+            return displace(&temporary, &opened.path)
+                .map(|displaced| Some((opened, candidate, displaced)));
+        }
+        rename_new(&temporary, destination).map_err(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists { WriteError::Exists } else { not_saved(error) }
+        }).map(|()| None)
+    });
+    let notice = match placement {
+        Ok(Some((opened, candidate, displaced))) =>
+            finish_opened_replacement(&displaced, opened, &candidate, move_to_trash)?,
+        Ok(None) => None,
+        Err(error) => {
+            if !matches!(error, WriteError::Unconfirmed(_)) && still_ours(&temporary) {
+                let _ = std::fs::remove_file(&temporary);
+            }
+            return Err(error);
+        }
+    };
     let unconfirmed = WriteError::Unconfirmed;
     if !still_ours(destination) {
         return Err(unconfirmed(io::Error::other(
@@ -513,7 +819,13 @@ pub fn write_new(bytes: &[u8], destination: &Path) -> Result<(), WriteError> {
     {
         // Nothing to flush: MOVEFILE_WRITE_THROUGH already flushed the move.
     }
-    Ok(())
+    let installed = FileStamp::at(destination).map_err(unconfirmed)?;
+    if installed.id != ours {
+        return Err(unconfirmed(io::Error::other(
+            "another program changed the file while it was being saved",
+        )));
+    }
+    Ok((installed, notice))
 }
 
 #[cfg(test)]
@@ -542,6 +854,179 @@ mod tests {
             .filter_map(Result::ok)
             .filter(|entry| entry.file_name().to_string_lossy().starts_with('.'))
             .count()
+    }
+
+    #[test]
+    fn replacement_preserves_a_workbook_changed_after_the_original_check() {
+        let dir = scratch("xlsx-race");
+        let destination = dir.join("book.xlsx");
+        for (index, replace_entry) in [false, true].into_iter().enumerate() {
+            let temporary = dir.join(format!(".candidate-{index}.tmp"));
+            std::fs::write(&destination, b"original").unwrap();
+            let original = File::open(&destination).unwrap();
+            let opened = OpenedXlsx::capture(&destination, &original).unwrap();
+            drop(original);
+            std::fs::write(&temporary, b"Sheet's export").unwrap();
+            let candidate = FileStamp::at(&temporary).unwrap();
+            if replace_entry {
+                std::fs::remove_file(&destination).unwrap();
+            }
+            std::fs::write(&destination, b"newer data from another program").unwrap();
+            let displaced = displace(&temporary, &destination).unwrap();
+            assert!(matches!(
+                finish_opened_replacement(&displaced, &opened, &candidate, |path| {
+                    let name = format!("discarded-{index}");
+                    std::fs::rename(path, dir.join(&name))?;
+                    Ok(name.into())
+                }),
+                Err(WriteError::NotSaved(_))
+            ));
+            assert_eq!(std::fs::read(&destination).unwrap(), b"newer data from another program");
+            assert_eq!(hidden_leftovers(&dir), 0);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn write_after_displaced_check_survives_in_trash_and_names_the_item() {
+        let dir = scratch("xlsx-after-check");
+        let destination = dir.join("book.xlsx");
+        let temporary = dir.join(".candidate.tmp");
+        std::fs::write(&destination, b"original").unwrap();
+        let opened = OpenedXlsx::capture(&destination, &File::open(&destination).unwrap()).unwrap();
+        let mut external = OpenOptions::new().write(true).open(&destination).unwrap();
+        std::fs::write(&temporary, b"Sheet's export").unwrap();
+        let candidate = FileStamp::at(&temporary).unwrap();
+        let backup = displace(&temporary, &destination).unwrap();
+        #[cfg(target_os = "macos")]
+        let mut trashed = PathBuf::new();
+        #[cfg(not(target_os = "macos"))]
+        let trashed = dir.join("trashed.xlsx");
+        let notice = finish_opened_replacement(&backup, &opened, &candidate, |displaced| {
+            external.write_all(b"late external write").unwrap();
+            #[cfg(target_os = "macos")]
+            {
+                trashed = crate::workbook_trash::trash_macos(displaced)?.unwrap();
+            }
+            #[cfg(not(target_os = "macos"))]
+            std::fs::rename(displaced, &trashed)?;
+            Ok(trashed.file_name().unwrap().to_owned())
+        })
+        .unwrap()
+        .unwrap();
+        drop(external);
+        assert!(notice.contains("Another app changed the workbook during Save"));
+        assert!(notice.contains(&*trashed.file_name().unwrap().to_string_lossy()));
+        assert!(!backup.exists());
+        assert_eq!(std::fs::read(&destination).unwrap(), b"Sheet's export");
+        assert_eq!(std::fs::read(&trashed).unwrap(), b"late external write");
+        assert_eq!(FileStamp::at(&trashed).unwrap().id, opened.stamp.id);
+        std::fs::remove_file(trashed).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn trash_failure_restores_the_original_and_offers_save_a_copy() {
+        let dir = scratch("xlsx-trash-failure");
+        let destination = dir.join("book.xlsx");
+        let temporary = dir.join(".candidate.tmp");
+        std::fs::write(&destination, b"original").unwrap();
+        let opened = OpenedXlsx::capture(&destination, &File::open(&destination).unwrap()).unwrap();
+        std::fs::write(&temporary, b"Sheet's export").unwrap();
+        let candidate = FileStamp::at(&temporary).unwrap();
+        let backup = displace(&temporary, &destination).unwrap();
+        let result = finish_opened_replacement(&backup, &opened, &candidate, |_| {
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "Trash unavailable"))
+        });
+        let Err(WriteError::TrashUnavailable(Some(recovery))) = result else {
+            panic!("expected Save a Copy fallback after rollback, got {result:?}");
+        };
+        assert_eq!(FileStamp::at(&destination).unwrap(), opened.stamp);
+        assert_eq!(std::fs::read(&destination).unwrap(), b"original");
+        assert_eq!(std::fs::read(recovery).unwrap(), b"Sheet's export");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn in_place_save_preserves_linux_extended_attributes_and_acl() {
+        let dir = scratch("xlsx-linux-metadata");
+        let destination = dir.join("book.xlsx");
+        std::fs::write(&destination, b"original").unwrap();
+        let original = File::open(&destination).unwrap();
+        // Linux ACL xattr v2 with owner, a named user, group, mask and other.
+        let mut acl = 2u32.to_le_bytes().to_vec();
+        for (tag, permissions, id) in [
+            (1u16, 6u16, u32::MAX),
+            (2, 4, 65534),
+            (4, 4, u32::MAX),
+            (16, 4, u32::MAX),
+            (32, 0, u32::MAX),
+        ] {
+            acl.extend(tag.to_le_bytes());
+            acl.extend(permissions.to_le_bytes());
+            acl.extend(id.to_le_bytes());
+        }
+        let attributes = [
+            (c"user.tachikosheet.test", b"test\0tag".as_slice()),
+            (c"system.posix_acl_access", acl.as_slice()),
+        ];
+        for (name, value) in attributes {
+            // SAFETY: the descriptor, name, and value remain valid for the call.
+            let set = unsafe {
+                libc::fsetxattr(original.as_raw_fd(), name.as_ptr(), value.as_ptr().cast(), value.len(), 0)
+            };
+            assert_eq!(set, 0, "{name:?}: {}", io::Error::last_os_error());
+        }
+        let mut opened = OpenedXlsx::capture(&destination, &original).unwrap();
+        opened.write(b"Sheet's export").unwrap();
+        let saved = File::open(&destination).unwrap();
+        for (name, value) in attributes {
+            let mut actual = vec![0u8; value.len()];
+            // SAFETY: the descriptor, name, and output buffer remain valid for the call.
+            let read = unsafe {
+                libc::fgetxattr(saved.as_raw_fd(), name.as_ptr(), actual.as_mut_ptr().cast(), actual.len())
+            };
+            assert_eq!(read, value.len() as isize, "{name:?}: {}", io::Error::last_os_error());
+            assert_eq!(actual, value);
+        }
+        assert_eq!(std::fs::read(&destination).unwrap(), b"Sheet's export");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn in_place_save_preserves_extended_attributes_and_acl() {
+        use std::process::Command;
+
+        let dir = scratch("xlsx-metadata");
+        let destination = dir.join("book.xlsx");
+        std::fs::write(&destination, b"original").unwrap();
+        let attribute = "com.tachikosheet.test";
+        assert!(Command::new("/usr/bin/xattr")
+            .args(["-w", attribute, "test tag"])
+            .arg(&destination)
+            .status().unwrap().success());
+        assert!(Command::new("/bin/chmod")
+            .args(["+a", "everyone allow read"])
+            .arg(&destination)
+            .status().unwrap().success());
+        let acl = || {
+            let output = Command::new("/bin/ls").arg("-le").arg(&destination).output().unwrap();
+            assert!(output.status.success());
+            String::from_utf8(output.stdout).unwrap().lines().skip(1).collect::<Vec<_>>().join("\n")
+        };
+        let original_acl = acl();
+        assert!(original_acl.contains("everyone allow read"));
+        let mut opened = OpenedXlsx::capture(&destination, &File::open(&destination).unwrap()).unwrap();
+        opened.write(b"Sheet's export").unwrap();
+        let tag = Command::new("/usr/bin/xattr").args(["-p", attribute]).arg(&destination).output().unwrap();
+        assert!(tag.status.success());
+        assert_eq!(tag.stdout, b"test tag\n");
+        assert_eq!(acl(), original_acl);
+        assert_eq!(std::fs::read(&destination).unwrap(), b"Sheet's export");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

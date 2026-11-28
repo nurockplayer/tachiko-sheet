@@ -2143,10 +2143,23 @@ async function auditHomeViewportBounds(page, browser) {
   await page.locator('.ts-home-other-row label:has(input[data-testid="open-project"])').click();
   const folderChooser = await folderChooserReady;
   assert.equal(folderChooser.isMultiple(), true, "the visible folder action opens the existing directory picker");
-  const importChooserReady = page.waitForEvent("filechooser");
-  await page.locator('.ts-home-other-row label:has(input[accept*=".csv"])').click();
-  const importChooser = await importChooserReady;
-  assert.equal(importChooser.isMultiple(), false, "the visible import action opens the existing single-file picker");
+  // Playwright's filechooser event observes the HTML input fallback. The N24
+  // habit exercises this same action with the File System Access picker.
+  const browserPicker = await page.evaluateHandle(() => {
+    const picker = window.showOpenFilePicker;
+    window.showOpenFilePicker = undefined;
+    return picker;
+  });
+  try {
+    const [importChooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.locator('.ts-home-other-row label:has(input[accept*=".csv"])').click(),
+    ]);
+    assert.equal(importChooser.isMultiple(), false, "the visible import action opens the existing single-file picker");
+  } finally {
+    await browserPicker.evaluate((picker) => { window.showOpenFilePicker = picker; });
+    await browserPicker.dispose();
+  }
   const workFileChooserReady = page.waitForEvent("filechooser");
   await page.locator('.ts-home-other-row label:has(input[aria-label="Open work file"])').click();
   const workFileChooser = await workFileChooserReady;
