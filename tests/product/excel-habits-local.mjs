@@ -3051,64 +3051,68 @@ const cases = [
     await home(page);
     await page.keyboard.press("Control+n");
     await ready(page);
-    const cell = (address) => page.getByTestId(`worksheet:${address}`);
-    const text = async (address) => (await cell(address).textContent()).trim();
-    await replaceCell(page, "worksheet:A1", "=1/0");
-    assert.equal(await text("A1"), "#DIV/0!", "a blank worksheet accepts a division-by-zero formula");
+    const cellId = (address) => `worksheet:${address}`;
+    const cell = (address) => page.getByTestId(cellId(address));
+    const textIs = (address, expected) => waitForCellText(page, cellId(address), expected);
+    const enter = (address, value) => replaceCell(page, cellId(address), value);
+    await enter("A1", "=1/0");
+    await textIs("A1", "#DIV/0!");
     await cell("A1").click();
-    await page.evaluate(() => navigator.clipboard.writeText("division\t1\t0\t0\nreference\t2\t0\t0\nlookup\t3\t0\t0"));
+    await page.evaluate(() => navigator.clipboard.writeText("1\t10\t0\t0\n2\t20\t0\t0\n3\t30\t0\t0\n4\t40\t0\t0"));
     await page.keyboard.press("Control+v");
-    await waitForCellText(page, "worksheet:D1", "0");
+    await textIs("B4", "40");
     const table = await projection(page);
     assert.deepEqual(table.columns.map(column => column.field_type), ["auto", "auto", "auto", "auto"]);
-    const missing = [];
-    const checkError = async (address, expected, label) => {
-      const actual = await text(address);
-      if (actual === expected) return;
-      const refusal = await page.locator(".ts-error").allTextContents();
-      missing.push(`${label} shows ${JSON.stringify(actual)}, expected ${expected}${refusal.length ? ` (${refusal.join(" ")})` : ""}`);
+
+    await enter("C1", "=1/0");
+    await enter("D1", "=C1+1");
+    await enter("C2", "=B4+1");
+    await enter("D2", "=C2+1");
+    await textIs("C2", "41");
+    await textIs("D2", "42");
+    await page.getByRole("rowheader", { name: "4", exact: true }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete row", exact: true }).click();
+    await textIs("B4", "");
+    await textIs("C2", "#REF!");
+
+    await enter("C3", "=VLOOKUP(999,A1:B3,2,FALSE)");
+    await enter("D3", "=C3+1");
+    await enter("B1", "Still editable");
+
+    const checkFormulas = async () => {
+      const sources = [];
+      for (const [row, error, sourcePattern] of [
+        [1, "#DIV/0!", /^=?\(?1\s*\/\s*0\)?$/],
+        [2, "#REF!", /#REF!\s*\+\s*1/],
+        [3, "#N/A", /LOOKUP\(999\b/i],
+      ]) {
+        await textIs(`C${row}`, error);
+        await textIs(`D${row}`, error);
+        await cell(`C${row}`).click();
+        const source = await page.getByTestId("formula-bar-input").inputValue();
+        assert.match(source, sourcePattern, `formula bar for C${row}`);
+        sources.push(source);
+      }
+      await textIs("B1", "Still editable");
+      return sources;
     };
-    const formulas = [["=1/0", "#DIV/0!"], ["=Z999999", "#REF!"], ['=VLOOKUP("missing",A1:B3,2,FALSE)', "#N/A"]];
-    for (const [row, [formula, expected]] of formulas.entries()) {
-      await replaceCell(page, `worksheet:C${row + 1}`, formula);
-      await checkError(`C${row + 1}`, expected, formula);
-      await page.keyboard.press("Escape");
-      const label = `Still editable ${row}`;
-      await replaceCell(page, `worksheet:A${row + 1}`, label);
-      assert.equal(await text(`A${row + 1}`), label, `other cells stopped working after ${formula}`);
-      assert.equal(fieldAt(await projection(page), row, 0)?.stored?.value, label, `editing after ${formula} was not committed`);
-    }
-    await replaceCell(page, "worksheet:D1", "=C1+1");
-    await checkError("D1", "#DIV/0!", "=C1+1");
-    await page.keyboard.press("Escape");
-    const checkDivision = async (stage) => {
-      await checkError("C1", "#DIV/0!", `C1 ${stage}`);
-      await cell("C1").click();
-      const source = await page.getByTestId("formula-bar-input").inputValue();
-      if (!/^=?\(?1\s*\/\s*0\)?$/.test(source)) missing.push(`C1 formula bar ${stage} shows ${JSON.stringify(source)}`);
-    };
-    await checkDivision("before Save");
+    const sources = await checkFormulas();
     await saveCopy(page, "habits-N16");
     await page.reload();
     await waitForColdHome(page);
     await page.getByRole("button", { name: "Open saved habits-N16", exact: true }).click();
     await ready(page);
-    await checkDivision("after reopen");
-    await checkError("D1", "#DIV/0!", "D1 after reopen");
+    assert.deepEqual(await checkFormulas(), sources, "formula sources changed after reopen");
 
     await page.getByRole("tab", { name: "Import & export", exact: true }).click();
     await page.getByRole("button", { name: "Prepare XLSX", exact: true }).click();
-    await settle(page);
     const consent = page.getByRole("dialog", { name: "Confirm download", exact: true });
-    if (await consent.isVisible()) {
-      const download = page.waitForEvent("download");
-      await consent.getByRole("button", { name: "Download", exact: true }).click();
-      assert.match(sheetXml(await (await download).path()), /<c\b[^>]*\br="C1"[^>]*>\s*<f>\(?1\s*\/\s*0\)?<\/f>/);
-    } else {
-      missing.push("XLSX export did not prepare a workbook containing the failing formula");
-    }
-    for (const gap of missing) console.error(`N16: ${gap}`);
-    assert.deepEqual(missing, [], missing.join("; "));
+    const download = page.waitForEvent("download");
+    await consent.getByRole("button", { name: "Download", exact: true }).click();
+    const xml = sheetXml(await (await download).path());
+    assert.match(xml, /<c\b[^>]*\br="C1"[^>]*\bt="e"[^>]*><f>\(?1\s*\/\s*0\)?<\/f><v>#DIV\/0!<\/v><\/c>/);
+    assert.match(xml, /<c\b[^>]*\br="C2"[^>]*\bt="e"[^>]*><f>\(?#REF!\s*\+\s*1\)?<\/f><v>#REF!<\/v><\/c>/);
+    assert.match(xml, /<c\b[^>]*\br="C3"[^>]*\bt="e"[^>]*><f>INDEX\([^<]+MATCH\(999,[^<]+<\/f><v>#N\/A<\/v><\/c>/);
   } },
   { id: "N24", name: "Save semantics", tier: "A", manualAfterRun: true, note: "Native desktop verification must compare the opened XLSX and directory after Save for original-file update, stray copies and wrong-file overwrites; Chromium cannot write back an uploaded file.", run: async (page) => {
     await home(page);
