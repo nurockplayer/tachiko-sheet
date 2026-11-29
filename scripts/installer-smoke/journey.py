@@ -23,7 +23,7 @@ MOD = "command" if MAC else "ctrl"
 QUIT = ("alt", "f4") if sys.platform == "win32" else (MOD, "q")
 BEFORE = "Before"
 EDITED = "Canary"
-IMPORT_REVIEW = "Check each column's type before importing"
+IMPORT_REVIEW = "Review import preview"
 N24 = ROOT / "tests/fixtures/excel/n24-original.xlsx"
 NS = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 
@@ -82,7 +82,10 @@ def start(program, document):
 def quit_app(app, *, discard=False):
     ui.hotkey(*QUIT)
     if discard:
-        ui.click(*wait_text(app, "Discard"))
+        # The native dialog defaults to Discard and Close. The sheet behind
+        # it also has a Discard button for row drafts.
+        wait_text(app, "they will be lost")
+        ui.press("enter")
     code = app.wait(timeout=30)
     if code != 0:
         raise RuntimeError(f"Quit returned exit code {code}")
