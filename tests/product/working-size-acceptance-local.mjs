@@ -11,6 +11,7 @@ import { capacitySnapshot, observeCapacity } from "./capacity-diagnostics.mjs";
 import { LOCAL_ORIGIN, installDistRoutes } from "./dist-routes.mjs";
 import { fillDraftCell } from "./grid-row-entry-driver.mjs";
 import { waitForColdHome } from "./home-entry.mjs";
+import { observeWorkWasm, traceEdits } from "./working-size-timing.mjs";
 
 const dist = process.env.WORK_DIST;
 assert.ok(dist, "WORK_DIST must name a built product");
@@ -105,6 +106,7 @@ try {
     ...(process.env.WORK_CHROMIUM ? { executablePath: process.env.WORK_CHROMIUM } : {}),
     ...(process.env.TACHIKO_TEST_SINGLE_PROCESS === "1" ? { args: ["--single-process"] } : {}) });
   await installDistRoutes(context, dist);
+  await observeWorkWasm(context);
   await observeCapacity(context);
   page = context.pages()[0] ?? await context.newPage();
   page.setDefaultTimeout(120_000);
@@ -127,10 +129,12 @@ try {
     }, index);
     await row(index).waitFor();
   };
-  const cellsAre = (index, pairs) => page.waitForFunction(([i, values]) => {
+  const cellsAre = (index, pairs, mark) => page.waitForFunction(([i, values, mark]) => {
     const tr = document.querySelector(`table[aria-label="Table"] tbody tr[aria-rowindex="${i + 2}"]`);
-    return values.every(([column, value]) => tr?.cells[column + 1]?.textContent.trim() === String(value));
-  }, [index, pairs]);
+    const matches = values.every(([column, value]) => tr?.cells[column + 1]?.textContent.trim() === String(value));
+    if (matches && mark) performance.mark(mark);
+    return matches;
+  }, [index, pairs, mark]);
   const formulaValues = value => [[1, value], [7, value * 2], [8, value + 2], [9, 5]];
   const gridSize = async () => Number(await grid.getAttribute("aria-rowcount")) - 1
     - await grid.locator(".ts-entry-row").count() - await grid.locator(".ts-totals-row").count();
@@ -147,6 +151,7 @@ try {
   assert.ok(openRequests.query_table_window > 0, "open reads real Work windows");
   console.log(`PASS open used ${openRequests.query_table_window} Work windows`);
 
+  const finishTrace = await traceEdits(context, process.env.WORKING_SIZE_PROFILE === "1");
   const edits = [], samples = [];
   for (let i = 0; i < 30; i++) {
     const index = Math.round(i * lastRow / 29), value = 20001 + i;
@@ -155,15 +160,17 @@ try {
     await cell(index, 1).dblclick();
     const editor = page.getByTestId("cell-editor");
     await editor.fill(String(value));
+    await page.evaluate(mark => { performance.mark(mark); }, `g1:edit-${i}:start`);
     samples.push(await timed(null, async () => {
       await editor.press("Enter");
-      await cellsAre(index, formulaValues(value));
+      await cellsAre(index, formulaValues(value), `g1:edit-${i}:visible`);
     }));
   }
   const sorted = [...samples].sort((a, b) => a - b);
   measure("edit_p50", sorted[14]);
   measure("edit_p95", sorted[28], 100);
   measure("edit_max", sorted[29]);
+  measure("edit_sheet_p95", await finishTrace(samples), 50);
   assert.equal((await requests()).query_table, openRequests.query_table, "scalar edits never reload the whole table");
   await timed("undo_final_row", async () => {
     await button("Undo").click();
