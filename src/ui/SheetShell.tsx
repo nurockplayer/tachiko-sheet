@@ -1350,6 +1350,12 @@ export function SheetShell(props: SheetShellProps) {
   const insertionLimitReached = Boolean(table?.native_table_profile && nativeInsertionLimitReached(rowSource(table).total));
   const hasDraftRow = Boolean(table?.native_table_profile && onInsertRow && !insertionLimitReached);
   const tableSpace = Boolean(table?.native_table_profile && onWriteCellAt && !worksheet && !importedSourceName && !interop?.metadata);
+  const storedRows = table?.rows;
+  const storedRowIndexByEntity = useMemo(() => {
+    const indices = new Map<string, number>();
+    if (tableSpace) storedRows?.forEach((row, index) => indices.set(rowEntity(row), index));
+    return indices;
+  }, [storedRows, tableSpace]);
   const adjacentColumn: TableColumn | null = tableSpace ? {
     id: "table-space-column", key: "", display_name: a1ColumnLetter(sheetColumns.length), field_type: "auto", required: false,
   } : null;
@@ -1415,7 +1421,7 @@ export function SheetShell(props: SheetShellProps) {
     if (below && blankRowsFiltered) return null;
     if (!beside && !below) return null;
     const row = below ? storedRowCount + 1 + Number(position.entity.slice("table-space-row:".length))
-      : rowSource(table).indexOf(position.entity);
+      : (storedRowIndexByEntity.get(position.entity) ?? -1);
     const column = beside ? sheetColumns.length : columnAxis.indices.get(position.field) ?? -1;
     return row >= 0 && column >= 0 ? { row, column } : null;
   }
@@ -5542,7 +5548,7 @@ export function SheetShell(props: SheetShellProps) {
       const column = sheetColumns[unallocated.column] ?? adjacentColumn!;
       return { target: state, kind: column.field_type as EditableKind, original: "", blank: true, formula: false, required: column.required };
     }
-    const row = displayRows.find(candidate => rowEntity(candidate) === state.entity);
+    const row = displayRows[rowIndexByEntity.get(state.entity) ?? -1];
     const column = columns.find(candidate => candidate.id === state.field);
     if (!row || !column) return null;
     if (worksheet && (row.id.startsWith("worksheet-row:") || column.id.startsWith("worksheet-column:"))) {
@@ -6936,7 +6942,8 @@ export function SheetShell(props: SheetShellProps) {
     };
     // A formula field instance is read-only in the grid; the bar edits it.
     const formulaCell = !draft && Boolean(row && isFormulaCell(row, column));
-    const editable = (draft ? !cellDraftActive && currentness === "current" : !formulaCell && Boolean(currentEditorSlot(position))) && !controlsLocked;
+    const editable = !controlsLocked && (draft ? !cellDraftActive && currentness === "current"
+      : !formulaCell && (unallocated !== null || Boolean(currentEditorSlot(position))));
     const classes = ["ts-cell", `ts-cell--${display.tone}`];
     if (frozenColumnClass(column.id)) classes.push("ts-frozen-first-column");
     if (display.calculationFailed) classes.push("ts-cell--calc-failed");
