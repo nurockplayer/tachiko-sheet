@@ -12,7 +12,7 @@ function markWasmCalls() {
     const result = await instantiate(...args);
     const exports = { ...result.instance.exports };
     for (const [name, run] of Object.entries(exports)) {
-      if (!name.endsWith("_run")) continue;
+      if (!name.endsWith("_run") && !name.endsWith("_open_working_size")) continue;
       exports[name] = (...params) => {
         performance.mark(`g1:wasm-start:${request}`);
         try { return run(...params); }
