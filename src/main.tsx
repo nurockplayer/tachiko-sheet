@@ -45,8 +45,8 @@ async function boot(): Promise<void> {
     const copies = createLocalCopies();
     acceptance.installAcceptance({ runtime, copies, kitLoader });
     createRoot(root).render(
-      <Profiler id="Sheet" onRender={(_id, _phase, actualDuration, _base, _start, commitTime) => {
-        performance.mark(`g1:react:${actualDuration}`, { startTime: commitTime });
+      <Profiler id="Sheet" onRender={(_id, _phase, actualDuration, _base, startTime, commitTime) => {
+        performance.mark(`g1:react:${actualDuration}:${commitTime - startTime}`, { startTime: commitTime });
       }}>
         <App runtime={runtime} copies={copies} appearancePreference={appearancePreference} />
       </Profiler>,

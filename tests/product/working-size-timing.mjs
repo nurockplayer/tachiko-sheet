@@ -67,11 +67,12 @@ const ms = us => Math.round(us / 100) / 10;
 
 export async function startG1Timing(context) {
   const cdp = await context.browser().newBrowserCDPSession();
-  const marks = [], browser = [], profiles = new Map();
+  const marks = [], browser = [], tasks = [], profiles = new Map();
   cdp.on("Tracing.dataCollected", ({ value }) => {
     for (const event of value) {
       if (event.name.startsWith("g1:")) marks.push(event);
       else if (browserEvents.has(event.name) && event.ph === "X") browser.push(event);
+      else if (event.name === "RunTask" && event.ph === "X" && Number.isFinite(event.tts) && Number.isFinite(event.tdur)) tasks.push(event);
       else if (event.name === "Profile" || event.name === "ProfileChunk") {
         const key = `${event.pid}:${event.id ?? event.id2?.local}`;
         const profile = profiles.get(key) ?? { nodes: new Map(), chunks: [] };
@@ -88,7 +89,7 @@ export async function startG1Timing(context) {
     }
   });
   await cdp.send("Tracing.start", {
-    categories: "blink.user_timing,devtools.timeline,disabled-by-default-v8.cpu_profiler",
+    categories: "blink.user_timing,devtools.timeline,toplevel,disabled-by-default-v8.cpu_profiler",
     transferMode: "ReportEvents",
   });
 
@@ -99,7 +100,7 @@ export async function startG1Timing(context) {
     await cdp.detach();
     marks.sort((a, b) => a.ts - b.ts);
     for (const label of labels) {
-      console.log(`SPLIT ${label} ${JSON.stringify(summarize(label, marks, browser, profiles))}`);
+      console.log(`SPLIT ${label} ${JSON.stringify(summarize(label, marks, browser, tasks, profiles))}`);
     }
   };
 }
@@ -113,7 +114,7 @@ function union(intervals) {
   return total;
 }
 
-function summarize(label, marks, browser, profiles) {
+function summarize(label, marks, browser, tasks, profiles) {
   const start = marks.find(mark => mark.name === `g1:${label}:start`);
   const end = marks.find(mark => mark.name === `g1:${label}:visible`);
   assert.ok(start && end && end.ts > start.ts, `missing action marks for ${label}`);
@@ -158,11 +159,30 @@ function summarize(label, marks, browser, profiles) {
   const sampled = sampleWork(wasm, profiles);
   const react = within.filter(mark => mark.name.startsWith("g1:react:"));
   assert.ok(react.length, `React profiler did not fire for ${label}`);
+  const renders = react.map(mark => {
+    const [, , duration, span] = mark.name.split(":");
+    return { from: Math.max(start.ts, mark.ts - Number(span) * 1000), to: mark.ts, duration: Number(duration) };
+  });
+  const reactWorkOverlap = renders.flatMap(render => rtt.map(item => [Math.max(render.from, item.from), Math.min(render.to, item.to)]))
+    .filter(([a, b]) => b > a);
+  const rendererTasks = tasks.filter(event => thread(event) === main && event.ts < end.ts && event.ts + event.dur > start.ts);
+  // Whole task CPU has exact thread ticks. Exclude boundary-straddling tasks
+  // and report the count so the resulting CPU sum is a lower bound.
+  const wholeTasks = rendererTasks.filter(event => event.ts >= start.ts && event.ts + event.dur <= end.ts);
+  const rendererCpu = ms(union(wholeTasks.map(event => [event.tts, event.tts + event.tdur])));
+  const rendererSamples = sampleWork([{ thread: main, suffix: "0:renderer", from: start.ts, to: end.ts },
+    ...renders.map(render => ({ ...render, thread: main, suffix: "0:react" }))], profiles);
   const layout = browser.filter(event => thread(event) === main && event.ts < end.ts && event.ts + event.dur > start.ts)
     .map(event => [Math.max(start.ts, event.ts), Math.min(end.ts, event.ts + event.dur)]);
   return {
     visibleMs: ms(end.ts - start.ts), requests, phases, sampled,
-    reactRenderMs: Math.round(react.reduce((sum, mark) => sum + Number(mark.name.split(":")[2]), 0) * 10) / 10,
+    reactRenderMs: ms(renders.reduce((sum, render) => sum + render.duration * 1000, 0)),
+    reactSpanMs: ms(union(renders.map(render => [render.from, render.to]))),
+    reactSpanOverlappingRttMs: ms(union(reactWorkOverlap)),
+    rendererTaskCpuMs: rendererTasks.length ? rendererCpu : null,
+    rendererBoundaryTasks: rendererTasks.length - wholeTasks.length,
+    rendererSampledJsMs: rendererSamples.renderer?.sampledMs ?? null,
+    reactSpanSampledJsMs: rendererSamples.react?.sampledMs ?? 0,
     reactCommits: react.length, browserLayoutPaintMs: ms(union(layout)),
   };
 }
@@ -178,8 +198,8 @@ function sampleWork(wasm, profiles) {
       for (const [i, id] of samples.entries()) {
         const delta = deltas[i];
         time += delta;
-        const span = spans.find(item => item.from <= time && time <= item.to);
-        if (!span) continue;
+        const active = spans.filter(item => item.from <= time && time <= item.to);
+        if (!active.length) continue;
         let stack = stackNames.get(id);
         if (!stack) {
           stack = [];
@@ -189,12 +209,17 @@ function sampleWork(wasm, profiles) {
           stackNames.set(id, stack);
         }
         if (!stack.length || ["(idle)", "(program)"].includes(stack[0])) continue;
-        const kind = span.suffix.split(":")[1];
-        const row = byKind[kind] ??= { total: 0, formula: 0, leaves: {} };
-        const overlap = Math.min(delta, time - span.from);
-        row.total += overlap;
-        if (stack.some(name => formulaFrame.test(name))) row.formula += overlap;
-        row.leaves[stack[0]] = (row.leaves[stack[0]] ?? 0) + overlap;
+        const attributed = new Set();
+        for (const span of active) {
+          const kind = span.suffix.split(":")[1];
+          if (attributed.has(kind)) continue;
+          attributed.add(kind);
+          const row = byKind[kind] ??= { total: 0, formula: 0, leaves: {} };
+          const overlap = Math.min(delta, time - span.from);
+          row.total += overlap;
+          if (stack.some(name => formulaFrame.test(name))) row.formula += overlap;
+          row.leaves[stack[0]] = (row.leaves[stack[0]] ?? 0) + overlap;
+        }
       }
     }
   }
