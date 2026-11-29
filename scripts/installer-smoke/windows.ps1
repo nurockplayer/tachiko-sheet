@@ -258,6 +258,10 @@ foreach ($case in @('A', 'B')) {
   } finally {
     Remove-Item -LiteralPath $fixture -ErrorAction SilentlyContinue
   }
+  if ($case -eq 'A') {
+    python (Join-Path $PSScriptRoot 'journey.py') $exePath
+    if ($LASTEXITCODE -ne 0) { throw "installed XLSX journey exited with code $LASTEXITCODE" }
+  }
   $progId = DefaultValue "$classes\.ro"
   if (-not $progId) { throw '.ro has no registered ProgID' }
   $command = DefaultValue "$classes\$progId\shell\open\command"
