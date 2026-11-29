@@ -1315,15 +1315,6 @@ export function SheetShell(props: SheetShellProps) {
     if (completionMayUpdateUi(intent)) withAppFocus(() => input.focus());
   }, [commitPending, currentness, editor, props.busy]);
 
-  useEffect(() => {
-    if (!view) {
-      setSelectedEntity(null);
-      return;
-    }
-    const entities = rowSource(view.table).allRowsForNow().map(rowEntity);
-    setSelectedEntity((previous) => (previous && entities.includes(previous) ? previous : entities[0] ?? null));
-  }, [view]);
-
   const table = view?.table ?? null;
   const renameAvailable = Boolean(onRenameColumn && canRenameColumns(table, interop?.metadata ?? null));
   const importedXlsx = importOrigin ? importOrigin === "xlsx" || importOrigin === "imported" :
@@ -1351,11 +1342,6 @@ export function SheetShell(props: SheetShellProps) {
   const hasDraftRow = Boolean(table?.native_table_profile && onInsertRow && !insertionLimitReached);
   const tableSpace = Boolean(table?.native_table_profile && onWriteCellAt && !worksheet && !importedSourceName && !interop?.metadata);
   const storedRows = table?.rows;
-  const storedRowIndexByEntity = useMemo(() => {
-    const indices = new Map<string, number>();
-    if (tableSpace) storedRows?.forEach((row, index) => indices.set(rowEntity(row), index));
-    return indices;
-  }, [storedRows, tableSpace]);
   const adjacentColumn: TableColumn | null = tableSpace ? {
     id: "table-space-column", key: "", display_name: a1ColumnLetter(sheetColumns.length), field_type: "auto", required: false,
   } : null;
@@ -1405,6 +1391,19 @@ export function SheetShell(props: SheetShellProps) {
     }))] : stored;
   }, [sheetColumns, gridSettings, table, worksheet]);
   const rowAxis = useMemo(() => visibilityAxis(sheetRows, rowEntity), [sheetRows]);
+  const storedRowIndexByEntity = useMemo(() => {
+    if (storedRows === sheetRows) return rowAxis.indices;
+    const indices = new Map<string, number>();
+    if (tableSpace) storedRows?.forEach((row, index) => indices.set(rowEntity(row), index));
+    return indices;
+  }, [storedRows, sheetRows, rowAxis.indices, tableSpace]);
+  useEffect(() => {
+    const first = storedRows?.[0];
+    setSelectedEntity(previous => {
+      if (previous && storedRows?.some(row => rowEntity(row) === previous)) return previous;
+      return first ? rowEntity(first) : null;
+    });
+  }, [view, storedRows]);
   const displayRows = rowAxis.visible;
   const storedRowCount = table ? rowSource(table).total : 0;
   const firstBlankRow = displayRows.length + Number(hasDraftRow);
@@ -1474,10 +1473,11 @@ export function SheetShell(props: SheetShellProps) {
   }, [displayRows, columns, hasDraftRow]);
   useLayoutEffect(() => { tabRunStartRef.current = null; }, [collectionIdentity]);
   const rowIndexByEntity = useMemo(() => {
+    if (displayRows === sheetRows) return rowAxis.indices;
     const indices = new Map<string, number>();
     displayRows.forEach((row, index) => indices.set(rowEntity(row), index));
     return indices;
-  }, [displayRows]);
+  }, [displayRows, sheetRows, rowAxis.indices]);
   useLayoutEffect(() => {
     const start = tabRunStartRef.current;
     if (start && (!columns.length ||
@@ -1511,6 +1511,7 @@ export function SheetShell(props: SheetShellProps) {
     table,
     columns: sheetColumns,
     displayRows: sheetRows,
+    rowIndexByEntity: rowAxis.indices,
     headerRow,
     focus: focusedPosition,
     currentness,
@@ -3361,10 +3362,6 @@ export function SheetShell(props: SheetShellProps) {
     : null;
 
   // Grouped totals are a read too: Sheet picks the question, Work groups and sums.
-  const allEntities = useMemo(
-    () => table ? rowSource(table).allRowsForNow().map(rowEntity) : [],
-    [table],
-  );
   const groupFilterHidesRows = shownEntities !== null;
   const groupableColumnIds = useMemo(() => new Set(groupableColumns(columns).map(column => column.id)), [columns]);
   const hasMeasureColumns = useMemo(() => measureColumns(columns).length > 0, [columns]);
@@ -3410,8 +3407,10 @@ export function SheetShell(props: SheetShellProps) {
   }, [groupPanel, groupPanelLive]);
 
   const groupShownScope = useMemo(
-    () => groupScopeFor(shownEntities, allEntities, COLUMN_TOTALS_ENTITY_BYTES),
-    [shownEntities, allEntities],
+    () => groupPanelLive && shownEntities && storedRows
+      ? groupScopeFor(shownEntities, storedRows.map(rowEntity), COLUMN_TOTALS_ENTITY_BYTES)
+      : null,
+    [groupPanelLive, shownEntities, storedRows],
   );
   const groupScope = groupScopeChoice === "shown" && groupShownScope ? groupShownScope : { kind: "all" as const };
   const groupQueryDimensions = groupPanel && groupPanelLive ? groupDimensions(columns, groupPanel.setup) : null;
@@ -3541,7 +3540,7 @@ export function SheetShell(props: SheetShellProps) {
   }
 
   function beginFormulaEdit(position: GridPosition): void {
-    const state = formulaBarState({ viewIdentity: viewKey ?? "", table, columns, displayRows, focus: position, currentness });
+    const state = formulaBarState({ viewIdentity: viewKey ?? "", table, columns, displayRows, rowIndexByEntity, focus: position, currentness });
     if (!state.editable || !state.target || controlsLocked || rowCommandPendingRef.current) return;
     if (refuseWhileCellDraft("editing a formula", false)) return;
     setCellSelection(null);
@@ -6746,7 +6745,7 @@ export function SheetShell(props: SheetShellProps) {
             filterHidesRows={groupFilterHidesRows}
             shownRows={displayRows.length}
             totalRows={table ? rowSource(table).total : 0}
-            shownScopeAvailable={groupShownScope !== null}
+            shownScopeAvailable={shownEntities === null || groupShownScope !== null}
             scopeChoice={groupScopeChoice}
             onChange={setup => setGroupPanel(panel => panel ? { ...panel, setup } : panel)}
             onScopeChange={setGroupScopeChoice}
