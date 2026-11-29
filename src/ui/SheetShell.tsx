@@ -1399,7 +1399,7 @@ export function SheetShell(props: SheetShellProps) {
   const sheetRows = useMemo<TableRow[]>(() => {
     if (!table) return [];
     const source = rowSource(table).allRowsForNow();
-    const stored = rowViewOrder(source, sheetColumns, gridSettings);
+    const stored = gridSettings.sort || gridSettings.filters?.length ? rowViewOrder(source, sheetColumns, gridSettings) : table.rows;
     return worksheet ? [...stored, ...Array.from({ length: Math.max(30, stored.length + 1) - stored.length }, (_, offset) => ({
       id: `worksheet-row:${source.length + offset}`, key: "", fields: [],
     }))] : stored;
@@ -1463,27 +1463,42 @@ export function SheetShell(props: SheetShellProps) {
   useLayoutEffect(() => { displayRowsRef.current = displayRows; }, [displayRows]);
   const findMatches = useMemo(() => find ? findGridMatches(displayRows, columns, find.query) : [], [find?.query, displayRows, columns]);
   const findIndex = find?.active ? findMatches.findIndex(match => match.entity === find.active!.entity && match.field === find.active!.field) : -1;
-  const gridOrder = useMemo(() => {
-    if (!table) return [] as GridPosition[];
-    const order = displayRows.flatMap((row) => {
+  // History and formula handoff need the full list to check target uniqueness.
+  // Ordinary cell edits and navigation only need the next address.
+  const readGridOrder = useMemo(() => {
+    let order: GridPosition[] | undefined;
+    return () => order ??= displayRows.flatMap((row) => {
       const entity = rowEntity(row);
-      return columns.map((column) => ({
-        entity,
-        field: column.id,
-      }));
-    });
-    if (hasDraftRow) order.push(...columns.map(column => ({ entity: DRAFT_ROW, field: column.id })));
-    return order;
-  }, [displayRows, columns, table, hasDraftRow]);
-  useLayoutEffect(() => {
-    if (tabRunStartRef.current && !gridOrder.some(item => item.entity === tabRunStartRef.current?.entity)) tabRunStartRef.current = null;
-  }, [gridOrder]);
+      return columns.map((column) => ({ entity, field: column.id }));
+    }).concat(hasDraftRow ? columns.map(column => ({ entity: DRAFT_ROW, field: column.id })) : []);
+  }, [displayRows, columns, hasDraftRow]);
   useLayoutEffect(() => { tabRunStartRef.current = null; }, [collectionIdentity]);
   const rowIndexByEntity = useMemo(() => {
     const indices = new Map<string, number>();
     displayRows.forEach((row, index) => indices.set(rowEntity(row), index));
     return indices;
   }, [displayRows]);
+  useLayoutEffect(() => {
+    const start = tabRunStartRef.current;
+    if (start && (!columns.length ||
+        (!rowIndexByEntity.has(start.entity) && !(hasDraftRow && start.entity === DRAFT_ROW)))) tabRunStartRef.current = null;
+  }, [columns.length, rowIndexByEntity, hasDraftRow]);
+
+  function gridPositionAt(index: number): GridPosition | undefined {
+    const rowIndex = Math.floor(index / columns.length);
+    const column = columns[index % columns.length];
+    if (!column) return undefined;
+    const row = displayRows[rowIndex];
+    const entity = row ? rowEntity(row) : hasDraftRow && rowIndex === displayRows.length ? DRAFT_ROW : null;
+    return entity === null ? undefined : { entity, field: column.id };
+  }
+
+  function offsetGridPosition(position: GridPosition, step: number): GridPosition | undefined {
+    const row = position.entity === DRAFT_ROW && hasDraftRow ? displayRows.length : rowIndexByEntity.get(position.entity);
+    const column = columns.findIndex(item => item.id === position.field);
+    if (row === undefined || column < 0) return undefined;
+    return gridPositionAt(row * columns.length + column + step);
+  }
   const focusedPosition = useMemo<GridPosition | null>(() => {
     const [entity, field] = focusedKey?.split("\u0000") ?? [];
     return entity && field ? { entity, field } : null;
@@ -2735,7 +2750,7 @@ export function SheetShell(props: SheetShellProps) {
   // displays, not the one the submit started from: the commit can reveal a row
   // that no earlier window held.
   useLayoutEffect(() => {
-    renderedProjectionRef.current = { viewKey: viewKey ?? "", order: gridOrder, rowIndexByEntity, windowed: gridWindowed };
+    renderedProjectionRef.current = { viewKey: viewKey ?? "", get order() { return readGridOrder(); }, rowIndexByEntity, windowed: gridWindowed };
     // This render's helpers own the handoff from now on, so a continuation
     // that runs after this commit settles through them, not its own closure.
     settleFormulaHandoffRef.current = settleFormulaHandoff;
@@ -2754,26 +2769,41 @@ export function SheetShell(props: SheetShellProps) {
   });
 
   useLayoutEffect(() => {
-    if (!gridWindowed) return;
     const scroller = gridScrollRef.current;
-    const pitch = measuredRowPitch(
-      [...(scroller?.querySelectorAll<HTMLElement>("tbody tr.ts-row") ?? [])].map((row) => row.offsetHeight),
-    );
-    const head = scroller?.querySelector<HTMLElement>("thead");
-    if (head && head.offsetHeight > 0 && head.offsetHeight !== gridHeaderHeightRef.current) {
-      gridHeaderHeightRef.current = head.offsetHeight;
-      setGridHeaderHeight(head.offsetHeight);
-    }
-    const footerHeight = scroller?.querySelector<HTMLElement>("table.ts-grid > tfoot")?.offsetHeight ?? 0;
-    if (footerHeight !== gridFooterHeightRef.current) {
-      gridFooterHeightRef.current = footerHeight;
-      setGridFooterHeight(footerHeight);
-    }
-    if (pitch !== null && Math.abs(pitch - gridRowHeightRef.current) > 0.5) {
-      gridRowHeightRef.current = pitch;
-      setGridRowHeight(pitch);
-      syncGridWindow();
-    }
+    const grid = scroller?.querySelector<HTMLElement>("table.ts-grid");
+    if (!gridWindowed || !grid) return;
+    const measure = () => {
+      const pitch = measuredRowPitch([...grid.querySelectorAll<HTMLElement>("tbody tr.ts-row")].map(row => row.offsetHeight));
+      const headerHeight = grid.querySelector<HTMLElement>("thead")?.offsetHeight ?? 0;
+      if (headerHeight > 0 && headerHeight !== gridHeaderHeightRef.current) {
+        gridHeaderHeightRef.current = headerHeight;
+        setGridHeaderHeight(headerHeight);
+      }
+      const footerHeight = grid.querySelector<HTMLElement>("tfoot")?.offsetHeight ?? 0;
+      if (footerHeight !== gridFooterHeightRef.current) {
+        gridFooterHeightRef.current = footerHeight;
+        setGridFooterHeight(footerHeight);
+      }
+      if (pitch !== null && Math.abs(pitch - gridRowHeightRef.current) > 0.5) {
+        gridRowHeightRef.current = pitch;
+        setGridRowHeight(pitch);
+        syncGridWindow();
+      }
+    };
+    measure();
+    // Measure after layout when the grid resizes, rather than forcing layout
+    // on every render of the pending editor and its confirmed values.
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(grid);
+    const head = grid.querySelector("thead");
+    const foot = grid.querySelector("tfoot");
+    if (head) observer?.observe(head);
+    if (foot) observer?.observe(foot);
+    return () => observer?.disconnect();
+  }, [gridWindowed, collectionIdentity, tab, gridZoom, displayRows.length]);
+
+  useLayoutEffect(() => {
+    if (!gridWindowed) return;
     // A pending focus target only lives while the Table panel shows its row.
     if (pendingCellFocusRef.current && (tab !== "table" || !rowIndexByEntity.has(pendingCellFocusRef.current.entity))) {
       pendingCellFocusRef.current = null;
@@ -2945,7 +2975,7 @@ export function SheetShell(props: SheetShellProps) {
       destination = request.userDestination;
     } else if ((retainedSelection || request.publicationTarget) && view) {
       const target = retainedSelection?.anchor ?? request.publicationTarget!;
-      const matches = gridOrder.filter((entry) => entry.entity === target.entity && entry.field === target.field);
+      const matches = readGridOrder().filter((entry) => entry.entity === target.entity && entry.field === target.field);
       const cell = matches.length === 1 ? cellRefs.current.get(cellKey(target.entity, target.field)) ?? null : null;
       if (historyFocusDestinationIsUsable(cell, shell)) destination = cell;
       const index = rowIndexByEntity.get(target.entity);
@@ -2969,7 +2999,7 @@ export function SheetShell(props: SheetShellProps) {
     if (destination && document.activeElement !== destination) destination.focus();
     historyFocusRequestRef.current = null;
     setHistoryFocusRequest(null);
-  }, [busy, commitPending, currentness, gridOrder, gridWindowed, historyFocusRequest, rowIndexByEntity, view, cellSelection, collectionIdentity, columns]);
+  }, [busy, commitPending, currentness, readGridOrder, gridWindowed, historyFocusRequest, rowIndexByEntity, view, cellSelection, collectionIdentity, columns]);
 
   useEffect(() => {
     if (controlsLocked || historyInteractionLocked || historyFocusRequestRef.current) return;
@@ -3002,7 +3032,7 @@ export function SheetShell(props: SheetShellProps) {
         prior.focus();
         return;
       }
-      const first = gridOrder[0];
+      const first = gridPositionAt(0);
       if (!first) return;
       const cell = cellRefs.current.get(cellKey(first.entity, first.field));
       if (cell?.isConnected && cell.dataset.workOccurrence === occurrence && cell.dataset.workRevision === revision) cell.focus();
@@ -3020,7 +3050,7 @@ export function SheetShell(props: SheetShellProps) {
     cell.focus({ preventScroll: true });
     const gridScroll = gridScrollRef.current;
     if (gridScroll) scrollCellIntoGridNearest(cell, gridScroll);
-  }, [salesCatalogLayout, view, gridOrder]);
+  }, [salesCatalogLayout, view, readGridOrder]);
 
   useEffect(() => {
     function onHistoryKeyDown(event: KeyboardEvent): void {
@@ -4100,11 +4130,7 @@ export function SheetShell(props: SheetShellProps) {
   }
 
   function moveFocus(event: ReactKeyboardEvent<HTMLElement>, position: GridPosition, step: number): boolean {
-    const index = gridOrder.findIndex((item) => item.entity === position.entity && item.field === position.field);
-    if (index < 0) return false;
-    const next = index + step;
-    if (next < 0 || next >= gridOrder.length) return false;
-    const target = gridOrder[next];
+    const target = offsetGridPosition(position, step);
     if (!target) return false;
     event.preventDefault();
     setSelectedEntity(target.entity);
@@ -4757,8 +4783,7 @@ export function SheetShell(props: SheetShellProps) {
       return;
     }
     if (event.key === "Tab") {
-      const index = gridOrder.findIndex(item => item.entity === position.entity && item.field === position.field);
-      tabRunStartRef.current = tabRunAfterMove(tabRunStartRef.current, position, index < 0 ? undefined : gridOrder[index + (event.shiftKey ? -1 : 1)]);
+      tabRunStartRef.current = tabRunAfterMove(tabRunStartRef.current, position, offsetGridPosition(position, event.shiftKey ? -1 : 1));
       moveFocus(event, position, event.shiftKey ? -1 : 1);
       return;
     }
@@ -4844,9 +4869,10 @@ export function SheetShell(props: SheetShellProps) {
       }
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       const step = (event.shiftKey ? -1 : 1) * (event.key === "Enter" ? columns.length : 1);
-      const returnTarget = event.key === "Enter" && !event.shiftKey ? tabRunEnterTarget(tabRunStartRef.current, position, gridOrder, columns.length) : null;
-      const index = gridOrder.findIndex(item => item.entity === position.entity && item.field === position.field);
-      const nextRun = event.key === "Tab" ? tabRunAfterMove(tabRunStartRef.current, position, index < 0 ? undefined : gridOrder[index + step]) : null;
+      const start = tabRunStartRef.current;
+      const returnTarget = event.key === "Enter" && !event.shiftKey && start?.entity === position.entity
+        ? tabRunEnterTarget(start, position, readGridOrder(), columns.length) : null;
+      const nextRun = event.key === "Tab" ? tabRunAfterMove(start, position, offsetGridPosition(position, step)) : null;
       const intent = completionIntent();
       void commitEditor().then((accepted) => {
         if (accepted && completionMayUpdateUi(intent)) withAppFocus(() => {
@@ -5529,7 +5555,7 @@ export function SheetShell(props: SheetShellProps) {
         prior.focus();
         return;
       }
-      const first = gridOrder[0];
+      const first = gridPositionAt(0);
       if (first) {
         const cell = cellRefs.current.get(cellKey(first.entity, first.field));
         if (cell?.isConnected) {
@@ -6781,29 +6807,12 @@ export function SheetShell(props: SheetShellProps) {
     );
   }
 
-  function renderCell(row: TableRow | null, entity: string, column: TableColumn): ReactNode {
-    if (!view) return null;
-    const draft = entity === DRAFT_ROW;
-    const position = { entity, field: column.id };
-    const unallocated = tableSpaceAddress(position);
-    const raw = boundRowDraft?.values[column.id] ?? "";
-    const draftBoolean = column.field_type === "boolean" ? parseBooleanDraft(raw) : null;
-    const shownFormula = !draft && !unallocated && showFormulas ? fieldForColumn(row!, column.id)?.formula?.source ?? null : null;
-    const display: FieldDisplay = draft ? { text: draftBoolean !== null ? booleanText(draftBoolean) : raw, tone: "plain", title: null }
-      : shownFormula !== null ? { text: `=${shownFormula}`, tone: "plain", title: null }
-      : unallocated ? { text: "", tone: "plain", title: null } : cellDisplay(row!, column);
-    const key = cellKey(entity, column.id);
-    const cellIdentity = `${viewKey ?? ""}\u0000${key}`;
-    const focusedEntity = focusedKey?.split("\u0000")[0];
-    const focusedEntityVisible = Boolean(focusedEntity && (focusedEntity === DRAFT_ROW
-      ? hasDraftRow
-      : rowIndexByEntity.has(focusedEntity) || focusedEntity.startsWith("table-space-row:")));
-    const editing = editor !== null && editor.entity === entity && editor.field === column.id;
-    const allCellOptions = editing ? cellEditorOptions(column) : [];
-    const formulaMode = Boolean(editing && editor && cellEditorFormulaSource(editor) !== null);
-    const suggestions = formulaMode && editor ? functionSuggestions(editor.value, formulaCaret) : null;
-    const hint = formulaMode && editor ? functionHint(editor.value, formulaCaret) : null;
-    const cellOptions = formulaMode ? suggestions?.names ?? [] : editing && editor ? cellOptionMatches(allCellOptions, editor.value) : [];
+  function renderCellEditor(editor: EditorState, column: TableColumn, key: string, draft: boolean): ReactNode {
+    const allCellOptions = cellEditorOptions(column);
+    const formulaMode = cellEditorFormulaSource(editor) !== null;
+    const suggestions = formulaMode ? functionSuggestions(editor.value, formulaCaret) : null;
+    const hint = formulaMode ? functionHint(editor.value, formulaCaret) : null;
+    const cellOptions = formulaMode ? suggestions?.names ?? [] : cellOptionMatches(allCellOptions, editor.value);
     const cellOptionsId = formulaMode ? `ts-formula-functions-${column.id}` : `ts-cell-options-${column.id}`;
     const hintId = `ts-formula-hint-${column.id}`;
     const optionsKey = formulaMode ? `${key}\u0000${suggestions?.start ?? ""}\u0000${suggestions?.names.join(",") ?? ""}` : key;
@@ -6827,8 +6836,8 @@ export function SheetShell(props: SheetShellProps) {
     };
     // A text cell that offers no list of allowed values edits in a textarea, so
     // Alt+Enter can hold a line break; every other editor keeps the input.
-    const textEditor = editing && editor?.kind === "text" && allCellOptions.length === 0;
-    const lineCount = editor ? editor.value.split("\n").length : 1;
+    const textEditor = editor.kind === "text" && allCellOptions.length === 0;
+    const lineCount = editor.value.split("\n").length;
     const applyEditorValue = (value: string): void => {
       setClipboardMessage(null);
       if (draft) changeRowDraft(column.id, value);
@@ -6852,7 +6861,7 @@ export function SheetShell(props: SheetShellProps) {
       "aria-controls": optionsOpen ? cellOptionsId : undefined,
       "aria-activedescendant": optionsOpen && optionsUi.index >= 0 ? `${cellOptionsId}-${optionsUi.index}` : undefined,
       disabled: controlsLocked,
-      value: editor?.value ?? "",
+      value: editor.value,
       ref: focusEditorInput,
       onDoubleClick: (event) => event.stopPropagation(),
       onBlur: () => {
@@ -6940,6 +6949,43 @@ export function SheetShell(props: SheetShellProps) {
         else setCellOptionsUi({ key: optionsKey, open: false, index: -1 });
       },
     };
+    return <>
+        {(
+          textEditor
+            ? <textarea {...editorProps} rows={lineCount} className={`ts-cell-input ts-cell-input--text${lineCount > 1 ? " ts-cell-input--lines" : ""}`} />
+            : <input {...editorProps} />
+        )}
+        {optionsOpen ? <CellOptionsPopup
+          id={cellOptionsId}
+          label={formulaMode ? "Functions" : `${column.display_name} allowed values`}
+          options={cellOptions}
+          activeIndex={optionsUi.index}
+          anchor={cellRefs.current.get(key) ?? null}
+          container={shellRef.current}
+          onPick={pickCellOption}
+        /> : null}
+        {hint && !optionsOpen ? <FormulaHint id={hintId} text={`${hint.name}(${hint.args})`} summary={hint.summary} anchor={cellRefs.current.get(key) ?? null} container={shellRef.current} /> : null}
+    </>;
+  }
+
+  function renderCell(row: TableRow | null, entity: string, column: TableColumn): ReactNode {
+    if (!view) return null;
+    const draft = entity === DRAFT_ROW;
+    const position = { entity, field: column.id };
+    const unallocated = tableSpaceAddress(position);
+    const raw = boundRowDraft?.values[column.id] ?? "";
+    const draftBoolean = column.field_type === "boolean" ? parseBooleanDraft(raw) : null;
+    const shownFormula = !draft && !unallocated && showFormulas ? fieldForColumn(row!, column.id)?.formula?.source ?? null : null;
+    const display: FieldDisplay = draft ? { text: draftBoolean !== null ? booleanText(draftBoolean) : raw, tone: "plain", title: null }
+      : shownFormula !== null ? { text: `=${shownFormula}`, tone: "plain", title: null }
+      : unallocated ? { text: "", tone: "plain", title: null } : cellDisplay(row!, column);
+    const key = cellKey(entity, column.id);
+    const cellIdentity = `${viewKey ?? ""}\u0000${key}`;
+    const focusedEntity = focusedKey?.split("\u0000")[0];
+    const focusedEntityVisible = Boolean(focusedEntity && (focusedEntity === DRAFT_ROW
+      ? hasDraftRow
+      : rowIndexByEntity.has(focusedEntity) || focusedEntity.startsWith("table-space-row:")));
+    const editing = editor !== null && editor.entity === entity && editor.field === column.id;
     // A formula field instance is read-only in the grid; the bar edits it.
     const formulaCell = !draft && Boolean(row && isFormulaCell(row, column));
     const editable = !controlsLocked && (draft ? !cellDraftActive && currentness === "current"
@@ -7078,21 +7124,7 @@ export function SheetShell(props: SheetShellProps) {
         }}
         onKeyDown={(event) => onCellKeyDown(event, entity, { entity, field: column.id })}
       >
-        {editing && editor ? (
-          textEditor
-            ? <textarea {...editorProps} rows={lineCount} className={`ts-cell-input ts-cell-input--text${lineCount > 1 ? " ts-cell-input--lines" : ""}`} />
-            : <input {...editorProps} />
-        ) : null}
-        {editing && editor && optionsOpen ? <CellOptionsPopup
-          id={cellOptionsId}
-          label={formulaMode ? "Functions" : `${column.display_name} allowed values`}
-          options={cellOptions}
-          activeIndex={optionsUi.index}
-          anchor={cellRefs.current.get(key) ?? null}
-          container={shellRef.current}
-          onPick={pickCellOption}
-        /> : null}
-        {editing && hint && !optionsOpen ? <FormulaHint id={hintId} text={`${hint.name}(${hint.args})`} summary={hint.summary} anchor={cellRefs.current.get(key) ?? null} container={shellRef.current} /> : null}
+        {editing && editor ? renderCellEditor(editor, column, key, draft) : null}
         {editing && editor ? null : (
           <span className="ts-cell-value" aria-hidden={display.emptyTextMarker ? true : undefined}>{display.text}</span>
         )}
