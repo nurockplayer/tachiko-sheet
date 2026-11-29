@@ -206,6 +206,7 @@ interface CoherentRead {
 
 const COHERENT_READ_ATTEMPTS = 3;
 /** Work's largest table window (A-03). */
+const WHOLE_TABLE_QUERY_ROWS = 1_000;
 const WINDOW_ROWS = 256;
 const WINDOW_BATCH = 4;
 // The entity list of a totals query, kept under the 64 KiB wire request limit.
@@ -408,32 +409,36 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     expected: number,
     revision: string,
     key: string,
+    openingWindow?: TableWindowProjection,
   ): Promise<{ table: TableProjection; columnsRevision: string | null; display: boolean }> {
-    try {
-      const table = await afterUsable(expected, dispatch(kit, () => client.queryTable(key)));
-      if (!table.columns.some(column => column.field_type === "date" && column.date_format && column.date_format !== "iso")) {
-        const window = await afterUsable(expected, dispatch(kit, () => client.queryTableWindow(table.revision, key, {}, 0, 0)));
-        return { table, columnsRevision: window.revision === table.revision && window.collection.key === key
-          ? window.columns_revision : null, display: false };
+    if (!openingWindow) {
+      try {
+        const table = await afterUsable(expected, dispatch(kit, () => client.queryTable(key)));
+        if (!table.columns.some(column => column.field_type === "date" && column.date_format && column.date_format !== "iso")) {
+          const window = await afterUsable(expected, dispatch(kit, () => client.queryTableWindow(table.revision, key, {}, 0, 0)));
+          return { table, columnsRevision: window.revision === table.revision && window.collection.key === key
+            ? window.columns_revision : null, display: false };
+        }
+      } catch (error) {
+        if (!hasFailureCode(kit, error, "use_window_query")) throw error;
       }
-    } catch (error) {
-      if (!hasFailureCode(kit, error, "use_window_query")) throw error;
     }
     // Keep the Worker fed while the page receives and decodes earlier windows.
     const readWindow = (start: number, count: number) => afterUsable(expected,
       dispatch(kit, () => client.queryTableWindow(revision, key, {}, start, count, { display: true })));
     const overByteCap = (error: unknown, count: number) => count > 1 && hasFailureCode(kit, error, "query_too_large");
-    let first: TableWindowProjection;
     let count = WINDOW_ROWS;
-    for (;;) {
-      try {
-        first = await readWindow(0, count);
-        break;
-      } catch (error) {
-        if (!overByteCap(error, count)) throw error;
-        count = Math.floor(count / 2);
+    async function readFirstWindow(): Promise<TableWindowProjection> {
+      for (;;) {
+        try {
+          return await readWindow(0, count);
+        } catch (error) {
+          if (!overByteCap(error, count)) throw error;
+          count = Math.floor(count / 2);
+        }
       }
     }
+    const first = openingWindow ?? await readFirstWindow();
     function windowRows(window: TableWindowProjection, start: number, count: number): TableProjection["rows"] {
       // Every window must be the requested table and the whole of it.
       if (window.collection.key !== key || window.total_rows !== window.unfiltered_rows) {
@@ -461,7 +466,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       }
       return windowRows(window, start, count);
     }
-    const rows = [...windowRows(first, 0, count)];
+    const rows = [...windowRows(first, 0, openingWindow ? openingWindow.rows.length : count)];
     while (rows.length < first.total_rows) {
       const batch: Promise<TableProjection["rows"]>[] = [];
       for (let start = rows.length; start < first.total_rows && batch.length < WINDOW_BATCH; start += count) {
@@ -493,10 +498,16 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     client: PublicClient,
     expected: number,
     collection: string | null,
+    opened?: OpenedWindowProjection,
   ): Promise<CoherentRead> {
     for (let attempt = 1; ; attempt += 1) {
       const occurrence = await afterUsable(expected, dispatch(kit, () => client.observeOccurrence()));
-      const bootstrap = await afterUsable(expected, dispatch(kit, () => client.bootstrap()));
+      // Working-size Open already projects the first display window and
+      // bootstrap at one revision. Large tables would request those rows again.
+      const opening = attempt === 1 && opened?.bootstrap.revision === occurrence.revision &&
+        opened.window.revision === occurrence.revision && opened.window.total_rows > WHOLE_TABLE_QUERY_ROWS &&
+        opened.window.collection.key === (collection ?? opened.bootstrap.default_collection) ? opened : undefined;
+      const bootstrap = opening?.bootstrap ?? await afterUsable(expected, dispatch(kit, () => client.bootstrap()));
       if (bootstrap.revision !== occurrence.revision) {
         if (attempt >= COHERENT_READ_ATTEMPTS) {
           throw new SheetSessionError("incoherent-reply", "Core did not return one coherent revision.");
@@ -504,7 +515,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
         continue;
       }
       const key = collection ?? bootstrap.default_collection;
-      const loaded = await queryWholeTable(kit, client, expected, occurrence.revision, key);
+      const loaded = await queryWholeTable(kit, client, expected, occurrence.revision, key, opening?.window);
       const table = loaded.table;
       if (table.revision !== occurrence.revision) {
         if (attempt >= COHERENT_READ_ATTEMPTS) {
@@ -652,8 +663,9 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     fromNewTable = false,
     importedMetadata?: InteropMetadata,
   ): Promise<WorkbookView> {
+    let opened: OpenedProjection | OpenedWindowProjection;
     try {
-      const opened = await afterNotReplaced(expected, dispatch(kit, dispatchOpen));
+      opened = await afterNotReplaced(expected, dispatch(kit, dispatchOpen));
       requestByteLimit = "profile" in opened && opened.profile === "working_size"
         ? MAX_PROJECT_TRANSFER_BYTES : MAX_WIRE_REQUEST_BYTES;
     } catch (error) {
@@ -682,7 +694,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     closed = false;
     let read: CoherentRead;
     try {
-      read = await loadCoherentView(kit, client, expected, null);
+      read = await loadCoherentView(kit, client, expected, null, "window" in opened ? opened : undefined);
     } catch (error) {
       throw new OpenedProjectionRecoveryError(error);
     }

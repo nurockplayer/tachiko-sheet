@@ -15,6 +15,7 @@ import type {
   FieldBatchProjection,
   OccurrenceProjection,
   OpenedProjection,
+  OpenedWindowProjection,
   PublicationProjection,
   TableProjection,
 } from "../../public/core-kit/experimental-client.js";
@@ -340,7 +341,7 @@ class FakeClient {
     return this.newTable(name, columns);
   }
 
-  async openProjectWorkingSize(bytes: ArrayBuffer) {
+  async openProjectWorkingSize(bytes: ArrayBuffer): Promise<OpenedProjection | OpenedWindowProjection> {
     return this.openProject(bytes);
   }
 
@@ -2641,6 +2642,24 @@ describe("whole-table reads above Work's 1,000-row query", () => {
     ]);
     expect(read.table.native_table_profile).toBe(true);
     expect(read.table.tracker_profile).toBeUndefined();
+  });
+
+  it("starts a large Open after the first display window already returned by Work", async () => {
+    const { runtime, client, all, windowOf } = await largeTable(1100);
+    vi.spyOn(client, "openProjectWorkingSize").mockImplementation(async bytes => {
+      const { bootstrap } = await client.openProject(bytes);
+      return { profile: "working_size", bootstrap, window: windowOf(bootstrap.revision, 0, 100) };
+    });
+    client.calls.queryTable.length = 0;
+    client.calls.bootstrap = 0;
+    client.hooks.queryTableWindow = async (revision, _collection, start, count) => windowOf(revision, start, count);
+
+    const read = await runtime.openFiles(FILES);
+
+    expect(read.table.rows.map(row => row.key)).toEqual(all.map(row => row.key));
+    expect(client.calls.bootstrap).toBe(0);
+    expect(client.calls.queryTable).toEqual([]);
+    expect(client.calls.queryTableWindow.map(({ start }) => start)).toEqual([100, 356, 612, 868]);
   });
 
   it("carries Work's whole-table column totals from the windows", async () => {

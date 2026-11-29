@@ -1,10 +1,12 @@
 type AxisItem = { hidden?: true };
 
 export function visibilityAxis<T extends AxisItem>(items: T[], id: (item: T) => string) {
+  const indices = new Map<string, number>();
+  items.forEach((item, index) => indices.set(id(item), index));
   return {
     items,
     id,
-    indices: new Map(items.map((item, index) => [id(item), index])),
+    indices,
     visible: items.some(item => item.hidden) ? items.filter(item => !item.hidden) : items,
   };
 }

@@ -1390,20 +1390,19 @@ export function SheetShell(props: SheetShellProps) {
       id: `worksheet-row:${source.length + offset}`, key: "", fields: [],
     }))] : stored;
   }, [sheetColumns, gridSettings, table, worksheet]);
-  const rowAxis = useMemo(() => visibilityAxis(sheetRows, rowEntity), [sheetRows]);
-  const storedRowIndexByEntity = useMemo(() => {
-    if (storedRows === sheetRows) return rowAxis.indices;
-    const indices = new Map<string, number>();
-    if (tableSpace) storedRows?.forEach((row, index) => indices.set(rowEntity(row), index));
-    return indices;
-  }, [storedRows, sheetRows, rowAxis.indices, tableSpace]);
+  const storedRowAxis = useMemo(() => visibilityAxis(storedRows ?? [], rowEntity), [storedRows]);
+  const rowAxis = useMemo(() => storedRows === sheetRows ? storedRowAxis : visibilityAxis(sheetRows, rowEntity),
+    [sheetRows, storedRows, storedRowAxis]);
+  function storedRowFor(entity: string): TableRow | undefined {
+    return storedRows?.[storedRowAxis.indices.get(entity) ?? -1];
+  }
   useEffect(() => {
     const first = storedRows?.[0];
     setSelectedEntity(previous => {
-      if (previous && storedRows?.some(row => rowEntity(row) === previous)) return previous;
+      if (previous && storedRowAxis.indices.has(previous)) return previous;
       return first ? rowEntity(first) : null;
     });
-  }, [view, storedRows]);
+  }, [view, storedRows, storedRowAxis]);
   const displayRows = rowAxis.visible;
   const storedRowCount = table ? rowSource(table).total : 0;
   const firstBlankRow = displayRows.length + Number(hasDraftRow);
@@ -1420,7 +1419,7 @@ export function SheetShell(props: SheetShellProps) {
     if (below && blankRowsFiltered) return null;
     if (!beside && !below) return null;
     const row = below ? storedRowCount + 1 + Number(position.entity.slice("table-space-row:".length))
-      : (storedRowIndexByEntity.get(position.entity) ?? -1);
+      : (storedRowAxis.indices.get(position.entity) ?? -1);
     const column = beside ? sheetColumns.length : columnAxis.indices.get(position.field) ?? -1;
     return row >= 0 && column >= 0 ? { row, column } : null;
   }
@@ -1503,6 +1502,10 @@ export function SheetShell(props: SheetShellProps) {
     const [entity, field] = focusedKey?.split("\u0000") ?? [];
     return entity && field ? { entity, field } : null;
   }, [focusedKey]);
+  const focusedEntity = focusedPosition?.entity;
+  const focusedEntityVisible = Boolean(focusedEntity && (focusedEntity === DRAFT_ROW
+    ? hasDraftRow
+    : rowIndexByEntity.has(focusedEntity) || focusedEntity.startsWith("table-space-row:")));
   // Reads only the focused instance's own projected formula (#129): never a
   // column-level rule, a computed-column claim or a neighbour's value.
   const worksheetFormulaLimitation = "Enter worksheet formulas directly in a cell that has a value.";
@@ -2720,8 +2723,8 @@ export function SheetShell(props: SheetShellProps) {
   useLayoutEffect(() => {
     if (!table || !collectionIdentity) return;
     const previous = focusedProjectionRef.current;
-    const dataRows = displayRows.map(rowEntity);
-    const rows = [...dataRows, ...(hasDraftRow ? [DRAFT_ROW] : [])];
+    const dataRows = [...rowIndexByEntity.keys()];
+    const rows = hasDraftRow ? [...dataRows, DRAFT_ROW] : dataRows;
     const fields = columns.map(column => column.id);
     focusedProjectionRef.current = { identity: collectionIdentity, rows, fields };
     if (previous?.identity !== collectionIdentity) {
@@ -2738,10 +2741,12 @@ export function SheetShell(props: SheetShellProps) {
       // Preserve the established data-row fallback when a published row is
       // removed. The draft becomes the fallback only for an empty table.
       if (hasDraftRow && dataRows.length === 0 && current && !current.startsWith(`${DRAFT_ROW}\u0000`) && fields[0]) return cellKey(DRAFT_ROW, fields[0]);
+      const [entity, field] = current?.split("\u0000") ?? [];
+      if (entity && field && rowIndexByEntity.has(entity) && fields.includes(field)) return current;
       const nextRows = current?.startsWith(`${DRAFT_ROW}\u0000`) || dataRows.length === 0 ? rows : dataRows;
       return survivingFocusedKey(current, previous, { rows: nextRows, fields });
     });
-  }, [collectionIdentity, table, columns, hasDraftRow, displayRows]);
+  }, [collectionIdentity, table, columns, hasDraftRow, displayRows, rowIndexByEntity]);
 
   useLayoutEffect(() => {
     if (gridWindowed) syncGridWindow();
@@ -3534,7 +3539,7 @@ export function SheetShell(props: SheetShellProps) {
   }
 
   function formulaCellAt(position: GridPosition): boolean {
-    const row = table ? rowSource(table).byEntity(position.entity) : undefined;
+    const row = storedRowFor(position.entity);
     const column = columns.find((candidate) => candidate.id === position.field);
     return Boolean(row && column && isFormulaCell(row, column));
   }
@@ -3613,7 +3618,7 @@ export function SheetShell(props: SheetShellProps) {
     // instance has an address Work can resolve.
     const token = formulaReferenceInsertion({
       barHasCaret: true, draft, row, column,
-      formulaRowKey: formulaEntity ? rowSource(table).byEntity(formulaEntity)?.key ?? null : null,
+      formulaRowKey: formulaEntity ? storedRowFor(formulaEntity)?.key ?? null : null,
       hasProjectedField: row !== null && fieldForColumn(row, column.id) !== null,
     });
     if (!token) return null;
@@ -4166,7 +4171,7 @@ export function SheetShell(props: SheetShellProps) {
       return false;
     }
     const unallocated = tableSpaceAddress(editor);
-    const storedRow = table ? rowSource(table).byEntity(editor.entity) : undefined;
+    const storedRow = storedRowFor(editor.entity);
     const storedColumn = table?.columns.find(column => column.id === editor.field);
     if (onWriteCellAt && witness && table && (unallocated || (
       worksheet && (formulaSource === null || blankWorksheetFormula) && (!storedRow || !storedColumn || slot.blank || editor.kind === "auto")
@@ -5799,7 +5804,7 @@ export function SheetShell(props: SheetShellProps) {
   const rowInsertAvailable = Boolean(table?.native_table_profile && onInsertRow);
   const topSelectedRow = wholeRowRange ? displayRows[wholeRowRange.top] : undefined;
   const topSelectedEntity = topSelectedRow && rowEntity(topSelectedRow);
-  const rowInsertAnchor = topSelectedEntity && table && rowSource(table).byEntity(topSelectedEntity)
+  const rowInsertAnchor = topSelectedEntity && storedRowAxis.indices.has(topSelectedEntity)
     ? topSelectedEntity
     : undefined;
   const rowDeleteAvailable = Boolean(table?.native_table_profile && onInsertRow && onRemoveRows);
@@ -6299,8 +6304,8 @@ export function SheetShell(props: SheetShellProps) {
     if (!table) return null;
     const totals = footerTotals?.totals ?? table.column_totals;
     const hasColumnTotals = totals !== undefined && Object.keys(totals).length > 0;
-    const focusedColumn = columns.find(column => column.id === focusedKey?.split("\u0000")[1]) ?? columns[0];
-    const focusedRow = focusedPosition ? rowSource(table).byEntity(focusedPosition.entity) : undefined;
+    const focusedColumn = columns.find(column => column.id === focusedPosition?.field) ?? columns[0];
+    const focusedRow = focusedPosition ? storedRowFor(focusedPosition.entity) : undefined;
     const focusedColumnIndex = focusedPosition ? columnAxis.indices.get(focusedPosition.field) : undefined;
     const projectedFill = focusedColumnIndex === undefined ? undefined : focusedRow?.styles?.[focusedColumnIndex]?.fill;
     const fillColour = projectedFill ? `#${projectedFill}` : "#000000";
@@ -6798,7 +6803,6 @@ export function SheetShell(props: SheetShellProps) {
 
   /** Rows kept mounted outside the window: editor, selection/focus and the default tab stop. */
   function pinnedGridRows(): number[] {
-    const focusedEntity = focusedKey?.split("\u0000")[0];
     return gridPinnedRows(
       [editor?.entity, selectedEntity, focusedEntity, pendingCellFocusRef.current?.entity],
       rowIndexByEntity,
@@ -6980,10 +6984,6 @@ export function SheetShell(props: SheetShellProps) {
       : unallocated ? { text: "", tone: "plain", title: null } : cellDisplay(row!, column);
     const key = cellKey(entity, column.id);
     const cellIdentity = `${viewKey ?? ""}\u0000${key}`;
-    const focusedEntity = focusedKey?.split("\u0000")[0];
-    const focusedEntityVisible = Boolean(focusedEntity && (focusedEntity === DRAFT_ROW
-      ? hasDraftRow
-      : rowIndexByEntity.has(focusedEntity) || focusedEntity.startsWith("table-space-row:")));
     const editing = editor !== null && editor.entity === entity && editor.field === column.id;
     // A formula field instance is read-only in the grid; the bar edits it.
     const formulaCell = !draft && Boolean(row && isFormulaCell(row, column));
@@ -7259,7 +7259,7 @@ export function SheetShell(props: SheetShellProps) {
   function cleanupTargetLabel(target: FieldTarget): string {
     const displayIndex = rowIndexByEntity.get(target.entity);
     const name = sheetColumns.find(candidate => candidate.id === target.field)?.display_name ?? target.field;
-    const row = table ? rowSource(table).byEntity(target.entity) : undefined;
+    const row = storedRowFor(target.entity);
     return displayIndex === undefined ? hiddenRowTargetLabel(row ? rowLabel(row, sheetColumns) : "", name) : `Row ${a1RowNumber(rowAxis.indices.get(target.entity)!)}, ${name}`;
   }
 
