@@ -1,6 +1,7 @@
 import { companionDigest, companionMetadata, IMPORT_COMPANION_NOTE } from "./host/import-companion.js";
 import { COLUMN_SAVE_UNAVAILABLE, DUPLICATE_SAVE_UNAVAILABLE, columnSavePreflightDecision, duplicateSavePreflightDecision } from "./application/column-save-preflight.js";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { AppearancePreferenceController } from "./application/appearance-preference.js";
 import { applyViewHistory, emptyLocalHistory, observeLocalHistory, recordViewHistory, type LocalHistorySnapshot, type ViewHistoryChange } from "./application/local-history.js";
 import { DetachedReportPresentations } from "./application/detached-report-presentations.js";
@@ -408,6 +409,7 @@ async function loadFixtureFiles(base: string): Promise<CanonicalProjectFile[]> {
 export function App({ runtime, copies, appearancePreference }: AppProps) {
   const hostFiles = useHostFiles();
   const [view, setView] = useState<WorkbookView | null>(null);
+  const [openingWindow, setOpeningWindow] = useState<{ view: WorkbookView; totalRows: number } | null>(null);
   const [capacity, setCapacity] = useState<CapacityReading | null>(null);
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -611,6 +613,20 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
     installLocalHistory(next ? observeLocalHistory(localHistoryRef.current, next) : emptyLocalHistory());
     viewRef.current = next;
     setView(next);
+  }
+
+  async function presentOpeningWindow(next: WorkbookView, totalRows: number): Promise<void> {
+    if (viewRef.current || document.hidden) return;
+    flushSync(() => setOpeningWindow({ view: next, totalRows }));
+    await new Promise<void>(resolve => {
+      let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(finish); });
+      function finish(): void {
+        cancelAnimationFrame(frame);
+        document.removeEventListener("visibilitychange", finish);
+        resolve();
+      }
+      document.addEventListener("visibilitychange", finish);
+    });
   }
 
   function clearJ4Results(): void {
@@ -988,6 +1004,8 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       provenanceUnconfirmedRef.current = false;
       clearOpenCheckpoint();
       throw error;
+    } finally {
+      setOpeningWindow(null);
     }
   }
 
@@ -1113,7 +1131,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       guardReplacement();
       setMessage(null);
       setCurrentness("pending");
-      if ((await replaceWork(() => runtime.openFiles(files))).kind !== "confirmed") return;
+      if ((await replaceWork(() => runtime.openFiles(files, presentOpeningWindow))).kind !== "confirmed") return;
       recoveryDraftRef.current = recoveryDraftAfterBoundary(recoveryDraftRef.current, "replacement");
       importBytesRef.current = null;
     } catch (error) {
@@ -1146,7 +1164,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       const bytes = await readWorkFile(file);
       const companion = await hostFiles.readImportCompanion?.(file, bytes);
       const metadata = await companionMetadata(bytes, companion);
-      const opened = await replaceWork(() => metadata ? runtime.openWorkFile(bytes, metadata) : runtime.openWorkFile(bytes),
+      const opened = await replaceWork(() => metadata ? runtime.openWorkFile(bytes, metadata) : runtime.openWorkFile(bytes, undefined, presentOpeningWindow),
         { importOrigin: metadata ? companion?.origin ?? "imported" : null });
       if (opened.kind !== "confirmed") return;
       if ((companion || viewRef.current?.importMetadata) && (!metadata || !viewRef.current?.importMetadata)) setMessage(IMPORT_COMPANION_NOTE);
@@ -1410,9 +1428,10 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
         importInspection: null, metadata: copy.importedSource.metadata, ledger: copy.importedSource.ledger,
         cleanupPreview: null, downloadStatus: "idle" as const, downloadError: null,
       } : null;
+      const present = presentation || copy.importedSource || savedMetadata ? undefined : presentOpeningWindow;
       if ((await replaceWork(
-        () => copy.kind === "work-file" ? (savedMetadata ? runtime.openWorkFile(copy.bytes, savedMetadata) : runtime.openWorkFile(copy.bytes))
-          : copy.kind === "opaque" ? runtime.openOpaque(copy.bytes, savedMetadata ?? copy.importedSource?.metadata) : runtime.openCanonical(copy.files, copy.importedSource?.metadata),
+        () => copy.kind === "work-file" ? runtime.openWorkFile(copy.bytes, savedMetadata, present)
+          : copy.kind === "opaque" ? runtime.openOpaque(copy.bytes, savedMetadata ?? copy.importedSource?.metadata, present) : runtime.openCanonical(copy.files, copy.importedSource?.metadata, present),
         { importedSource: copy.importedSource ?? null, importOrigin: savedMetadata && "importCompanion" in copy ? copy.importCompanion?.origin ?? "imported" : null, interop: candidateInterop, savedRevision: copy.revision, presentation, boundCopy: copy },
       )).kind !== "confirmed") return;
       recoveryDraftRef.current = recoveryDraftAfterBoundary(recoveryDraftRef.current, "replacement");
@@ -2570,7 +2589,8 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       <SheetShell
           appearancePreference={appearancePreference}
           requestByteLimit={runtime.requestByteLimit}
-          view={view}
+          view={view ?? openingWindow?.view ?? null}
+          openingWindowRows={view ? undefined : openingWindow?.totalRows}
           busy={busy}
           dirty={dirty}
           currentness={currentness}

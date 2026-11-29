@@ -857,7 +857,7 @@ describe("keyboard history queue", () => {
       const anchor = cell(0, "c-impact");
       await act(async () => anchor.click());
       expect(document.activeElement).toBe(anchor);
-      const initiallyMounted = cell(10, "c-title");
+      const initiallyMounted = cell(5, "c-title");
       expect(initiallyMounted).not.toBeNull();
       await act(async () => {
         scroller.scrollTop = 398 * 32;

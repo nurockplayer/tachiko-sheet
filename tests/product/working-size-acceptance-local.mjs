@@ -144,13 +144,30 @@ try {
   const formulaValues = value => [[1, value], [7, value * 2], [8, value + 2], [9, 5]];
   const openAndMeasure = async (label, action, value) => {
     const finish = await traceOpen(context, label);
-    await page.evaluate(mark => { performance.mark(mark); }, `g1:${label}:start`);
+    await page.evaluate(({ label, expected }) => {
+      const observer = new MutationObserver(() => {
+        const opening = document.querySelector('[data-testid="opening-window"]');
+        const tr = opening?.querySelector("tbody tr.ts-row");
+        if (!expected.every(([column, value]) => tr?.cells[column + 1]?.textContent.trim() === String(value))) return;
+        observer.disconnect();
+        requestAnimationFrame(() => {
+          if (opening.isConnected && opening.inert && tr.getBoundingClientRect().height > 0) {
+            performance.mark(`g1:${label}:first-window`);
+          }
+        });
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      performance.mark(`g1:${label}:start`);
+    }, { label, expected: formulaValues(value) });
     const ms = await timed(label, async () => {
       await action();
       await ready();
       await cellsAre(0, formulaValues(value), `g1:${label}:visible`);
     }, 3000);
-    measure(`${label}_sheet`, await finish(ms));
+    const { sheetMs, firstWindowMs, firstWindowSheetMs } = await finish(ms);
+    measure(`${label}_sheet`, sheetMs);
+    measure(`${label}_first_window`, firstWindowMs);
+    measure(`${label}_first_window_sheet`, firstWindowSheetMs);
   };
 
   console.log(`FIXTURE ${rowCount} rows x 10 columns, 3 formula columns, ${new Date().toLocaleString("sv-SE", { timeZone: "Asia/Tokyo" })} JST`);

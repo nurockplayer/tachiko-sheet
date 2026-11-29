@@ -52,6 +52,7 @@ import {
   type OpaqueProjectExport,
   type ViewWitness,
   type WorkbookView,
+  type PresentOpeningWindow,
 } from "../contracts.js";
 
 const patchRowIndices = new WeakMap<TableProjection["rows"], {
@@ -503,13 +504,17 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       if (result.status === "rejected") throw result.reason;
     }
     const rows = initialRows.concat(...ranges);
-    return { columnsRevision: first.columns_revision, display: true, table: {
-      ...(first.tracker_profile ? { tracker_profile: true } : {}),
-      ...(first.native_table_profile ? { native_table_profile: true } : {}),
-      cell_styling: first.cell_styling,
-      revision: first.revision, collection: first.collection, columns: first.columns, rows,
-      ...(first.column_totals ? { column_totals: first.column_totals } : {}),
-    } };
+    return { columnsRevision: first.columns_revision, display: true, table: tableFromWindow(first, rows) };
+  }
+
+  function tableFromWindow(window: TableWindowProjection, rows: TableProjection["rows"]): TableProjection {
+    return {
+      ...(window.tracker_profile ? { tracker_profile: true } : {}),
+      ...(window.native_table_profile ? { native_table_profile: true } : {}),
+      cell_styling: window.cell_styling,
+      revision: window.revision, collection: window.collection, columns: window.columns, rows,
+      ...(window.column_totals ? { column_totals: window.column_totals } : {}),
+    };
   }
 
   /** Work's window totals are whole-table, so every window at one revision carries the same ones (Work #591). */
@@ -525,6 +530,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     expected: number,
     collection: string | null,
     opened?: OpenedWindowProjection,
+    presentOpeningWindow?: PresentOpeningWindow,
   ): Promise<CoherentRead> {
     for (let attempt = 1; ; attempt += 1) {
       const occurrence = await afterUsable(expected, dispatch(kit, () => client.observeOccurrence()));
@@ -541,6 +547,34 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
         continue;
       }
       const key = collection ?? bootstrap.default_collection;
+      const inspect = client.inspectCurrentProject;
+      const inspectProject = async () => {
+        if (!inspect) return;
+        const inspection = await afterUsable(expected, dispatch(kit, () => inspect.call(client)));
+        requireCurrentProjectionRevision(occurrence.revision, inspection.revision, "current project inspection");
+        importedMapping = inspection.import_metadata ?? importedMapping;
+      };
+      const projectView = (table: TableProjection): WorkbookView => ({
+        title: bootstrap.title,
+        ...(importedMapping ? { importMetadata: importedMapping } : {}),
+        ...(openedFromWorkFile ? { openedFromWorkFile: true } : {}),
+        ...(requiresPortableSave ? { requiresPortableSave: true } : {}),
+        occurrence: occurrence.scope,
+        revision: occurrence.revision,
+        collections: bootstrap.collections,
+        table,
+      });
+      const openingWindow = opening?.window;
+      const inspectBeforeWindow = presentOpeningWindow && openingWindow?.native_table_profile &&
+        !bootstrap.keyed_grouped_sum_definition_ids?.length &&
+        openingWindow.start === 0 && openingWindow.total_rows === openingWindow.unfiltered_rows;
+      if (inspectBeforeWindow) await inspectProject();
+      if (inspectBeforeWindow && !importedMapping) {
+        // The Work reply already contains the first rows. Leave the rest to
+        // the existing coherent read after the host can paint this window.
+        const view = projectView(tableFromWindow(openingWindow, openingWindow.rows.slice(0, 32)));
+        await afterUsable(expected, presentOpeningWindow(view, openingWindow.total_rows));
+      }
       const loaded = await queryWholeTable(kit, client, expected, occurrence.revision, key, opening?.window);
       const table = loaded.table;
       if (table.revision !== occurrence.revision) {
@@ -549,27 +583,13 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
         }
         continue;
       }
-      const inspect = client.inspectCurrentProject;
-      if (inspect) {
-        const inspection = await afterUsable(expected, dispatch(kit, () => inspect.call(client)));
-        requireCurrentProjectionRevision(occurrence.revision, inspection.revision, "current project inspection");
-        importedMapping = inspection.import_metadata ?? importedMapping;
-      }
+      if (!inspectBeforeWindow) await inspectProject();
       columnsRevision = loaded.columnsRevision;
       readDisplay = loaded.display;
       liveRead = {
         collection: key,
         ...(opening ? { summaryDefinitionIds: bootstrap.keyed_grouped_sum_definition_ids ?? [] } : {}),
-        view: {
-          title: bootstrap.title,
-          ...(importedMapping ? { importMetadata: importedMapping } : {}),
-          ...(openedFromWorkFile ? { openedFromWorkFile: true } : {}),
-          ...(requiresPortableSave ? { requiresPortableSave: true } : {}),
-          occurrence: occurrence.scope,
-          revision: occurrence.revision,
-          collections: bootstrap.collections,
-          table,
-        },
+        view: projectView(table),
       };
       return liveRead;
     }
@@ -689,6 +709,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     fromWorkFile = false,
     fromNewTable = false,
     importedMetadata?: InteropMetadata,
+    presentOpeningWindow?: PresentOpeningWindow,
   ): Promise<WorkbookView> {
     let opened: OpenedProjection | OpenedWindowProjection;
     try {
@@ -721,7 +742,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     closed = false;
     let read: CoherentRead;
     try {
-      read = await loadCoherentView(kit, client, expected, null, "window" in opened ? opened : undefined);
+      read = await loadCoherentView(kit, client, expected, null, "window" in opened ? opened : undefined, presentOpeningWindow);
     } catch (error) {
       throw new OpenedProjectionRecoveryError(error);
     }
@@ -768,7 +789,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     });
   }
 
-  function openFiles(files: FileList): Promise<WorkbookView> {
+  function openFiles(files: FileList, presentOpeningWindow?: PresentOpeningWindow): Promise<WorkbookView> {
     const requestedAt = epoch;
     return enqueue(async () => {
       assertNotReplaced(requestedAt);
@@ -776,11 +797,11 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       assertNotReplaced(requestedAt);
       const transfer = await kit.projectTransferFromFiles(files);
       const open = capability(client.openProjectWorkingSize, "working-size project open");
-      return openSession(kit, client, requestedAt, () => open.call(client, transfer));
+      return openSession(kit, client, requestedAt, () => open.call(client, transfer), false, false, undefined, presentOpeningWindow);
     });
   }
 
-  function openCanonical(files: readonly CanonicalProjectFile[], importedMetadata?: InteropMetadata): Promise<WorkbookView> {
+  function openCanonical(files: readonly CanonicalProjectFile[], importedMetadata?: InteropMetadata, presentOpeningWindow?: PresentOpeningWindow): Promise<WorkbookView> {
     const requestedAt = epoch;
     return enqueue(async () => {
       assertNotReplaced(requestedAt);
@@ -798,11 +819,11 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
         return openSession(kit, client, requestedAt, () => open.call(client, transfer, importedMetadata), false, false, importedMetadata);
       }
       const open = capability(client.openProjectWorkingSize, "working-size project open");
-      return openSession(kit, client, requestedAt, () => open.call(client, transfer));
+      return openSession(kit, client, requestedAt, () => open.call(client, transfer), false, false, undefined, presentOpeningWindow);
     });
   }
 
-  async function openWorkFile(bytes: ArrayBuffer, importedMetadata?: InteropMetadata): Promise<WorkbookView> {
+  async function openWorkFile(bytes: ArrayBuffer, importedMetadata?: InteropMetadata, presentOpeningWindow?: PresentOpeningWindow): Promise<WorkbookView> {
     requireWorkFileSize(bytes.byteLength);
     const requestedAt = epoch;
     const transfer = bytes.slice(0);
@@ -827,11 +848,11 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
         }
       }
       const open = capability(client.openPortableRoWorkingSize, "working-size work-file open");
-      return openSession(kit, client, requestedAt, () => open.call(client, transfer), true);
+      return openSession(kit, client, requestedAt, () => open.call(client, transfer), true, false, undefined, presentOpeningWindow);
     });
   }
 
-  function openOpaque(bytes: ArrayBuffer, importedMetadata?: InteropMetadata): Promise<WorkbookView> {
+  function openOpaque(bytes: ArrayBuffer, importedMetadata?: InteropMetadata, presentOpeningWindow?: PresentOpeningWindow): Promise<WorkbookView> {
     const requestedAt = epoch;
     return enqueue(async () => {
       assertNotReplaced(requestedAt);
@@ -850,7 +871,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       // The host record is a core-produced opaque transfer. It is cloned for
       // dispatch only; Sheet never parses, relabels, or rebuilds its bytes.
       const open = capability(client.openProjectWorkingSize, "working-size project open");
-      return openSession(kit, client, requestedAt, () => open.call(client, bytes.slice(0)));
+      return openSession(kit, client, requestedAt, () => open.call(client, bytes.slice(0)), false, false, undefined, presentOpeningWindow);
     });
   }
 

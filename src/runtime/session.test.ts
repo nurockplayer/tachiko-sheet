@@ -2651,14 +2651,20 @@ describe("whole-table reads above Work's 1,000-row query", () => {
     const { runtime, client, all, windowOf } = await largeTable(1100);
     vi.spyOn(client, "openProjectWorkingSize").mockImplementation(async bytes => {
       const { bootstrap } = await client.openProject(bytes);
-      return { profile: "working_size", bootstrap, window: windowOf(bootstrap.revision, 0, 100) };
+      return { profile: "working_size", bootstrap, window: { ...windowOf(bootstrap.revision, 0, 100), native_table_profile: true } };
     });
     client.calls.queryTable.length = 0;
     client.calls.bootstrap = 0;
     client.hooks.queryTableWindow = async (revision, _collection, start, count) => windowOf(revision, start, count);
 
-    const read = await runtime.openFiles(FILES);
+    const present = vi.fn(async (first: WorkbookView, totalRows: number) => {
+      expect(client.calls.queryTableWindow).toEqual([]);
+      expect(first.table.rows).toEqual(all.slice(0, 32));
+      expect(totalRows).toBe(all.length);
+    });
+    const read = await runtime.openFiles(FILES, present);
 
+    expect(present).toHaveBeenCalledOnce();
     expect(read.table.rows.map(row => row.key)).toEqual(all.map(row => row.key));
     expect(client.calls.bootstrap).toBe(0);
     expect(client.calls.queryTable).toEqual([]);

@@ -64,8 +64,8 @@ describe("grid window", () => {
   it("keeps the hosted stalled-to-bottom transition within the same independent extent", () => {
     const height = gridWindowScrollHeight(8406, 28, 28);
     expect(height).toBe(235396);
-    const stalled = gridWindowRange(234128, 288, 28, 8406);
-    const bottom = gridWindowRange(height - 288, 288, 28, 8406);
+    const stalled = gridWindowRange(234128, 288, 28, 8406, 12);
+    const bottom = gridWindowRange(height - 288, 288, 28, 8406, 12);
     expect(stalled).toEqual({ start: 8349, end: 8385 });
     expect(bottom).toEqual({ start: 8384, end: 8406 });
     const before = gridWindowSegments(stalled, [4203], 8406);

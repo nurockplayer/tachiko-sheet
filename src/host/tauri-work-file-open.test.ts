@@ -87,7 +87,7 @@ it.each(["imported", "native", "pathless"] as const)("opens a %s .ro from the de
       expect(Array.from(container.querySelectorAll('[aria-label="Sheets"] [role="tab"]'), tab => tab.textContent))
         .toEqual(["Renamed Second", "First"]);
     } else {
-      expect(runtime.openWorkFile).toHaveBeenCalledWith(bytes.buffer);
+      expect(runtime.openWorkFile).toHaveBeenCalledWith(bytes.buffer, undefined, expect.any(Function));
     }
     expect(container.textContent).not.toContain(IMPORT_COMPANION_NOTE);
   } finally {

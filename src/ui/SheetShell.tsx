@@ -585,6 +585,7 @@ export function SheetShell(props: SheetShellProps) {
   const {
     requestByteLimit,
     view,
+    openingWindowRows,
     busy,
     dirty,
     currentness,
@@ -1345,7 +1346,8 @@ export function SheetShell(props: SheetShellProps) {
   }, [table, names, worksheet]);
   const columnAxis = useMemo(() => visibilityAxis(sheetColumns, column => column.id), [sheetColumns]);
   const columns = columnAxis.visible;
-  const insertionLimitReached = Boolean(table?.native_table_profile && nativeInsertionLimitReached(rowSource(table).total));
+  const storedRowCount = openingWindowRows ?? (table ? rowSource(table).total : 0);
+  const insertionLimitReached = Boolean(table?.native_table_profile && nativeInsertionLimitReached(storedRowCount));
   const hasDraftRow = Boolean(table?.native_table_profile && onInsertRow && !insertionLimitReached);
   const tableSpace = Boolean(table?.native_table_profile && onWriteCellAt && !worksheet && !importedSourceName && !interop?.metadata);
   const storedRows = table?.rows;
@@ -1411,8 +1413,8 @@ export function SheetShell(props: SheetShellProps) {
     });
   }, [view, storedRows, storedRowAxis]);
   const displayRows = rowAxis.visible;
-  const storedRowCount = table ? rowSource(table).total : 0;
-  const firstBlankRow = displayRows.length + Number(hasDraftRow);
+  const gridRowCount = openingWindowRows ?? displayRows.length;
+  const firstBlankRow = gridRowCount + Number(hasDraftRow);
   const blankRowsFiltered = tableSpace && hasDraftRow && Boolean(gridSettings.filters?.length);
   const blankRowCount = tableSpace && hasDraftRow && !blankRowsFiltered
     ? Math.max(0, Math.min(NATIVE_INSERTION_ROW_LIMIT - storedRowCount - 1, Math.max(1, gridViewportRows - firstBlankRow)))
@@ -1441,7 +1443,7 @@ export function SheetShell(props: SheetShellProps) {
     focusCell(entity, field);
     return true;
   }
-  const gridWindowed = displayRows.length > GRID_WINDOW_THRESHOLD;
+  const gridWindowed = gridRowCount > GRID_WINDOW_THRESHOLD;
   useLayoutEffect(() => {
     const grid = gridScrollRef.current;
     const gutter = grid?.querySelector<HTMLElement>(".ts-gutter-head");
@@ -6482,14 +6484,14 @@ export function SheetShell(props: SheetShellProps) {
           </tr>
         </thead>
         <tbody>
-          {gridWindowed ? gridWindowSegments(gridRange, pinnedGridRows(), displayRows.length).map((segment) => segment.kind === "spacer"
+          {gridWindowed ? gridWindowSegments(gridRange, pinnedGridRows(), gridRowCount).map((segment) => segment.kind === "spacer"
             ? <tr key={segment.key} className="ts-grid-spacer" aria-hidden="true"><td colSpan={gridColumnCount} style={{ height: segment.rows * gridRowHeight, padding: 0, border: 0 }} /></tr>
             : displayRows[segment.index] ? renderRow(displayRows[segment.index]!, segment.index) : null)
             : displayRows.map((row, index) => renderRow(row, index))}
         </tbody>
         {/* One tfoot per table (HTML): Work's totals row, then the entry row and its actions. */}
         {hasColumnTotals || hasDraftRow ? <tfoot role="rowgroup" className={[hasColumnTotals ? "ts-totals-footer" : "", hasDraftRow ? "ts-entry-footer" : ""].filter(Boolean).join(" ")}>
-        {hasColumnTotals ? <tr className={footerTotals ? "ts-totals-row ts-totals-row--shown" : "ts-totals-row"} aria-label={footerTotals ? "Column totals for the rows shown" : "Column totals"} aria-rowindex={gridWindowed ? displayRows.length + 2 : undefined}>
+        {hasColumnTotals ? <tr className={footerTotals ? "ts-totals-row ts-totals-row--shown" : "ts-totals-row"} aria-label={footerTotals ? "Column totals for the rows shown" : "Column totals"} aria-rowindex={gridWindowed ? gridRowCount + 2 : undefined}>
             <th scope="row" className="ts-row-head" data-testid="totals-scope" title={footerTotals
               ? `Totals for the ${footerTotals.rows === 1 ? "1 row" : `${footerTotals.rows} rows`} shown. Clear the filter to total every row.`
               : "Totals for every row in the table, including rows a filter hides."}>{footerTotals ? <>Σ<span className="ts-column-view-marker" aria-hidden="true">▽</span></> : "Σ"}</th>
@@ -6503,7 +6505,7 @@ export function SheetShell(props: SheetShellProps) {
             {adjacentColumn ? <td /> : null}
           </tr> : null}
         {hasDraftRow ? <>
-          <tr className="ts-entry-row" aria-label="New row" aria-rowindex={gridWindowed ? displayRows.length + (hasColumnTotals ? 3 : 2) : undefined}>
+          <tr className="ts-entry-row" aria-label="New row" aria-rowindex={gridWindowed ? gridRowCount + (hasColumnTotals ? 3 : 2) : undefined}>
             <th scope="row" className="ts-row-head" aria-label="New row">{tableSpace ? a1RowNumber(sheetRows.length, headerRow) : "+"}</th>
             {columns.map((column, index) => renderCell(null, DRAFT_ROW, column, index))}
             {adjacentColumn ? <td /> : null}
@@ -6620,7 +6622,7 @@ export function SheetShell(props: SheetShellProps) {
                   scrollTop against a temporarily shorter table during that commit.
                   A table min-height would instead stretch the rendered row heights. */}
               {gridWindowed
-                ? <div className="ts-grid-extent" style={{ minHeight: gridWindowScrollHeight(displayRows.length, gridRowHeight, gridHeaderHeight, gridFooterHeight) * gridScale }}>{gridTable}</div>
+                ? <div className="ts-grid-extent" style={{ minHeight: gridWindowScrollHeight(gridRowCount, gridRowHeight, gridHeaderHeight, gridFooterHeight) * gridScale }}>{gridTable}</div>
                 : gridTable}
             </div>
         {cellMenu ? <CellContextMenu x={cellMenu.x} y={cellMenu.y} items={cellMenu.column && cellMenu.trigger ? columnMenuItems(cellMenu.column, cellMenu.trigger) : cellMenu.pasteSpecial ? pasteSpecialItems(cellMenu.position) : !cellMenu.position.field ? visibilityMenuItems("row", cellMenu.position) : cellMenuItems(cellMenu.position)} label={cellMenu.column ? "Column actions" : undefined} onClose={closeCellMenu} /> : null}
@@ -7589,7 +7591,7 @@ export function SheetShell(props: SheetShellProps) {
   function renderWorkbook(): ReactNode {
     if (!view || !table) return null;
     return (
-      <div className="ts-workbook" data-testid="project-ready" aria-busy={busy}>
+      <div className="ts-workbook" data-testid={openingWindowRows === undefined ? "project-ready" : "opening-window"} inert={openingWindowRows !== undefined} aria-busy={busy}>
         {renderToolbar()}
         <nav className="ts-work-context" aria-label="Workbook actions">
           <div className="ts-actions ts-view-commands" role="group" aria-label="View commands">
