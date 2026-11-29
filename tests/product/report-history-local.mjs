@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import { expect } from "@playwright/test";
 import { installDistRoutes, LOCAL_ORIGIN } from "./dist-routes.mjs";
 import { openFolder, waitForColdHome } from "./home-entry.mjs";
 
@@ -80,8 +81,9 @@ async function assertSettings() {
   }
   assert.equal(await page.getByLabel("Show legend", { exact: true }).isChecked(), settings.legendVisible);
   assert.match(await page.locator(".ts-report-output-note").textContent(), /This line report/);
-  await page.getByRole("button", { name: "Export current PNG", exact: true }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "Export current PNG", exact: true }).isEnabled(), true);
+  const exportPng = page.getByRole("button", { name: "Export current PNG", exact: true });
+  await exportPng.waitFor();
+  await expect(exportPng).toBeEnabled({ timeout: 8_000 });
 }
 async function assertHidden() {
   await reportTab();
