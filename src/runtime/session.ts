@@ -473,7 +473,9 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
         continue;
       }
       const key = collection ?? bootstrap.default_collection;
+      if (import.meta.env.MODE === "acceptance") performance.mark("g1:sheet-hydrate:start");
       const loaded = await queryWholeTable(kit, client, expected, occurrence.revision, key);
+      if (import.meta.env.MODE === "acceptance") performance.mark("g1:sheet-hydrate:end");
       const table = loaded.table;
       if (table.revision !== occurrence.revision) {
         if (attempt >= COHERENT_READ_ATTEMPTS) {
@@ -1071,10 +1073,13 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       let result: CoherentRead;
       try {
         let patchedRead: CoherentRead | null = null;
+        if (import.meta.env.MODE === "acceptance") performance.mark("g1:sheet-refresh:start");
         if (!authoredSchema && !refreshRows && deletedCollection === undefined && Array.isArray(publication.changed) && !publication.many &&
           columnsRevision !== null && liveRead?.view.revision === live.revision &&
           liveRead.view.occurrence === live.scope && liveRead.collection === live.collection) {
+          if (import.meta.env.MODE === "acceptance") performance.mark("g1:sheet-patch:start");
           const patched = patchTable(liveRead.view.table, publication.changed, readDisplay);
+          if (import.meta.env.MODE === "acceptance") performance.mark("g1:sheet-patch:end");
           if (patched !== null) {
             const window = await afterUsable(expected, dispatch(kit, () =>
               client.queryTableWindow(publication.resulting_revision, live.collection, {}, 0, 0)));
@@ -1094,6 +1099,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
           }
         }
         result = patchedRead ?? await loadCoherentView(kit, client, expected, deletedCollection === live.collection ? null : live.collection);
+        if (import.meta.env.MODE === "acceptance") performance.mark("g1:sheet-refresh:end");
       } catch (error) {
         active = null;
         residentCollection = live.collection;

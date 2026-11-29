@@ -33,6 +33,7 @@ export default defineConfig(({ mode }) => {
   const desktop = mode === "desktop";
   return {
     plugins: [publicCoreKitDevImports(), react()],
+    resolve: { alias: acceptance ? { "react-dom/client": "react-dom/profiling" } : {} },
     base: "/",
     build: {
       outDir: acceptance ? "dist-acceptance" : desktop ? "dist-desktop" : "dist",

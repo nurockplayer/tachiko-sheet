@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { Profiler } from "react";
 import { App } from "./App.js";
 import { loadCoreKit } from "./core-loader.js";
 import { createLocalCopies } from "./host/local-copies.js";
@@ -43,7 +44,13 @@ async function boot(): Promise<void> {
     const runtime = createSheetRuntime(kitLoader);
     const copies = createLocalCopies();
     acceptance.installAcceptance({ runtime, copies, kitLoader });
-    createRoot(root).render(<App runtime={runtime} copies={copies} appearancePreference={appearancePreference} />);
+    createRoot(root).render(
+      <Profiler id="Sheet" onRender={(_id, _phase, actualDuration, _base, _start, commitTime) => {
+        performance.mark(`g1:react:${actualDuration}`, { startTime: commitTime });
+      }}>
+        <App runtime={runtime} copies={copies} appearancePreference={appearancePreference} />
+      </Profiler>,
+    );
     return;
   }
 

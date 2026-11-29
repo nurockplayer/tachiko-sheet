@@ -11,6 +11,7 @@ import { capacitySnapshot, observeCapacity } from "./capacity-diagnostics.mjs";
 import { LOCAL_ORIGIN, installDistRoutes } from "./dist-routes.mjs";
 import { fillDraftCell } from "./grid-row-entry-driver.mjs";
 import { waitForColdHome } from "./home-entry.mjs";
+import { installG1Timing, startG1Timing } from "./working-size-timing.mjs";
 
 const dist = process.env.WORK_DIST;
 assert.ok(dist, "WORK_DIST must name a built product");
@@ -106,6 +107,7 @@ try {
     ...(process.env.TACHIKO_TEST_SINGLE_PROCESS === "1" ? { args: ["--single-process"] } : {}) });
   await installDistRoutes(context, dist);
   await observeCapacity(context);
+  await installG1Timing(context);
   page = context.pages()[0] ?? await context.newPage();
   page.setDefaultTimeout(120_000);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -127,19 +129,24 @@ try {
     }, index);
     await row(index).waitFor();
   };
-  const cellsAre = (index, pairs) => page.waitForFunction(([i, values]) => {
+  const cellsAre = (index, pairs, label) => page.waitForFunction(([i, values, step]) => {
     const tr = document.querySelector(`table[aria-label="Table"] tbody tr[aria-rowindex="${i + 2}"]`);
-    return values.every(([column, value]) => tr?.cells[column + 1]?.textContent.trim() === String(value));
-  }, [index, pairs]);
+    const matches = values.every(([column, value]) => tr?.cells[column + 1]?.textContent.trim() === String(value));
+    if (matches && step) performance.mark(`g1:${step}:visible`);
+    return matches;
+  }, [index, pairs, label]);
+  const start = label => page.evaluate(step => { performance.mark(`g1:${step}:start`); }, label);
   const formulaValues = value => [[1, value], [7, value * 2], [8, value + 2], [9, 5]];
   const gridSize = async () => Number(await grid.getAttribute("aria-rowcount")) - 1
     - await grid.locator(".ts-entry-row").count() - await grid.locator(".ts-totals-row").count();
 
   console.log(`FIXTURE ${rowCount} rows x 10 columns, 3 formula columns, ${new Date().toLocaleString("sv-SE", { timeZone: "Asia/Tokyo" })} JST`);
+  const finishTrace = await startG1Timing(context);
+  await start("open");
   await timed("open", async () => {
     await open(folder);
     await ready();
-    await cellsAre(0, formulaValues(1));
+    await cellsAre(0, formulaValues(1), "open");
   }, 3000);
   assert.equal(await gridSize(), rowCount);
   const requests = () => page.evaluate(() => ({ ...window.__capacityEvidence.requests }));
@@ -155,9 +162,11 @@ try {
     await cell(index, 1).dblclick();
     const editor = page.getByTestId("cell-editor");
     await editor.fill(String(value));
+    const label = `edit-${i + 1}`;
+    await start(label);
     samples.push(await timed(null, async () => {
       await editor.press("Enter");
-      await cellsAre(index, formulaValues(value));
+      await cellsAre(index, formulaValues(value), label);
     }));
   }
   const sorted = [...samples].sort((a, b) => a - b);
@@ -183,11 +192,13 @@ try {
   });
   await page.reload();
   await waitForColdHome(page);
+  await start("reopen");
   await timed("reopen", async () => {
     await button("Open saved Working size copy").click();
     await ready();
-    await cellsAre(0, formulaValues(edits[0][1]));
+    await cellsAre(0, formulaValues(edits[0][1]), "reopen");
   }, 3000);
+  await finishTrace(["open", "reopen", `edit-${samples.indexOf(sorted[28]) + 1}`]);
   assert.equal(await gridSize(), rowCount);
   for (const [index, value] of [edits[15], [lastRow, rowCount]]) {
     await reveal(index);
