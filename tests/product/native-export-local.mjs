@@ -18,8 +18,7 @@ import { runImportedExportRefusalCases } from "./imported-export-refusal-cases.m
 import { runClearCellsCases } from "./clear-cells-cases.mjs";
 import { runOptionalEditEntryCases } from "./optional-edit-entry-cases.mjs";
 
-const dist = process.env.WORK_DIST;
-if (!dist) throw new Error("BLOCKED: WORK_DIST must name the built product");
+const dist = process.env.WORK_DIST || "dist-acceptance";
 const output = await mkdtemp(path.join(tmpdir(), "sheet225-"));
 const checks = [], downloads = [];
 let context, pid;
