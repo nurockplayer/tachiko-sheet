@@ -168,7 +168,8 @@ def smoke(program, directory, apps):
     edit_cell(app, open_xlsx(app, BEFORE), "Rejected")
     ui.hotkey(MOD, "s")
     wait_text(app, "Could not save to the original XLSX")
-    wait_text(app, "custom.xml")
+    # OCR can misread the final l in the source part's .xml suffix.
+    wait_text(app, "custom.xml", "docProps custom")
     quit_app(app, discard=True)
     assert refused.read_bytes() == refused_bytes, "Refused Save changed the original bytes"
     print("Save refusal preserved every original byte: PASS", flush=True)
