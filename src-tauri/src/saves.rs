@@ -276,6 +276,8 @@ pub enum WriteError {
     Exists,
     /// Nothing was created; nothing at the destination changed.
     NotSaved(io::Error),
+    /// The replacement could not keep the original owner's UID.
+    OwnerUnavailable,
     /// The original was restored. The displaced replacement remains recoverable.
     TrashUnavailable(Option<PathBuf>),
     /// The new file was created, but it could not be confirmed (another
@@ -288,6 +290,7 @@ impl std::fmt::Display for WriteError {
         match self {
             Self::Exists => formatter.write_str("the name is already in use"),
             Self::NotSaved(error) | Self::Unconfirmed(error) => error.fmt(formatter),
+            Self::OwnerUnavailable => formatter.write_str("The original workbook’s owner could not be preserved."),
             Self::TrashUnavailable(_) => formatter.write_str("the Trash is unavailable"),
         }
     }
@@ -676,39 +679,35 @@ fn copy_linux_xattrs(original: &File, output: &File) -> io::Result<()> {
     Ok(())
 }
 
-fn copy_opened_metadata(original: &File, output: &File) -> io::Result<()> {
-    let metadata = original.metadata()?;
+fn copy_opened_metadata(original: &File, output: &File) -> Result<(), WriteError> {
+    let not_saved = WriteError::NotSaved;
+    let metadata = original.metadata().map_err(not_saved)?;
     #[cfg(unix)]
     {
-        let current = output.metadata()?;
+        let current = output.metadata().map_err(not_saved)?;
         let fd = output.as_raw_fd();
-        // Set the group independently so a denied UID change cannot prevent it.
         // SAFETY: output holds fd open. All-ones IDs leave that field unchanged.
-        if current.gid() != metadata.gid()
-            && unsafe { libc::fchown(fd, !0, metadata.gid()) } != 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: output holds fd open and the group is left unchanged.
         if current.uid() != metadata.uid()
             && unsafe { libc::fchown(fd, metadata.uid(), !0) } != 0
         {
-            let error = io::Error::last_os_error();
-            // SAFETY: geteuid has no preconditions.
-            if error.raw_os_error() != Some(libc::EPERM) || unsafe { libc::geteuid() } == 0 {
-                return Err(error);
-            }
+            return Err(WriteError::OwnerUnavailable);
+        }
+        // SAFETY: output holds fd open and the owner is left unchanged.
+        if current.gid() != metadata.gid()
+            && unsafe { libc::fchown(fd, !0, metadata.gid()) } != 0
+        {
+            return Err(not_saved(io::Error::last_os_error()));
         }
     }
     // Changing ownership can clear set-ID bits, so restore the mode afterward.
-    output.set_permissions(metadata.permissions())?;
+    output.set_permissions(metadata.permissions()).map_err(not_saved)?;
     #[cfg(target_os = "linux")]
-    copy_linux_xattrs(original, output)?;
+    copy_linux_xattrs(original, output).map_err(not_saved)?;
     #[cfg(target_os = "macos")]
     {
         // SAFETY: both descriptors remain open, and no copyfile state is used.
         if unsafe { libc::fcopyfile(original.as_raw_fd(), output.as_raw_fd(), std::ptr::null_mut(), libc::COPYFILE_ACL | libc::COPYFILE_XATTR) } != 0 {
-            return Err(io::Error::last_os_error());
+            return Err(not_saved(io::Error::last_os_error()));
         }
     }
     Ok(())
@@ -783,15 +782,16 @@ fn write_at(bytes: &[u8], destination: &Path, opened: Option<&OpenedXlsx>) -> Re
     let still_ours = |path: &Path| identity(path).is_ok_and(|named| named == ours);
     let prepared = output
         .write_all(bytes)
+        .map_err(not_saved)
         .and_then(|()| original.as_ref().map_or(Ok(()), |file| copy_opened_metadata(file, &output)))
-        .and_then(|()| output.sync_all())
+        .and_then(|()| output.sync_all().map_err(not_saved))
         .and_then(|()| {
             if still_ours(&temporary) {
                 Ok(())
             } else {
-                Err(io::Error::other(
+                Err(not_saved(io::Error::other(
                     "the temporary file was replaced by another program",
-                ))
+                )))
             }
         });
     drop(original);
@@ -800,7 +800,7 @@ fn write_at(bytes: &[u8], destination: &Path, opened: Option<&OpenedXlsx>) -> Re
         // ReplaceFileW opens the candidate without sharing.
         drop(output);
     }
-    let placement = prepared.map_err(not_saved).and_then(|()| {
+    let placement = prepared.and_then(|()| {
         if let Some(opened) = opened {
             let candidate = FileStamp::at(&temporary).map_err(not_saved)?;
             if candidate.id != ours {
@@ -1012,6 +1012,77 @@ mod tests {
         assert_eq!(saved.gid(), group);
         assert_eq!(saved.mode() & 0o7777, mode);
         assert_eq!(std::fs::read(&destination).unwrap(), b"Sheet's export");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn in_place_save_offers_a_copy_when_the_owner_cannot_be_preserved() {
+        use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+        use std::process::Command;
+
+        fn assert_refused(destination: &Path) {
+            let original = File::open(destination).unwrap();
+            let metadata = original.metadata().unwrap();
+            let stamp = FileStamp::of(&original).unwrap();
+            // SAFETY: geteuid has no preconditions.
+            assert_ne!(metadata.uid(), unsafe { libc::geteuid() });
+            let mut opened = OpenedXlsx::capture(destination, &original).unwrap();
+            let error = opened.write(b"Sheet's export").unwrap_err();
+            assert!(matches!(error, WriteError::OwnerUnavailable), "{error:?}");
+            assert_eq!(error.to_string(), "The original workbook’s owner could not be preserved.");
+
+            assert_eq!(FileStamp::at(destination).unwrap(), stamp);
+            let after = std::fs::metadata(destination).unwrap();
+            assert_eq!((after.uid(), after.gid(), after.mode()), (metadata.uid(), metadata.gid(), metadata.mode()));
+            assert_eq!(std::fs::read(destination).unwrap(), b"original");
+            assert_eq!(std::fs::read_dir(destination.parent().unwrap()).unwrap().count(), 1);
+        }
+
+        const FIXTURE: &str = "TACHIKO_SAVE_OTHER_OWNER_TEST_FIXTURE";
+        if let Some(destination) = std::env::var_os(FIXTURE) {
+            assert_refused(Path::new(&destination));
+            return;
+        }
+        // SAFETY: geteuid has no preconditions.
+        let uid = unsafe { libc::geteuid() };
+        let nobody = Command::new("id").args(["-u", "nobody"]).output().unwrap();
+        if !nobody.status.success() {
+            eprintln!("skipping: no alternate nobody account");
+            return;
+        }
+        let other_uid: libc::uid_t = String::from_utf8(nobody.stdout).unwrap().trim().parse().unwrap();
+        if other_uid == uid {
+            eprintln!("skipping: already running as nobody");
+            return;
+        }
+
+        let dir = scratch("xlsx-other-owner");
+        let destination = dir.join("book.xlsx");
+        std::fs::write(&destination, b"original").unwrap();
+        std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o660)).unwrap();
+        if uid == 0 {
+            // Run only this case as an unprivileged member of the workbook's group.
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o770)).unwrap();
+            let gid = std::fs::metadata(&destination).unwrap().gid();
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "saves::tests::in_place_save_offers_a_copy_when_the_owner_cannot_be_preserved"])
+                .env(FIXTURE, &destination)
+                .gid(gid)
+                .uid(other_uid)
+                .status()
+                .unwrap();
+            assert!(status.success(), "unprivileged save test exited with {status}");
+        } else if Command::new("sudo")
+            .args(["-n", "chown", "-h", "--", &other_uid.to_string()])
+            .arg(&destination)
+            .output()
+            .is_ok_and(|output| output.status.success())
+        {
+            assert_refused(&destination);
+        } else {
+            eprintln!("skipping: cannot create a workbook owned by another account");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
