@@ -2759,7 +2759,7 @@ export function SheetShell(props: SheetShellProps) {
 
   useLayoutEffect(() => {
     if (gridWindowed) syncGridWindow();
-  }, [gridWindowed, collectionIdentity, tab, displayRows.length]);
+  }, [gridWindowed, collectionIdentity, tab, gridRowCount]);
 
   // A formula-submit handoff is decided against the projection this render
   // displays, not the one the submit started from: the commit can reveal a row
@@ -2887,7 +2887,7 @@ export function SheetShell(props: SheetShellProps) {
     });
     observer.observe(scroller);
     return () => observer.disconnect();
-  }, [gridWindowed, tab, collectionIdentity, gridZoom, tableSpace]);
+  }, [gridWindowed, tab, collectionIdentity, gridZoom, tableSpace, gridRowCount]);
 
   useLayoutEffect(() => {
     const strip = tableTabsRef.current;
@@ -4075,7 +4075,7 @@ export function SheetShell(props: SheetShellProps) {
   function syncGridWindow(): void {
     const scroller = gridScrollRef.current;
     if (!scroller || !table) return;
-    const next = gridWindowRange(scroller.scrollTop / gridScale, scroller.clientHeight / gridScale, gridRowHeightRef.current, displayRows.length);
+    const next = gridWindowRange(scroller.scrollTop / gridScale, scroller.clientHeight / gridScale, gridRowHeightRef.current, gridRowCount);
     setGridRange((current) => current.start === next.start && current.end === next.end ? current : next);
   }
 
