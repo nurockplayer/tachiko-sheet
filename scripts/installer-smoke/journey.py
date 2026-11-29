@@ -23,6 +23,7 @@ MOD = "command" if MAC else "ctrl"
 QUIT = ("alt", "f4") if sys.platform == "win32" else (MOD, "q")
 BEFORE = "Before"
 EDITED = "Canary"
+IMPORT_REVIEW = "Check each column's type before importing"
 N24 = ROOT / "tests/fixtures/excel/n24-original.xlsx"
 NS = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 
@@ -88,10 +89,13 @@ def quit_app(app, *, discard=False):
 
 
 def open_xlsx(app, value):
-    wait_text(app, "Review import preview")
-    ui.click(*wait_text(app, "Import file"))
-    wait_text(app, "Save a copy", absent="Review import preview")
-    return wait_text(app, value, absent="Review import preview")
+    wait_text(app, IMPORT_REVIEW)
+    # The fixture's fidelity findings put focus on the heading. Shift+Tab
+    # wraps to Import file, whose light-on-accent label OCR can miss.
+    ui.hotkey("shift", "tab")
+    ui.press("enter")
+    wait_text(app, "Save a copy", absent=IMPORT_REVIEW)
+    return wait_text(app, value, absent=IMPORT_REVIEW)
 
 
 def edit_cell(app, cell, value):

@@ -218,7 +218,13 @@ jobs:
         run: |
           case "$RUNNER_OS" in
             macOS) brew install tesseract ;;
-            Linux) sudo apt-get install -y openbox tesseract-ocr ;;
+            Linux)
+              sudo apt-get install -y openbox tesseract-ocr
+              # The smoke replaces HOME while it runs the app under Xvfb.
+              python -m venv "$RUNNER_TEMP/installer-smoke-python"
+              export PATH="$RUNNER_TEMP/installer-smoke-python/bin:$PATH"
+              echo "$RUNNER_TEMP/installer-smoke-python/bin" >> "$GITHUB_PATH"
+              ;;
             Windows)
               choco install tesseract --no-progress -y
               echo 'C:\Program Files\Tesseract-OCR' >> "$GITHUB_PATH"
