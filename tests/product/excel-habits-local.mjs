@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { expect } from "@playwright/test";
 import { LOCAL_ORIGIN, installDistRoutes } from "./dist-routes.mjs";
 import { WORK_FIELD_CELL } from "./windowed-table-collector.mjs";
 import { homeImportInput, openReleasePlanExample, waitForColdHome } from "./home-entry.mjs";
@@ -119,7 +120,9 @@ async function example(page) {
 
 async function newTable(page, name, columns) {
   await home(page);
-  await page.getByRole("button", { name: "New table", exact: true }).click();
+  const newTableButton = page.getByRole("button", { name: "New table", exact: true });
+  await expect(newTableButton).toBeEnabled({ timeout: 10_000 });
+  await newTableButton.click();
   const dialog = page.getByRole("dialog", { name: "New table", exact: true });
   await dialog.waitFor();
   await dialog.getByLabel("Table name", { exact: true }).fill(name);
@@ -2007,8 +2010,12 @@ const cases = [
     await page.mouse.move(box.x + box.width / 2 + 12, box.y + box.height / 2);
     await page.mouse.up();
     assert.equal(await selectedCount(page), 2 * table.columns.length, "resize changed selection");
+    // The drag previews the width before Work publishes it and unlocks editing.
+    await expect.poll(async () => (await projection(page)).columns[1].width, { timeout: 10_000 }).not.toBe(table.columns[1].width);
+    await ready(page);
     await page.getByTestId(id(0, 0)).dblclick();
     const editor = page.getByTestId("cell-editor");
+    await expect(editor).toBeEditable();
     await editor.fill("uncommitted draft");
     const before = await selectedCount(page);
     await headers.nth(1).locator(".ts-col-head").click();
