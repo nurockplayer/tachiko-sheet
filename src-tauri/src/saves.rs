@@ -677,7 +677,31 @@ fn copy_linux_xattrs(original: &File, output: &File) -> io::Result<()> {
 }
 
 fn copy_opened_metadata(original: &File, output: &File) -> io::Result<()> {
-    output.set_permissions(original.metadata()?.permissions())?;
+    let metadata = original.metadata()?;
+    #[cfg(unix)]
+    {
+        let current = output.metadata()?;
+        let fd = output.as_raw_fd();
+        // Set the group independently so a denied UID change cannot prevent it.
+        // SAFETY: output holds fd open. All-ones IDs leave that field unchanged.
+        if current.gid() != metadata.gid()
+            && unsafe { libc::fchown(fd, !0, metadata.gid()) } != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: output holds fd open and the group is left unchanged.
+        if current.uid() != metadata.uid()
+            && unsafe { libc::fchown(fd, metadata.uid(), !0) } != 0
+        {
+            let error = io::Error::last_os_error();
+            // SAFETY: geteuid has no preconditions.
+            if error.raw_os_error() != Some(libc::EPERM) || unsafe { libc::geteuid() } == 0 {
+                return Err(error);
+            }
+        }
+    }
+    // Changing ownership can clear set-ID bits, so restore the mode afterward.
+    output.set_permissions(metadata.permissions())?;
     #[cfg(target_os = "linux")]
     copy_linux_xattrs(original, output)?;
     #[cfg(target_os = "macos")]
@@ -944,6 +968,50 @@ mod tests {
         assert_eq!(FileStamp::at(&destination).unwrap(), opened.stamp);
         assert_eq!(std::fs::read(&destination).unwrap(), b"original");
         assert_eq!(std::fs::read(recovery).unwrap(), b"Sheet's export");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn in_place_save_preserves_non_default_group_and_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = scratch("xlsx-ownership");
+        let destination = dir.join("book.xlsx");
+        std::fs::write(&destination, b"original").unwrap();
+        let original = File::open(&destination).unwrap();
+        let default_gid = original.metadata().unwrap().gid();
+        let groups = std::process::Command::new("id").arg("-G").output().unwrap();
+        assert!(groups.status.success());
+        let group = String::from_utf8(groups.stdout)
+            .unwrap()
+            .split_whitespace()
+            .map(|gid| gid.parse::<libc::gid_t>().unwrap())
+            .find(|&gid| gid != default_gid);
+        // SAFETY: geteuid has no preconditions.
+        let group = group.or_else(|| (unsafe { libc::geteuid() } == 0).then_some(default_gid ^ 1));
+        let Some(group) = group else {
+            eprintln!("skipping: this account cannot assign a non-default group");
+            std::fs::remove_dir_all(dir).unwrap();
+            return;
+        };
+        // SAFETY: original holds the descriptor open and the owner is unchanged.
+        assert_eq!(
+            unsafe { libc::fchown(original.as_raw_fd(), !0, group) },
+            0,
+            "{}",
+            io::Error::last_os_error()
+        );
+        let mode = 0o2640;
+        original.set_permissions(std::fs::Permissions::from_mode(mode)).unwrap();
+        let mut opened = OpenedXlsx::capture(&destination, &original).unwrap();
+        opened.write(b"Sheet's export").unwrap();
+
+        let saved = std::fs::metadata(&destination).unwrap();
+        assert_eq!(saved.uid(), original.metadata().unwrap().uid());
+        assert_eq!(saved.gid(), group);
+        assert_eq!(saved.mode() & 0o7777, mode);
+        assert_eq!(std::fs::read(&destination).unwrap(), b"Sheet's export");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
