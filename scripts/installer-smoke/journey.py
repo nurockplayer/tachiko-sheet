@@ -82,7 +82,7 @@ def start(program, document):
 def quit_app(app, *, discard=False):
     ui.hotkey(*QUIT)
     if discard:
-        ui.click(*wait_text(app, "Discard and Close"))
+        ui.click(*wait_text(app, "Discard"))
     code = app.wait(timeout=30)
     if code != 0:
         raise RuntimeError(f"Quit returned exit code {code}")
