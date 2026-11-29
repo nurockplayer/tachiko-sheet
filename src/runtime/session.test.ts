@@ -2621,9 +2621,15 @@ describe("whole-table reads above Work's 1,000-row query", () => {
     return { runtime, client, view, all, windowOf };
   }
 
-  it("assembles the table from pinned windows in Work's order with Work's profile flags", async () => {
+  it("assembles overlapping pinned windows in Work's order with Work's profile flags", async () => {
     const { runtime, client, view, all, windowOf } = await largeTable(600);
-    client.hooks.queryTableWindow = async (revision, _collection, start, count) => ({ ...windowOf(revision, start, count), native_table_profile: true });
+    let finishSecond!: () => void;
+    const second = new Promise<void>(resolve => { finishSecond = resolve; });
+    client.hooks.queryTableWindow = async (revision, _collection, start, count) => {
+      if (start === 256) await second;
+      if (start === 512) queueMicrotask(finishSecond);
+      return { ...windowOf(revision, start, count), native_table_profile: true };
+    };
 
     const read = await runtime.read();
 
@@ -2667,6 +2673,21 @@ describe("whole-table reads above Work's 1,000-row query", () => {
     expect(read.table.rows).toHaveLength(all.length);
     expect(client.calls.queryTableWindow.map((call) => [call.start, call.count])).toEqual([[0, 256], [0, 128], [128, 128], [256, 128]]);
     expect(read.revision).toBe(view.revision);
+  });
+
+  it("splits a later oversized window without skipping or duplicating neighboring rows", async () => {
+    const { runtime, client, all, windowOf } = await largeTable(600);
+    client.hooks.queryTableWindow = async (revision, _collection, start, count) => {
+      if (start === 256 && count > 128) throw new FakeDesignerRuntimeError("query_too_large", revision);
+      return windowOf(revision, start, count);
+    };
+
+    const read = await runtime.read();
+
+    expect(read.table.rows.map((row) => row.key)).toEqual(all.map((row) => row.key));
+    expect(client.calls.queryTableWindow.map(({ start, count }) => [start, count])).toEqual([
+      [0, 256], [256, 256], [512, 256], [256, 128], [384, 128],
+    ]);
   });
 
   it("never shows a table whose windows overrun the declared total", async () => {

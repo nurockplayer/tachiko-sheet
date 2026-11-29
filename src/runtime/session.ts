@@ -207,6 +207,7 @@ interface CoherentRead {
 const COHERENT_READ_ATTEMPTS = 3;
 /** Work's largest table window (A-03). */
 const WINDOW_ROWS = 256;
+const WINDOW_BATCH = 4;
 // The entity list of a totals query, kept under the 64 KiB wire request limit.
 export const COLUMN_TOTALS_ENTITY_BYTES = 60_000;
 
@@ -418,35 +419,57 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     } catch (error) {
       if (!hasFailureCode(kit, error, "use_window_query")) throw error;
     }
-    const rows: TableProjection["rows"] = [];
-    let first: TableWindowProjection | null = null;
+    // Keep the Worker fed while the page receives and decodes earlier windows.
+    const readWindow = (start: number, count: number) => afterUsable(expected,
+      dispatch(kit, () => client.queryTableWindow(revision, key, {}, start, count, { display: true })));
+    const overByteCap = (error: unknown, count: number) => count > 1 && hasFailureCode(kit, error, "query_too_large");
+    let first: TableWindowProjection;
     let count = WINDOW_ROWS;
     for (;;) {
-      let window: TableWindowProjection;
       try {
-        window = await afterUsable(expected, dispatch(kit, () => client.queryTableWindow(revision, key, {}, rows.length, count, { display: true })));
+        first = await readWindow(0, count);
+        break;
       } catch (error) {
-        if (count > 1 && hasFailureCode(kit, error, "query_too_large")) {
-          count = Math.max(1, Math.floor(count / 2));
-          continue;
-        }
-        throw error;
+        if (!overByteCap(error, count)) throw error;
+        count = Math.floor(count / 2);
       }
+    }
+    function windowRows(window: TableWindowProjection, start: number, count: number): TableProjection["rows"] {
       // Every window must be the requested table and the whole of it.
       if (window.collection.key !== key || window.total_rows !== window.unfiltered_rows) {
         throw new SheetSessionError("incoherent-reply", "Core table windows did not describe the requested table.");
       }
-      first ??= window;
       if (window.revision !== first.revision || window.columns_revision !== first.columns_revision ||
         window.collection.id !== first.collection.id || window.total_rows !== first.total_rows ||
-        window.start !== rows.length || rows.length + window.rows.length > window.total_rows ||
-        !sameTotals(window.column_totals, first.column_totals)) {
+        window.start !== start || window.rows.length !== Math.min(count, first.total_rows - start) ||
+        (window !== first && !sameTotals(window.column_totals, first.column_totals))) {
         throw new SheetSessionError("incoherent-reply", "Core table windows did not describe one table.");
       }
-      rows.push(...window.rows);
-      if (rows.length >= window.total_rows) break;
-      if (window.rows.length === 0) {
-        throw new SheetSessionError("incoherent-reply", "Core returned an empty window inside the table.");
+      return window.rows;
+    }
+    async function readRange(start: number, count: number): Promise<TableProjection["rows"]> {
+      let window: TableWindowProjection;
+      try {
+        window = await readWindow(start, count);
+      } catch (error) {
+        if (!overByteCap(error, count)) throw error;
+        const half = Math.floor(count / 2);
+        const rows = await readRange(start, half);
+        return start + half < first.total_rows
+          ? rows.concat(await readRange(start + half, count - half))
+          : rows;
+      }
+      return windowRows(window, start, count);
+    }
+    const rows = [...windowRows(first, 0, count)];
+    while (rows.length < first.total_rows) {
+      const batch: Promise<TableProjection["rows"]>[] = [];
+      for (let start = rows.length; start < first.total_rows && batch.length < WINDOW_BATCH; start += count) {
+        batch.push(readRange(start, count));
+      }
+      for (const result of await Promise.allSettled(batch)) {
+        if (result.status === "rejected") throw result.reason;
+        rows.push(...result.value);
       }
     }
     return { columnsRevision: first.columns_revision, display: true, table: {
