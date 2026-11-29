@@ -428,23 +428,26 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
   const [interop, setInterop] = useState<InteropState | null>(null);
   const [localHistory, setLocalHistory] = useState<LocalHistorySnapshot>(() => emptyLocalHistory());
   useEffect(() => {
+    if (!view) return;
     let current = true;
-    setCapacity(null);
-    if (!view) return () => { current = false; };
     const occurrence = view.occurrence;
     const revision = view.revision;
     const collectionId = view.table.collection.id;
-    // A capacity read is advisory: any failure, even a synchronous one, only hides the warning.
-    void Promise.resolve().then(() => runtime.queryCapacity(revision)).then((projection) => {
-      const active = viewRef.current;
-      if (!current || !projection || !active || active.occurrence !== occurrence ||
-        active.revision !== revision || active.table.collection.id !== collectionId) return;
-      const usage = projection.usage.tables[collectionId];
-      setCapacity(usage ? { occurrence, revision, collectionId, rows: usage.rows, maximum: projection.limits.table_rows } : null);
-    }).catch(() => {
-      if (current) setCapacity(null);
+    // Let the grid paint before asking Work for an advisory reading.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        void Promise.resolve().then(() => runtime.queryCapacity(revision)).then((projection) => {
+          const active = viewRef.current;
+          if (!current || !projection || !active || active.occurrence !== occurrence ||
+            active.revision !== revision || active.table.collection.id !== collectionId) return;
+          const usage = projection.usage.tables[collectionId];
+          setCapacity(usage ? { occurrence, revision, collectionId, rows: usage.rows, maximum: projection.limits.table_rows } : null);
+        }).catch(() => {
+          if (current) setCapacity(null);
+        });
+      });
     });
-    return () => { current = false; };
+    return () => { current = false; cancelAnimationFrame(frame); };
   }, [runtime, view]);
   const importBytesRef = useRef<ArrayBuffer | null>(null);
   const inspectedXlsxRef = useRef(new WeakMap<ImportInspection, XlsxSaveTarget>());

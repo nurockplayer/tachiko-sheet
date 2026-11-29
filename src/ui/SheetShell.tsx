@@ -1036,6 +1036,13 @@ export function SheetShell(props: SheetShellProps) {
   const panelId = (name: ActiveTab) => `ts-panel-${name}`;
 
   const cellRefs = useRef(new Map<string, HTMLTableCellElement>());
+  const bindCell = useCallback((node: HTMLTableCellElement | null) => {
+    if (!node) return;
+    const { workEntity, workField, unallocatedEntity, unallocatedField } = node.dataset;
+    const key = cellKey((workEntity ?? unallocatedEntity)!, (workField ?? unallocatedField)!);
+    cellRefs.current.set(key, node);
+    return () => { cellRefs.current.delete(key); };
+  }, []);
   const historyFocusRequestRef = useRef<HistoryFocusRequest | null>(null);
   const historyQueueRef = useRef<{ direction: "undo" | "redo"; initiator: HTMLElement | null }[]>([]);
   const historyQueueIdentityRef = useRef<string | null>(null);
@@ -7027,10 +7034,7 @@ export function SheetShell(props: SheetShellProps) {
     return (
       <td
         key={column.id}
-        ref={(node) => {
-          if (node) cellRefs.current.set(key, node);
-          else cellRefs.current.delete(key);
-        }}
+        ref={bindCell}
         className={classes.join(" ")}
         style={{ textAlign: column.style?.alignment ?? (column.field_type === "number" || column.field_type === "date" ? "right" : column.field_type === "boolean" ? "center" : "left"), fontWeight: cellStyle?.bold ? 700 : undefined, fontStyle: cellStyle?.italic ? "italic" : undefined, backgroundColor: cellStyle?.fill ? `#${cellStyle.fill}` : undefined, borderTop: borderSides.includes("top") ? "1px solid black" : undefined, borderRight: borderSides.includes("right") ? "1px solid black" : undefined, borderBottom: borderSides.includes("bottom") ? "1px solid black" : undefined, borderLeft: borderSides.includes("left") ? "1px solid black" : undefined }}
         data-testid={unallocated ? `table-space:${a1ColumnLetter(unallocated.column)}${a1RowNumber(unallocated.row, headerRow)}` : worksheet ? `worksheet:${a1ColumnLetter(sheetColumnIndex)}${a1RowNumber(sheetRowIndex, headerRow)}` : `cell:${entity}:${column.id}`}

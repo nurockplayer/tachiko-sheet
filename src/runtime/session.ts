@@ -54,6 +54,12 @@ import {
   type WorkbookView,
 } from "../contracts.js";
 
+const patchRowIndices = new WeakMap<TableProjection["rows"], {
+  columns: TableProjection["columns"];
+  display: boolean;
+  indices: Map<string, number>;
+}>();
+
 /**
  * Kept here because the save-closure adapter serves only contracts and session.
  * Patch disposable rows so the patched view deep-equals a reloaded view.
@@ -72,28 +78,34 @@ export function patchTable(table: TableProjection, changed: FieldProjection[], d
     if (previous && !sameValue(previous, field)) return null;
     row.set(field.target.field, field);
   }
-  const rows: TableProjection["rows"] = [];
-  for (const row of table.rows) {
-    const blanks = row.blank_fields ?? [];
-    if (row.fields.length + blanks.length !== columnIds.length) return null;
-    // Stored fields and blanks partition the columns in projection order.
-    let fieldIndex = 0, blankIndex = 0;
-    for (const id of columnIds) {
-      const field = row.fields[fieldIndex];
-      if (field?.target.field === id) {
-        if ((!display && Object.hasOwn(field, "display")) || field.blank === true || field.target.entity !== row.id) return null;
-        fieldIndex++;
-      } else if (blanks[blankIndex] === id) {
-        blankIndex++;
-      } else {
-        return null;
+  let index = patchRowIndices.get(table.rows);
+  if (index?.columns !== table.columns || index.display !== display) {
+    index = { columns: table.columns, display, indices: new Map() };
+    for (const [position, row] of table.rows.entries()) {
+      const blanks = row.blank_fields ?? [];
+      if (row.fields.length + blanks.length !== columnIds.length) return null;
+      // Stored fields and blanks partition the columns in projection order.
+      let fieldIndex = 0, blankIndex = 0;
+      for (const id of columnIds) {
+        const field = row.fields[fieldIndex];
+        if (field?.target.field === id) {
+          if ((!display && Object.hasOwn(field, "display")) || field.blank === true || field.target.entity !== row.id) return null;
+          fieldIndex++;
+        } else if (blanks[blankIndex] === id) {
+          blankIndex++;
+        } else {
+          return null;
+        }
       }
+      if (!index.indices.has(row.id)) index.indices.set(row.id, position);
     }
-    const changes = updates.get(row.id);
-    if (!changes) {
-      rows.push(row);
-      continue;
-    }
+  }
+  // A patch preserves row order, and unchanged rows have already been checked.
+  const rows = table.rows.slice();
+  for (const [entity, changes] of updates) {
+    const position = index.indices.get(entity);
+    if (position === undefined) return null;
+    const row = table.rows[position]!;
     const present = new Map(row.fields.map(field => [field.target.field, field]));
     for (const [id, field] of changes) {
       if (field.blank === true) present.delete(id);
@@ -108,10 +120,10 @@ export function patchTable(table: TableProjection, changed: FieldProjection[], d
     const fields = columnIds.flatMap(id => present.has(id) ? [present.get(id)!] : []);
     const blank_fields = columnIds.filter(id => !present.has(id));
     const { blank_fields: _oldBlanks, ...rest } = row;
-    rows.push({ ...rest, fields, ...(blank_fields.length ? { blank_fields } : {}) });
-    updates.delete(row.id);
+    rows[position] = { ...rest, fields, ...(blank_fields.length ? { blank_fields } : {}) };
   }
-  return updates.size === 0 ? { ...table, rows } : null;
+  patchRowIndices.set(rows, index);
+  return { ...table, rows };
 }
 
 function sameValue(a: unknown, b: unknown): boolean {
@@ -202,6 +214,7 @@ interface ActiveWork {
 interface CoherentRead {
   view: WorkbookView;
   collection: string;
+  summaryDefinitionIds?: readonly string[];
 }
 
 const COHERENT_READ_ATTEMPTS = 3;
@@ -470,17 +483,26 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       const remaining = Math.min(count, first.total_rows - start) - rows.length;
       return remaining > 0 ? rows.concat(await readRange(start + rows.length, remaining)) : rows;
     }
-    const rows = [...windowRows(first, 0, openingWindow ? openingWindow.rows.length : count)];
-    while (rows.length < first.total_rows) {
-      const batch: Promise<TableProjection["rows"]>[] = [];
-      for (let start = rows.length; start < first.total_rows && batch.length < WINDOW_BATCH; start += count) {
-        batch.push(readRange(start, count));
+    const initialRows = windowRows(first, 0, openingWindow ? openingWindow.rows.length : count);
+    const rangeCount = Math.ceil((first.total_rows - initialRows.length) / count);
+    const ranges = new Array<TableProjection["rows"]>(rangeCount);
+    let nextRange = 0;
+    let failed = false;
+    const readers = Array.from({ length: Math.min(rangeCount, WINDOW_BATCH) }, async () => {
+      try {
+        while (!failed && nextRange < rangeCount) {
+          const range = nextRange++;
+          ranges[range] = await readRange(initialRows.length + range * count, count);
+        }
+      } catch (error) {
+        failed = true;
+        throw error;
       }
-      for (const result of await Promise.allSettled(batch)) {
-        if (result.status === "rejected") throw result.reason;
-        rows.push(...result.value);
-      }
+    });
+    for (const result of await Promise.allSettled(readers)) {
+      if (result.status === "rejected") throw result.reason;
     }
+    const rows = initialRows.concat(...ranges);
     return { columnsRevision: first.columns_revision, display: true, table: {
       ...(first.tracker_profile ? { tracker_profile: true } : {}),
       ...(first.native_table_profile ? { native_table_profile: true } : {}),
@@ -537,6 +559,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       readDisplay = loaded.display;
       liveRead = {
         collection: key,
+        summaryDefinitionIds: bootstrap.keyed_grouped_sum_definition_ids ?? [],
         view: {
           title: bootstrap.title,
           ...(importedMapping ? { importMetadata: importedMapping } : {}),
@@ -1645,9 +1668,13 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       const expected = epoch;
       const { kit, client } = await loadKitOnce();
       const query = capability(client.queryKeyedGroupedSum, "keyed grouped-summary query");
-      const bootstrap = await afterUsable(expected, dispatch(kit, () => client.bootstrap()));
-      requireCurrentProjectionRevision(live.revision, bootstrap.revision, "grouped-summary discovery");
-      const ids = bootstrap.keyed_grouped_sum_definition_ids ?? [];
+      let ids = liveRead?.view.revision === live.revision && liveRead.view.occurrence === live.scope
+        ? liveRead.summaryDefinitionIds : undefined;
+      if (!ids) {
+        const bootstrap = await afterUsable(expected, dispatch(kit, () => client.bootstrap()));
+        requireCurrentProjectionRevision(live.revision, bootstrap.revision, "grouped-summary discovery");
+        ids = bootstrap.keyed_grouped_sum_definition_ids ?? [];
+      }
       const results: KeyedGroupedSumResult[] = [];
       for (const id of ids) {
         const result = await afterUsable(expected, dispatch(kit, () => query.call(client, id)));
