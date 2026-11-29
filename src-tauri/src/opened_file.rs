@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,6 +27,7 @@ const READY_EVENT: &str =
 enum Held {
     File { name: String, bytes: Vec<u8> },
     Xlsx { name: String, bytes: Vec<u8>, target: OpenedXlsx },
+    XlsxCopyOnly { name: String, bytes: Vec<u8>, reason: &'static str },
     ImportedFile { name: String, bytes: Vec<u8>, companion: Vec<u8> },
     Refused { message: String },
 }
@@ -105,7 +106,7 @@ fn read(path: &Path, limit: u64) -> Held {
     let mut target = None;
     let result = File::open(path).and_then(|mut file| {
         if name.to_ascii_lowercase().ends_with(".xlsx") {
-            target = OpenedXlsx::capture(path, &file).ok();
+            target = Some(OpenedXlsx::capture(path, &file));
         }
         (&mut file).take(limit + 1).read_to_end(&mut bytes)
     });
@@ -126,14 +127,23 @@ fn read(path: &Path, limit: u64) -> Held {
             Held::ImportedFile { name, bytes, companion }
         },
         Ok(_) => match target {
-            Some(target) => Held::Xlsx { name, bytes, target },
+            Some(Ok(target)) => Held::Xlsx { name, bytes, target },
+            Some(Err(error)) => Held::XlsxCopyOnly {
+                name,
+                bytes,
+                reason: match error.kind() {
+                    ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => {
+                        "The original XLSX is read-only."
+                    }
+                    _ => "The original XLSX changed or is unavailable.",
+                },
+            },
             None => Held::File { name, bytes },
         },
     }
 }
 
-/// `[status: 0 file, 1 refused][text length: u32 LE][name or message][bytes]`;
-/// empty when no file is waiting.
+/// Status 4 prefixes the XLSX bytes with a length-prefixed UTF-8 reason.
 fn encode(held: Option<Held>) -> Vec<u8> {
     let (status, text, bytes) = match held {
         Some(Held::ImportedFile { name, bytes, companion }) => {
@@ -146,6 +156,13 @@ fn encode(held: Option<Held>) -> Vec<u8> {
         None => return Vec::new(),
         Some(Held::File { name, bytes }) => (0, name, bytes),
         Some(Held::Refused { message }) => (1, message, Vec::new()),
+        Some(Held::XlsxCopyOnly { name, bytes, reason }) => {
+            return frame(
+                4,
+                &name,
+                &[&(reason.len() as u32).to_le_bytes(), reason.as_bytes(), &bytes],
+            );
+        }
         Some(Held::Xlsx { .. }) => unreachable!("XLSX must be encoded with its native target"),
     };
     frame(status, &text, &[&bytes])
@@ -221,6 +238,32 @@ mod tests {
         assert!(matches!(read(&path, 100), Held::ImportedFile { bytes, companion, .. }
             if bytes == b"original-ro" && companion.is_empty()));
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn read_only_xlsx_keeps_its_bytes_and_sends_the_copy_reason() {
+        let path = temp_file("read-only.xlsx", b"original");
+        let permissions = std::fs::metadata(&path).unwrap().permissions();
+        let mut read_only = permissions.clone();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&path, read_only).unwrap();
+
+        let reply = OpenedFiles::default().encode(Some(read(&path, 100)), 0);
+        std::fs::set_permissions(&path, permissions).unwrap();
+        std::fs::remove_file(path).unwrap();
+
+        let reason = b"The original XLSX is read-only.";
+        assert_eq!(
+            reply,
+            [
+                &[4, 14, 0, 0, 0][..],
+                b"read-only.xlsx",
+                &(reason.len() as u32).to_le_bytes(),
+                reason,
+                b"original",
+            ]
+            .concat()
+        );
     }
 
     #[test]

@@ -573,6 +573,18 @@ describe("headerless worksheets use the existing grid", () => {
     expect(ui.onCreateCopy).not.toHaveBeenCalled();
   });
 
+  it("opens Save a copy with the reason for a read-only XLSX", async () => {
+    const copyReason = "The original XLSX is read-only.";
+    const ui = await mount(makeView(), { boundCopyName: null, openedXlsxCopyReason: copyReason });
+
+    await ui.key("s", { ctrlKey: true });
+
+    const dialog = ui.container.querySelector('[role="dialog"][aria-modal="true"]');
+    expect(dialog?.textContent).toContain("Save a copy");
+    expect(dialog?.textContent).toContain(copyReason);
+    expect(ui.onSave).not.toHaveBeenCalled();
+  });
+
   it("shows the named Trash item when another app changed the workbook during Save", async () => {
     const saveNotice = "Another app changed the workbook during Save. Recover its version from the Trash item “previous.xlsx”.";
     const ui = await mount(makeView(), { openedXlsxName: "book.xlsx", onSave: async () => ({ saveNotice }) });

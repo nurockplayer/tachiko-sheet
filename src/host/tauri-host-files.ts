@@ -67,10 +67,14 @@ async function save(suggestedName: string, content: Blob | Promise<Blob>, compan
 
 async function takeFile(options?: { pick?: boolean; spreadsheet?: boolean }): Promise<OpenedFile | null> {
   const opened = decodeOpenedFile(new Uint8Array(await invoke<ArrayBuffer>("take_opened_file", options)));
-  if (opened && "file" in opened && opened.xlsxToken !== undefined) {
-    const { file, xlsxToken } = opened;
-    openedXlsxTargets.set(file, (exportBytes) => enqueueSave(async () =>
-      save(file.name, new Blob([await exportBytes()]), undefined, xlsxToken)));
+  if (opened && "file" in opened) {
+    const { file, xlsxToken, xlsxCopyReason } = opened;
+    if (xlsxToken !== undefined) {
+      openedXlsxTargets.set(file, (exportBytes) => enqueueSave(async () =>
+        save(file.name, new Blob([await exportBytes()]), undefined, xlsxToken)));
+    } else if (xlsxCopyReason !== undefined) {
+      openedXlsxTargets.set(file, xlsxCopyReason);
+    }
   }
   return opened;
 }

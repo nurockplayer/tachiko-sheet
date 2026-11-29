@@ -638,6 +638,7 @@ export function SheetShell(props: SheetShellProps) {
     onCreateCopy,
     boundCopyName = null,
     openedXlsxName = null,
+    openedXlsxCopyReason = null,
     onSave,
     onDeleteCopy,
     onClose,
@@ -5182,7 +5183,7 @@ export function SheetShell(props: SheetShellProps) {
     }
     if (cellDraftActive) { setLocalError("Finish or clear the unfinished changes before saving."); return; }
     const saveName = openedXlsxName ?? boundCopyName;
-    if (!saveName) { openCopyDialog(forClose); return; }
+    if (!saveName) { openCopyDialog(forClose, openedXlsxCopyReason); return; }
     if (!onSave || cellDraftActive || rowDraftActive || anyNotesDraft || hasInvalidReportDraft) {
       setLocalError(rowDraftActive ? "Add or discard the new row first."
         : "Finish or clear the unfinished changes before saving.");
