@@ -45,7 +45,7 @@ export async function observeWorkWasm(context) {
 const thread = event => `${event.pid}:${event.tid}`;
 const layout = new Set(["UpdateLayoutTree", "Layout", "PrePaint", "Paint", "Layerize"]);
 
-export async function traceEdits(context, profileRenderer) {
+async function traceBrowser(context, profileRenderer = false) {
   const cdp = await context.browser().newBrowserCDPSession();
   const marks = [], rendering = [], profiles = new Map();
   cdp.on("Tracing.dataCollected", ({ value }) => {
@@ -72,12 +72,42 @@ export async function traceEdits(context, profileRenderer) {
     transferMode: "ReportEvents",
   });
 
-  return async samples => {
+  return async () => {
     const complete = once(cdp, "Tracing.tracingComplete");
     await cdp.send("Tracing.end");
     await complete;
     await cdp.detach();
     marks.sort((a, b) => a.ts - b.ts);
+    return { marks, rendering, profiles };
+  };
+}
+
+export async function traceOpen(context, label) {
+  const finish = await traceBrowser(context);
+  return async totalMs => {
+    const { marks } = await finish();
+    const { durations, kinds } = workSpans(betweenMarks(marks, label));
+    const load = durations.filter((_, i) => kinds[i].startsWith("open_"));
+    const windows = durations.filter((_, i) => kinds[i] === "query_table_window");
+    assert.ok(load.length > 0 && windows.length > 0, `missing Work load or window timing on ${label}: ${kinds.join(", ")}`);
+    const loadMs = load.reduce((sum, duration) => sum + duration, 0) / 1000;
+    const windowMs = windows.reduce((sum, duration) => sum + duration, 0) / 1000;
+    console.log(`SPLIT ${label} load=${loadMs.toFixed(2)} ms windows=${windowMs.toFixed(2)} ms (${windows.length})`);
+    return totalMs - loadMs - windowMs;
+  };
+}
+
+function betweenMarks(marks, label) {
+  const start = marks.find(mark => mark.name === `g1:${label}:start`);
+  const end = marks.find(mark => mark.name === `g1:${label}:visible`);
+  assert.ok(start && end && end.ts > start.ts, `missing browser timing for ${label}`);
+  return marks.filter(mark => mark.ts >= start.ts && mark.ts <= end.ts);
+}
+
+export async function traceEdits(context, profileRenderer) {
+  const finish = await traceBrowser(context, profileRenderer);
+  return async samples => {
+    const { marks, rendering, profiles } = await finish();
     const edits = samples.map((totalMs, i) => {
       const start = marks.find(mark => mark.name === `g1:edit-${i}:start`);
       const end = marks.find(mark => mark.name === `g1:edit-${i}:visible`);

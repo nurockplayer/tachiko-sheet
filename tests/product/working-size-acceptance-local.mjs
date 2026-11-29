@@ -11,7 +11,7 @@ import { capacitySnapshot, observeCapacity } from "./capacity-diagnostics.mjs";
 import { LOCAL_ORIGIN, installDistRoutes } from "./dist-routes.mjs";
 import { fillDraftCell } from "./grid-row-entry-driver.mjs";
 import { waitForColdHome } from "./home-entry.mjs";
-import { observeWorkWasm, traceEdits } from "./working-size-timing.mjs";
+import { observeWorkWasm, traceEdits, traceOpen } from "./working-size-timing.mjs";
 
 const dist = process.env.WORK_DIST;
 assert.ok(dist, "WORK_DIST must name a built product");
@@ -138,13 +138,19 @@ try {
   const formulaValues = value => [[1, value], [7, value * 2], [8, value + 2], [9, 5]];
   const gridSize = async () => Number(await grid.getAttribute("aria-rowcount")) - 1
     - await grid.locator(".ts-entry-row").count() - await grid.locator(".ts-totals-row").count();
+  const openAndMeasure = async (label, action, value) => {
+    const finish = await traceOpen(context, label);
+    await page.evaluate(mark => { performance.mark(mark); }, `g1:${label}:start`);
+    const ms = await timed(label, async () => {
+      await action();
+      await ready();
+      await cellsAre(0, formulaValues(value), `g1:${label}:visible`);
+    }, 3000);
+    measure(`${label}_sheet`, await finish(ms));
+  };
 
   console.log(`FIXTURE ${rowCount} rows x 10 columns, 3 formula columns, ${new Date().toLocaleString("sv-SE", { timeZone: "Asia/Tokyo" })} JST`);
-  await timed("open", async () => {
-    await open(folder);
-    await ready();
-    await cellsAre(0, formulaValues(1));
-  }, 3000);
+  await openAndMeasure("open", () => open(folder), 1);
   assert.equal(await gridSize(), rowCount);
   const requests = () => page.evaluate(() => ({ ...window.__capacityEvidence.requests }));
   const openRequests = await requests();
@@ -190,11 +196,7 @@ try {
   });
   await page.reload();
   await waitForColdHome(page);
-  await timed("reopen", async () => {
-    await button("Open saved Working size copy").click();
-    await ready();
-    await cellsAre(0, formulaValues(edits[0][1]));
-  }, 3000);
+  await openAndMeasure("reopen", () => button("Open saved Working size copy").click(), edits[0][1]);
   assert.equal(await gridSize(), rowCount);
   for (const [index, value] of [edits[15], [lastRow, rowCount]]) {
     await reveal(index);
