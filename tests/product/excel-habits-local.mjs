@@ -577,7 +577,7 @@ const cases = [
     assert.equal(await page.locator(".ts-cell--copied").count(), 0, "Escape did not cancel Cut");
     await waitForCellText(page, id("B1"), "14");
 
-    // #633: Paste values restores both cells on one Undo, including in newly allocated space.
+    // #633: One Undo restores both cell values. Work's positional move cannot paste values.
     for (const [destination, row, column, previous] of [["B2", 1, 1, "3"], ["B3", 2, 1, ""], ["E2", 1, 4, ""]]) {
       await cell("B1").click();
       await page.keyboard.press("Control+x");
@@ -641,29 +641,43 @@ const cases = [
     await cell("A1").click();
     await page.keyboard.press("Control+b");
     await settle(page);
+    await saveCopy(page, "habits-14-allocated");
     for (const [destination, formulaDestination] of [["C1", "D1"], ["A3", "B3"]]) {
       await dragCells(page, id("A1"), id("B1"));
       await page.keyboard.press("Control+x");
       await cell(destination).click();
       await page.keyboard.press("Control+v");
-      await waitForCellText(page, id(destination), "Apple");
-      await waitForCellText(page, id("A1"), "");
-      await waitForCellText(page, id("B1"), "");
-      await waitForCellText(page, id(formulaDestination), "7");
-      await waitForCellText(page, id("B2"), "8");
-      assert.ok(await weight(destination) >= 600 && await weight("A1") < 600, "bold did not move into the new allocation");
+      const assertAllocatedMove = async () => {
+        await waitForCellText(page, id(destination), "Apple");
+        await waitForCellText(page, id("A1"), "");
+        await waitForCellText(page, id("B1"), "");
+        await waitForCellText(page, id(formulaDestination), "7");
+        await waitForCellText(page, id("B2"), "8");
+        assert.ok(await weight(destination) >= 600 && await weight("A1") < 600, "bold did not move into the new allocation");
+        const allocated = await projection(page);
+        assert.deepEqual([allocated.rows.length, allocated.columns.length], destination === "C1" ? [2, 4] : [3, 2]);
+      };
+      await assertAllocatedMove();
       await page.keyboard.press("Control+z");
       await waitForCellText(page, id(destination), "");
       await waitForCellText(page, id("A1"), "Apple");
       await waitForCellText(page, id("B1"), "7");
-      assert.ok(await weight("A1") >= 600 && await weight(destination) < 600, "the first Undo did not restore the source style");
-      const allocated = await projection(page);
-      assert.deepEqual([allocated.rows.length, allocated.columns.length], destination === "C1" ? [2, 4] : [3, 2]);
-      await page.keyboard.press("Control+z");
-      await page.waitForFunction(() => {
-        const table = window.__readObservedTable(window.__habits);
-        return table?.rows.length === 2 && table.columns.length === 2;
-      });
+      assert.ok(await weight("A1") >= 600, "one Undo did not restore the source style");
+      const restored = await projection(page);
+      assert.deepEqual([restored.rows.length, restored.columns.length], [2, 2], "one Undo did not remove the allocation");
+      await page.keyboard.press("Control+y");
+      await assertAllocatedMove();
+      if (destination === "C1") {
+        await page.keyboard.press("Control+z");
+        await waitForCellText(page, id("A1"), "Apple");
+      } else {
+        await page.getByRole("button", { name: "Save", exact: true }).click();
+        await page.getByTestId("save-status").filter({ hasText: "Saved on this device" }).waitFor();
+        await home(page);
+        await page.getByRole("button", { name: "Open saved habits-14-allocated", exact: true }).click();
+        await ready(page);
+        await assertAllocatedMove();
+      }
     }
   } },
   { id: "15", name: "Undo/redo", tier: "A", run: async (page) => {

@@ -14,6 +14,7 @@ import type {
   PublicationProjection,
   TableProjection,
 } from "../../public/core-kit/experimental-client.js";
+import type { PositionalCellMove } from "../../public/core-kit/runtime/protocol.js";
 import type { A1Geometry, A1RefusalCode, A1Translation, A1TranslationNote, CellStyleChange, CapacityProjection, SelectionStatisticsProjection, SelectionStatisticsRange, ColumnTotalsProjection, DistinctValuesProjection, DuplicateCollectionProjection, FieldConstraintInput, FormulaCopy, GroupDimension, GroupScope, GroupTotalsProjection, KeyedGroupedSumProjection, TableWindowProjection, DateFormat, NumberFormat, CellAlignment } from "../../public/core-kit/runtime/protocol.js";
 import { MAX_WIRE_REQUEST_BYTES, MAX_PROJECT_TRANSFER_BYTES } from "../host/native-runtime.js";
 import type {
@@ -1152,6 +1153,14 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     }, false, true);
   }
 
+  function moveCellsAt(witness: ViewWitness, collection: string, moves: PositionalCellMove[]) {
+    const inputs = moves.map(({ from, row, column }) => ({ from: { ...from }, row: row + 1, column: column + 1 }));
+    return confirmedMutation(witness, (client, revision) => {
+      const command = capability(client.trackerCommand, "worksheet cell move");
+      return command.call(client, { type: "move_cells_at", expected_revision: revision, collection, moves: inputs });
+    }, false, true);
+  }
+
   function writeCellAt(witness: ViewWitness, collection: string, row: number, column: number, input: string | ScalarValueEdit) {
     return confirmedMutation(witness, (client, revision) =>
       capability(client.writeCellAt, "worksheet cell entry").call(client, revision, collection, row + 1, column + 1, typeof input === "string" ? { kind: "auto", input } : input));
@@ -1938,7 +1947,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
   return {
     get requestByteLimit() { return requestByteLimit; },
     prepare,
-    addTable, rangeToTable, newTable, newBlankWorkbook, writeCellAt, insertRow, editCells, moveCells, pasteCells, pasteCellsAt, addColumn, setColumnRequiredness, setColumnConstraint, setColumnNumberFormat, setColumnDateFormat, setColumnAlignment, setCellStyle, setColumnWidth, setTableVisibility, queryCapacity, querySelectionStatistics, queryColumnTotals, queryDistinctValues, queryGroupTotals, translateA1Formula, copyFormula, renameTable, deleteTable, moveCollection, renameColumn, removeColumn, moveColumn, removeRows, duplicateCollection, openFiles, openCanonical, openOpaque, openWorkFile, exportWorkFile, read, selectCollection, readFields, edit, editConfirmed, trackerHistory, exportCanonical, exportOpaque,
+    addTable, rangeToTable, newTable, newBlankWorkbook, writeCellAt, insertRow, editCells, moveCells, moveCellsAt, pasteCells, pasteCellsAt, addColumn, setColumnRequiredness, setColumnConstraint, setColumnNumberFormat, setColumnDateFormat, setColumnAlignment, setCellStyle, setColumnWidth, setTableVisibility, queryCapacity, querySelectionStatistics, queryColumnTotals, queryDistinctValues, queryGroupTotals, translateA1Formula, copyFormula, renameTable, deleteTable, moveCollection, renameColumn, removeColumn, moveColumn, removeRows, duplicateCollection, openFiles, openCanonical, openOpaque, openWorkFile, exportWorkFile, read, selectCollection, readFields, edit, editConfirmed, trackerHistory, exportCanonical, exportOpaque,
     listKeyedGroupedSumBindings, createKeyedGroupedSum, queryKeyedGroupedSum, discoverKeyedGroupedSums,
     inspectSpreadsheet, importSpreadsheet, previewCleanup, commitCleanup, exportSpreadsheet, exportSpreadsheetOverwrite, exportNativeTables, validateImportedProject, close,
   };
