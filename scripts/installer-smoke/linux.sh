@@ -68,7 +68,13 @@ smoke() {
     done
     [[ -z "$pid" ]] || { echo "process did not exit within 15 seconds" >&2; exit 1; }
     if [[ "$2" == direct ]]; then
-      openbox & wm=$!
+      # Let Openbox manage the app window before the journey sends keystrokes.
+      openbox --startup "touch \"$home/openbox-ready\"" & wm=$!
+      for ((i=0; i<100; i++)); do
+        [[ -f "$home/openbox-ready" ]] && break
+        sleep 0.1
+      done
+      [[ -f "$home/openbox-ready" ]] || { echo "Openbox did not start within 10 seconds" >&2; exit 1; }
       python "$5" "$1"
     fi
   ' _ "$program" "$mode" "$fixture" "$(basename "$desktop")" "$journey" || fail "installed app smoke failed: $program ($mode)"
