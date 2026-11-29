@@ -2709,6 +2709,19 @@ describe("whole-table reads above Work's 1,000-row query", () => {
     ]);
   });
 
+  it("assembles byte-limited first and later windows without skipping or duplicating rows", async () => {
+    const { runtime, client, all, windowOf } = await largeTable(1100);
+    client.hooks.queryTableWindow = async (revision, _collection, start, count) =>
+      start === 0 || start === 128
+        ? { ...windowOf(revision, start, 128), byte_limited: true }
+        : windowOf(revision, start, count);
+
+    const read = await runtime.read();
+
+    expect(read.table.rows.map(row => row.key)).toEqual(all.map(row => row.key));
+    expect(client.calls.queryTableWindow.map(({ start, count }) => [start, count])).toContainEqual([256, 128]);
+  });
+
   it("never shows a table whose windows overrun the declared total", async () => {
     const { runtime, client, all, windowOf } = await largeTable(300);
     client.hooks.queryTableWindow = async (revision, _collection, start, count) =>

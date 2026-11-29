@@ -440,13 +440,15 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     }
     const first = openingWindow ?? await readFirstWindow();
     function windowRows(window: TableWindowProjection, start: number, count: number): TableProjection["rows"] {
-      // Every window must be the requested table and the whole of it.
+      // Every window must describe the same unfiltered table.
       if (window.collection.key !== key || window.total_rows !== window.unfiltered_rows) {
         throw new SheetSessionError("incoherent-reply", "Core table windows did not describe the requested table.");
       }
+      const expectedRows = Math.min(count, first.total_rows - start);
+      const partial = window.byte_limited && window.rows.length > 0 && window.rows.length < expectedRows;
       if (window.revision !== first.revision || window.columns_revision !== first.columns_revision ||
         window.collection.id !== first.collection.id || window.total_rows !== first.total_rows ||
-        window.start !== start || window.rows.length !== Math.min(count, first.total_rows - start) ||
+        window.start !== start || (window.rows.length !== expectedRows && !partial) ||
         (window !== first && !sameTotals(window.column_totals, first.column_totals))) {
         throw new SheetSessionError("incoherent-reply", "Core table windows did not describe one table.");
       }
@@ -464,7 +466,9 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
           ? rows.concat(await readRange(start + half, count - half))
           : rows;
       }
-      return windowRows(window, start, count);
+      const rows = windowRows(window, start, count);
+      const remaining = Math.min(count, first.total_rows - start) - rows.length;
+      return remaining > 0 ? rows.concat(await readRange(start + rows.length, remaining)) : rows;
     }
     const rows = [...windowRows(first, 0, openingWindow ? openingWindow.rows.length : count)];
     while (rows.length < first.total_rows) {
