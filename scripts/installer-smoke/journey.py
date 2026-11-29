@@ -23,7 +23,7 @@ MOD = "command" if MAC else "ctrl"
 QUIT = ("alt", "f4") if sys.platform == "win32" else (MOD, "q")
 BEFORE = "Before"
 EDITED = "Canary"
-IMPORT_REVIEW = "Review import preview"
+IMPORT_REVIEW = ("Review import preview", "Check each column's type before importing")
 N24 = ROOT / "tests/fixtures/excel/n24-original.xlsx"
 NS = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 
@@ -53,22 +53,22 @@ def screen_words():
     return words
 
 
-def wait_text(app, phrase, *, absent=None):
-    wanted = tokens(phrase)
-    hidden = tokens(absent) if absent else []
+def wait_text(app, *phrases, absent=()):
+    wanted = [tokens(phrase) for phrase in phrases]
+    hidden = [tokens(phrase) for phrase in absent]
     deadline = time.monotonic() + 60
     while True:
         if app.poll() is not None:
-            raise RuntimeError(f"App exited with code {app.returncode} while looking for {phrase!r}")
+            raise RuntimeError(f"App exited with code {app.returncode} while looking for {phrases!r}")
         words = screen_words()
         text = [word for word, _, _ in words]
-        matches = [words[i] for i in range(len(words)) if text[i:i + len(wanted)] == wanted]
-        hidden_present = hidden and any(text[i:i + len(hidden)] == hidden for i in range(len(words)))
+        matches = [words[i] for i in range(len(words)) if any(text[i:i + len(marker)] == marker for marker in wanted)]
+        hidden_present = any(text[i:i + len(marker)] == marker for i in range(len(words)) for marker in hidden)
         if matches and not hidden_present:
             # The cell is below its possible echo in the formula bar.
             return max(matches, key=lambda item: item[2])[1:]
         if time.monotonic() >= deadline:
-            raise RuntimeError(f"Expected {phrase!r} on screen. Last OCR: {' '.join(text)[:1200]}")
+            raise RuntimeError(f"Expected one of {phrases!r} on screen. Last OCR: {' '.join(text)[:1200]}")
         time.sleep(0.5)
 
 
@@ -92,7 +92,7 @@ def quit_app(app, *, discard=False):
 
 
 def open_xlsx(app, value):
-    wait_text(app, IMPORT_REVIEW)
+    wait_text(app, *IMPORT_REVIEW)
     # The fixture's fidelity findings put focus on the heading. Shift+Tab
     # wraps to Import file, whose light-on-accent label OCR can miss.
     ui.hotkey("shift", "tab")
@@ -139,9 +139,14 @@ def smoke(program, directory, apps):
     apps.append(app)
     edit_cell(app, open_xlsx(app, BEFORE), EDITED)
     ui.hotkey(MOD, "s")
-    wait_text(app, "Saved on this device")
+    deadline = time.monotonic() + 60
+    while workbook.read_bytes() == original and time.monotonic() < deadline:
+        if app.poll() is not None:
+            raise RuntimeError(f"App exited with code {app.returncode} before saving the original XLSX")
+        time.sleep(0.5)
     assert workbook.read_bytes() != original, "Save did not change the original path"
     assert a2(workbook) == EDITED, "Save did not write the new A2 at the original path"
+    wait_text(app, "Unchanged", "Saved on this device")
     quit_app(app)
     print("Edit, Save to the original XLSX, and quit: PASS", flush=True)
 

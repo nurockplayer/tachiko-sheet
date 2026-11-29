@@ -227,6 +227,7 @@ jobs:
               ;;
             Windows)
               choco install tesseract --no-progress -y
+              '/c/Program Files/Tesseract-OCR/tesseract.exe' --version
               echo 'C:\Program Files\Tesseract-OCR' >> "$GITHUB_PATH"
               ;;
           esac
