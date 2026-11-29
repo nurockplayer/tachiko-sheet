@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { expect } from "@playwright/test";
 import { LOCAL_ORIGIN, installDistRoutes } from "./dist-routes.mjs";
 import { WORK_FIELD_CELL } from "./windowed-table-collector.mjs";
 import { homeImportInput, openReleasePlanExample, waitForColdHome } from "./home-entry.mjs";
@@ -119,7 +120,9 @@ async function example(page) {
 
 async function newTable(page, name, columns) {
   await home(page);
-  await page.getByRole("button", { name: "New table", exact: true }).click();
+  const newTableButton = page.getByRole("button", { name: "New table", exact: true });
+  await expect(newTableButton).toBeEnabled({ timeout: 10_000 });
+  await newTableButton.click();
   const dialog = page.getByRole("dialog", { name: "New table", exact: true });
   await dialog.waitFor();
   await dialog.getByLabel("Table name", { exact: true }).fill(name);
@@ -2007,8 +2010,12 @@ const cases = [
     await page.mouse.move(box.x + box.width / 2 + 12, box.y + box.height / 2);
     await page.mouse.up();
     assert.equal(await selectedCount(page), 2 * table.columns.length, "resize changed selection");
+    // The drag previews the width before Work publishes it and unlocks editing.
+    await expect.poll(async () => (await projection(page)).columns[1].width, { timeout: 10_000 }).not.toBe(table.columns[1].width);
+    await ready(page);
     await page.getByTestId(id(0, 0)).dblclick();
     const editor = page.getByTestId("cell-editor");
+    await expect(editor).toBeEditable();
     await editor.fill("uncommitted draft");
     const before = await selectedCount(page);
     await headers.nth(1).locator(".ts-col-head").click();
@@ -2893,6 +2900,60 @@ const cases = [
     await column.waitFor();
     const imported = await projection(page);
     await waitForCellText(page, cellIdFor(imported, 1, 1), "20");
+
+    await home(page);
+    await page.keyboard.press("Control+n");
+    const worksheetCell = address => page.getByTestId(`worksheet:${address}`);
+    await worksheetCell("A1").click();
+    await page.evaluate(() => navigator.clipboard.writeText("1\t2\t3\n4\t5\t6\n7\t8\t9"));
+    await page.keyboard.press("Control+v");
+    await waitForCellText(page, "worksheet:C3", "9");
+    await ready(page);
+
+    const worksheetRow = number => page.getByRole("rowheader", { name: String(number), exact: true });
+    const worksheetColumn = letter => page.locator(`th[data-column-letter="${letter}"]`);
+    const axes = [[worksheetRow(2), worksheetRow(1), "rows"], [worksheetColumn("B"), worksheetColumn("A"), "columns"]];
+    for (const [header, , axis] of axes) {
+      await header.click({ button: "right" });
+      await page.getByRole("menuitem", { name: `Hide ${axis}`, exact: true }).click();
+      await header.waitFor({ state: "hidden" });
+      await ready(page);
+    }
+    const unhide = async () => {
+      for (const [header, neighbor, axis] of axes) {
+        await neighbor.click({ button: "right" });
+        await page.getByRole("menuitem", { name: `Unhide ${axis}`, exact: true }).click();
+        await header.waitFor();
+        await ready(page);
+      }
+    };
+
+    // Include unallocated D4 so the clear must clamp to the visible stored cells.
+    const addresses = ["A1", "B1", "C1", "A2", "B2", "C2", "A3", "B3", "C3"];
+    const visible = ["A1", "C1", "A3", "C3"];
+    await dragCells(page, "worksheet:A1", "worksheet:D4");
+    assert.equal(await selectedCount(page), 9, "the clear did not select the visible 3×3 range");
+    await page.keyboard.press("Delete");
+    await settle(page);
+    for (const address of visible) {
+      assert.equal((await worksheetCell(address).textContent()).trim(), "", `Delete did not clear visible cell ${address}`);
+    }
+    await unhide();
+    for (const [index, address] of addresses.entries()) {
+      assert.equal((await worksheetCell(address).textContent()).trim(), visible.includes(address) ? "" : String(index + 1), `unexpected value at ${address} after clearing and unhiding`);
+    }
+
+    // Undo the two unhide commands, then undo the single clear command.
+    for (const [header] of axes.toReversed()) {
+      await undo.click();
+      await header.waitFor({ state: "hidden" });
+      await ready(page);
+    }
+    await undo.click();
+    await waitForCellText(page, "worksheet:C3", "9");
+    await ready(page);
+    await unhide();
+    for (const [index, address] of addresses.entries()) await waitForCellText(page, `worksheet:${address}`, String(index + 1));
   } },
   { id: "53", name: "Chart from totals", tier: "B", budgetMs: 60_000, waitMs: 10_000, note: "Bar, line and pie of a column's totals. Not stored with the work, and not a chart placed on the sheet.", run: async (page) => {
     await newTable(page, "Spending", [{ name: "Category" }, { name: "Amount", type: "number" }]);

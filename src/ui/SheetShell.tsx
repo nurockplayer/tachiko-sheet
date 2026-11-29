@@ -2370,7 +2370,7 @@ export function SheetShell(props: SheetShellProps) {
     try {
       const allocatedArea = worksheet ? { ...area,
         bottom: Math.min(area.bottom, displayRows.findIndex(row => row.id.startsWith("worksheet-row:")) - 1),
-        right: Math.min(area.right, table.columns.length - 1),
+        right: Math.min(area.right, columns.findIndex(column => column.id.startsWith("worksheet-column:")) - 1),
       } : area;
       const edits = allocatedArea.bottom < allocatedArea.top || allocatedArea.right < allocatedArea.left ? []
         : clearCellEdits(displayRows, columns, allocatedArea, Boolean(table.native_table_profile));
