@@ -62,9 +62,9 @@ export function fieldDisplay(field: FieldProjection | null | undefined, required
 const BLANK_DISPLAY: FieldDisplay = { text: "", tone: "muted", title: "Blank", description: "Blank" };
 
 /** Sparse table fields are joined by ID; only producer presence metadata marks a blank. */
-export function cellDisplay(row: TableRow, column: TableColumn): FieldDisplay {
+export function cellDisplay(row: TableRow, column: TableColumn, field?: FieldProjection | null): FieldDisplay {
   if (row.blank_fields?.includes(column.id)) return BLANK_DISPLAY;
-  return fieldDisplay(fieldForColumn(row, column.id), column.required, column.number_format);
+  return fieldDisplay(field === undefined ? fieldForColumn(row, column.id) : field, column.required, column.number_format);
 }
 
 /** Copy authoritative values, independently of display markers, tooltips or warnings. */

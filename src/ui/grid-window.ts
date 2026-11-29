@@ -2,7 +2,7 @@
 // makes each publication reconcile ~25k cells. Tables at or below the
 // threshold render completely, exactly as before.
 export const GRID_WINDOW_THRESHOLD = 200;
-export const GRID_WINDOW_OVERSCAN = 30;
+export const GRID_WINDOW_OVERSCAN = 12;
 
 export interface GridWindowRange {
   start: number;

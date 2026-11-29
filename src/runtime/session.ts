@@ -559,7 +559,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       readDisplay = loaded.display;
       liveRead = {
         collection: key,
-        summaryDefinitionIds: bootstrap.keyed_grouped_sum_definition_ids ?? [],
+        ...(opening ? { summaryDefinitionIds: bootstrap.keyed_grouped_sum_definition_ids ?? [] } : {}),
         view: {
           title: bootstrap.title,
           ...(importedMapping ? { importMetadata: importedMapping } : {}),

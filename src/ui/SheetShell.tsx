@@ -99,7 +99,7 @@ import { ReportCanvas } from "./ReportCanvas.js";
 import { rowSource } from "./row-source.js";
 import { copyColumnNames, sourceNames } from "./source-names.js";
 import { bindingCatalogNames } from "./binding-catalog-names.js";
-import { completionFor, cellEditSlot, cellEditorOptions, cellEditorUnchanged, cellOptionMatches, cellOptionsKeyAction, type CellOptionsUi, CellClearRefusal, emptyCellEdit, pastedCellEdit, type CellEditSlot } from "./cell-edit-slot.js";
+import { blankCellEditable, completionFor, cellEditSlot, cellEditorOptions, cellEditorUnchanged, cellOptionMatches, cellOptionsKeyAction, type CellOptionsUi, CellClearRefusal, emptyCellEdit, pastedCellEdit, type CellEditSlot } from "./cell-edit-slot.js";
 import { clearCellEdits } from "./clear-cells.js";
 import { fillDownPlan, FillDownRefusal } from "./fill-down.js";
 import { adjacentFillBottom, fillDragTarget } from "./fill-handle.js";
@@ -932,7 +932,7 @@ export function SheetShell(props: SheetShellProps) {
   // Work's note about the last translated formula stays until the next edit starts.
   const [a1Note, setA1Note] = useState<string | null>(null);
   useEffect(() => { if (editor || formulaDraft) setA1Note(null); }, [editor, formulaDraft]);
-  const [gridRange, setGridRange] = useState<GridWindowRange>({ start: 0, end: 80 });
+  const [gridRange, setGridRange] = useState<GridWindowRange>({ start: 0, end: 32 });
   const gridRowHeightRef = useRef(32);
   // Mirrors the ref so a measured pitch change re-renders spacer heights.
   const [gridRowHeight, setGridRowHeight] = useState(32);
@@ -3143,11 +3143,12 @@ export function SheetShell(props: SheetShellProps) {
     }
   }, [importPending, importError, interop?.importInspection]);
 
+  const salesGridLayout = view !== null && salesCatalogLayoutEligible(view, salesCatalogLayout);
   useLayoutEffect(() => {
     const grid = gridScrollRef.current;
     const appRoot = grid?.closest<HTMLElement>(".ts-app");
     const panel = grid?.closest<HTMLElement>(".ts-panel");
-    if (!grid || !appRoot || !panel || !view || tab !== "table") return;
+    if (!grid || !appRoot || !panel || tab !== "table") return;
 
     let frame: number | null = null;
     const measure = () => {
@@ -3158,7 +3159,7 @@ export function SheetShell(props: SheetShellProps) {
         "--ts-grid-available-height",
         `${available}px`,
       );
-      if (salesCatalogLayoutEligible(view, salesCatalogLayout)) {
+      if (salesGridLayout) {
         grid.style.setProperty("--ts-sales-grid-max-height", `${Math.max(168, Math.min(window.innerHeight * 0.55, available * 0.55))}px`);
       } else grid.style.removeProperty("--ts-sales-grid-max-height");
     };
@@ -3166,7 +3167,10 @@ export function SheetShell(props: SheetShellProps) {
       if (frame === null) frame = window.requestAnimationFrame(measure);
     };
 
-    measure();
+    // Measure a new scrollport before its first paint. On subsequent updates,
+    // retain its last height and let geometry settle together before measuring.
+    if (grid.style.getPropertyValue("--ts-grid-available-height")) scheduleMeasure();
+    else measure();
     const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(scheduleMeasure);
     if (resizeObserver) {
       resizeObserver.observe(panel);
@@ -3194,10 +3198,8 @@ export function SheetShell(props: SheetShellProps) {
       resizeObserver?.disconnect();
       profileObserver.disconnect();
       if (frame !== null) window.cancelAnimationFrame(frame);
-      grid.style.removeProperty("--ts-grid-available-height");
-      grid.style.removeProperty("--ts-sales-grid-max-height");
     };
-  }, [view, tab, currentness, errorMessage, busy, commitPending, salesCatalogLayout, find !== null, replaceDraft !== null, replacePreviewId, replaceMessage]);
+  }, [collectionIdentity, tab, currentness, errorMessage, busy, commitPending, salesGridLayout, find !== null, replaceDraft !== null, replacePreviewId, replaceMessage]);
 
   useEffect(() => {
     onDraftChangeRef.current(draftActive);
@@ -6503,7 +6505,7 @@ export function SheetShell(props: SheetShellProps) {
         {hasDraftRow ? <>
           <tr className="ts-entry-row" aria-label="New row" aria-rowindex={gridWindowed ? displayRows.length + (hasColumnTotals ? 3 : 2) : undefined}>
             <th scope="row" className="ts-row-head" aria-label="New row">{tableSpace ? a1RowNumber(sheetRows.length, headerRow) : "+"}</th>
-            {columns.map(column => renderCell(null, DRAFT_ROW, column))}
+            {columns.map((column, index) => renderCell(null, DRAFT_ROW, column, index))}
             {adjacentColumn ? <td /> : null}
           </tr>
           <tr role="presentation" className="ts-entry-feedback"><td role="presentation" colSpan={gridColumnCount}>
@@ -6521,8 +6523,8 @@ export function SheetShell(props: SheetShellProps) {
           const rowNumber = a1RowNumber(sheetRows.length + 1 + offset, headerRow);
           return <tr key={entity} aria-rowindex={gridWindowed ? index + 2 + Number(hasColumnTotals) : undefined}>
             <th scope="row" className="ts-row-head" aria-label={`Blank grid row ${rowNumber}`}>{rowNumber}</th>
-            {columns.map(column => renderCell(null, entity, column))}
-            {adjacentColumn ? renderCell(null, entity, adjacentColumn) : null}
+            {columns.map((column, index) => renderCell(null, entity, column, index))}
+            {adjacentColumn ? renderCell(null, entity, adjacentColumn, -1) : null}
           </tr>;
         })}
         </tfoot> : null}
@@ -6803,8 +6805,8 @@ export function SheetShell(props: SheetShellProps) {
         event.preventDefault();
         openRowMenu(event.clientX, event.clientY, index, event.currentTarget);
       }}>{a1RowNumber(rowAxis.indices.get(entity)!, headerRow)}</th>
-      {columns.map((column) => renderCell(row, entity, column))}
-      {adjacentColumn ? renderCell(row, entity, adjacentColumn) : null}
+      {columns.map((column, index) => renderCell(row, entity, column, index))}
+      {adjacentColumn ? renderCell(row, entity, adjacentColumn, -1) : null}
     </tr>;
   }
 
@@ -6978,34 +6980,39 @@ export function SheetShell(props: SheetShellProps) {
     </>;
   }
 
-  function renderCell(row: TableRow | null, entity: string, column: TableColumn): ReactNode {
+  function renderCell(row: TableRow | null, entity: string, column: TableColumn, columnIndex: number): ReactNode {
     if (!view) return null;
     const draft = entity === DRAFT_ROW;
     const position = { entity, field: column.id };
     const unallocated = tableSpaceAddress(position);
     const raw = boundRowDraft?.values[column.id] ?? "";
     const draftBoolean = column.field_type === "boolean" ? parseBooleanDraft(raw) : null;
-    const shownFormula = !draft && !unallocated && showFormulas ? fieldForColumn(row!, column.id)?.formula?.source ?? null : null;
+    const sheetColumnIndex = columnAxis.indices.get(column.id) ?? -1;
+    const denseField = row?.fields[sheetColumnIndex];
+    const field = denseField?.target.field === column.id ? denseField : row && fieldForColumn(row, column.id);
+    const shownFormula = showFormulas && !unallocated ? field?.formula?.source ?? null : null;
     const display: FieldDisplay = draft ? { text: draftBoolean !== null ? booleanText(draftBoolean) : raw, tone: "plain", title: null }
       : shownFormula !== null ? { text: `=${shownFormula}`, tone: "plain", title: null }
-      : unallocated ? { text: "", tone: "plain", title: null } : cellDisplay(row!, column);
+      : unallocated ? { text: "", tone: "plain", title: null } : cellDisplay(row!, column, field);
     const key = cellKey(entity, column.id);
     const cellIdentity = `${viewKey ?? ""}\u0000${key}`;
     const editing = editor !== null && editor.entity === entity && editor.field === column.id;
     // A formula field instance is read-only in the grid; the bar edits it.
-    const formulaCell = !draft && Boolean(row && isFormulaCell(row, column));
+    const formulaCell = field?.formula != null;
     const editable = !controlsLocked && (draft ? !cellDraftActive && currentness === "current"
-      : !formulaCell && (unallocated !== null || Boolean(currentEditorSlot(position))));
+      : !formulaCell && (unallocated !== null || Boolean(row && (
+        (worksheet && (row.id.startsWith("worksheet-row:") || column.id.startsWith("worksheet-column:"))) ||
+        (field ? field.editable_scalar : blankCellEditable(row, column))
+      ))));
     const classes = ["ts-cell", `ts-cell--${display.tone}`];
     if (frozenColumnClass(column.id)) classes.push("ts-frozen-first-column");
     if (display.calculationFailed) classes.push("ts-cell--calc-failed");
     if (formulaCell) classes.push("ts-cell--formula");
-    const coordinate = address({ entity, field: column.id });
+    const coordinate = { row: rowIndexByEntity.get(entity) ?? -1, column: columnIndex };
     const rangeSelected = !draft && selectionRectangle && coordinate.row >= selectionRectangle.top && coordinate.row <= selectionRectangle.bottom && coordinate.column >= selectionRectangle.left && coordinate.column <= selectionRectangle.right;
     // The outlined cells of the formula being typed. A1 rows follow the
     // displayed order, so a sorted view outlines the row the formula uses.
     const sheetRowIndex = rowAxis.indices.get(entity) ?? -1;
-    const sheetColumnIndex = columnAxis.indices.get(column.id) ?? -1;
     const referencedRow = draft ? 0 : a1RowNumber(sheetRowIndex);
     const formulaReferenced = !worksheet && !draft && referencedRanges.length > 0
       && referencedRanges.some((range) => referencedRow >= range.top && referencedRow <= range.bottom

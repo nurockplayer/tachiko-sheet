@@ -66,11 +66,11 @@ describe("grid window", () => {
     expect(height).toBe(235396);
     const stalled = gridWindowRange(234128, 288, 28, 8406);
     const bottom = gridWindowRange(height - 288, 288, 28, 8406);
-    expect(stalled).toEqual({ start: 8331, end: 8403 });
-    expect(bottom).toEqual({ start: 8366, end: 8406 });
+    expect(stalled).toEqual({ start: 8349, end: 8385 });
+    expect(bottom).toEqual({ start: 8384, end: 8406 });
     const before = gridWindowSegments(stalled, [4203], 8406);
     expect(before.filter((part) => part.kind === "spacer").map((part) => part.rows * 28))
-      .toEqual([117684, 115556, 84]);
+      .toEqual([117684, 116060, 588]);
     // Removing the old window's 35 leading rows can momentarily lose exactly
     // the reported 980px before the middle spacer grows to replace them.
     expect((bottom.start - stalled.start) * 28).toBe(980);

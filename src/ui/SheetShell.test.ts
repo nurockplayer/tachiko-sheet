@@ -2222,7 +2222,7 @@ describe("SheetShell static rendering", () => {
     const markup = render({ view });
     expect(markup).toContain('<div class="ts-grid-extent" style="min-height:269024px"><table');
     expect(markup).toContain('aria-rowcount="8407"');
-    expect((markup.match(/class="ts-row(?: ts-row--selected)?"/g) ?? []).length).toBe(80);
+    expect((markup.match(/class="ts-row(?: ts-row--selected)?"/g) ?? []).length).toBe(32);
     const small = render({ view: makeView() });
     expect(small).not.toContain('class="ts-grid-extent"');
     expect(small).toContain('<div class="ts-grid-scroll"><table');
