@@ -28,9 +28,9 @@ async function writeFixture(folder, rows, types, rowValues) {
   }));
   await mkdir(path.join(folder, "entities"), { recursive: true });
   const manifest = { ...JSON.parse(j4CanaryText["manifest.json"]), format_version: 3 };
-  await writeFile(path.join(folder, "manifest.json"), JSON.stringify(manifest) + "\n");
+  await writeFile(path.join(folder, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   await writeFile(path.join(folder, "definitions.json"), "[]\n");
-  await writeFile(path.join(folder, "schemas.json"), JSON.stringify([schema]) + "\n");
+  await writeFile(path.join(folder, "schemas.json"), JSON.stringify([schema], null, 2) + "\n");
   const shards = Object.fromEntries([..."0123456789abcdef"].map(key => [key, ""]));
   for (let i = 0; i < rows; i++) {
     const id = `40000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`;
