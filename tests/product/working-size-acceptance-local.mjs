@@ -121,10 +121,16 @@ try {
   const cell = (index, column) => row(index).locator("td").nth(column);
   const ready = () => page.getByTestId("project-ready").and(page.locator('[aria-busy="false"]')).waitFor();
   const open = files => page.getByTestId("open-project").setInputFiles(files);
+  const gridSize = async () => Number(await grid.getAttribute("aria-rowcount")) - 1
+    - await grid.locator(".ts-entry-row").count() - await grid.locator(".ts-totals-row").count();
   const reveal = async index => {
-    await page.evaluate(i => {
-      const scroll = document.querySelector(".ts-grid-scroll");
-      const pitch = scroll.querySelector("tbody tr.ts-row").offsetHeight;
+    await grid.evaluate((table, i) => {
+      const scroll = table.closest(".ts-grid-scroll");
+      // Include virtual spacers in the measurement. A single mounted row can
+      // differ from the grid's pitch, which compounds over a distant jump.
+      const rows = Number(table.getAttribute("aria-rowcount")) - 1
+        - table.querySelectorAll("tfoot tr[aria-rowindex]").length;
+      const pitch = table.tBodies[0].offsetHeight / rows;
       scroll.scrollTop = Math.max(0, i * pitch - scroll.clientHeight / 2);
     }, index);
     await row(index).waitFor();
@@ -136,8 +142,6 @@ try {
     return matches;
   }, [index, pairs, mark]);
   const formulaValues = value => [[1, value], [7, value * 2], [8, value + 2], [9, 5]];
-  const gridSize = async () => Number(await grid.getAttribute("aria-rowcount")) - 1
-    - await grid.locator(".ts-entry-row").count() - await grid.locator(".ts-totals-row").count();
   const openAndMeasure = async (label, action, value) => {
     const finish = await traceOpen(context, label);
     await page.evaluate(mark => { performance.mark(mark); }, `g1:${label}:start`);

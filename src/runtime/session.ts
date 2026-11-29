@@ -1102,9 +1102,8 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
   function confirmedMutation(
     witness: ViewWitness,
     command: (client: PublicClient, revision: string) => Promise<PublicationProjection>,
-    authoredSchema = false,
-    refreshRows = false,
-    deletedCollection?: string,
+    { authoredSchema = false, refreshRows = false, deletedCollection, preserveSummaryDefinitions = false }:
+      { authoredSchema?: boolean; refreshRows?: boolean; deletedCollection?: string; preserveSummaryDefinitions?: boolean } = {},
   ) {
     return enqueue(async () => {
       const live = requireWitness(witness);
@@ -1155,6 +1154,8 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
               const { column_totals: _oldTotals, ...table } = patched;
               patchedRead = {
                 collection: live.collection,
+                ...(preserveSummaryDefinitions && liveRead.summaryDefinitionIds
+                  ? { summaryDefinitionIds: liveRead.summaryDefinitionIds } : {}),
                 view: { ...liveRead.view, revision: publication.resulting_revision, table: {
                   ...table, revision: publication.resulting_revision,
                   ...(window.column_totals ? { column_totals: window.column_totals } : {}),
@@ -1191,7 +1192,9 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
   }
 
   function editConfirmed(witness: ViewWitness, target: FieldTarget, change: ScalarEdit) {
-    return confirmedMutation(witness, (client, revision) => dispatchScalarEdit(client, revision, target, change));
+    // Scalar edits can change result values while preserving the definition inventory.
+    return confirmedMutation(witness, (client, revision) => dispatchScalarEdit(client, revision, target, change),
+      { preserveSummaryDefinitions: true });
   }
 
   function insertRow(witness: ViewWitness, collection: string, initializers: RowInitializer[], before?: string, count?: number) {
@@ -1203,7 +1206,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
         ...(before !== undefined ? { position: { before } } : {}),
         ...(count !== undefined ? { count } : {}),
       });
-    }, false, before !== undefined);
+    }, { refreshRows: before !== undefined });
   }
 
   function editCells(witness: ViewWitness, edits: CellEdit[]) {
@@ -1220,7 +1223,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.trackerCommand, "cell move");
       return command.call(client, { type: "move_cells", expected_revision: revision, moves: inputs });
-    }, false, true);
+    }, { refreshRows: true });
   }
 
   function moveCellsAt(witness: ViewWitness, collection: string, moves: PositionalCellMove[]) {
@@ -1228,7 +1231,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.trackerCommand, "worksheet cell move");
       return command.call(client, { type: "move_cells_at", expected_revision: revision, collection, moves: inputs });
-    }, false, true);
+    }, { refreshRows: true });
   }
 
   function writeCellAt(witness: ViewWitness, collection: string, row: number, column: number, input: string | ScalarValueEdit) {
@@ -1255,35 +1258,35 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.trackerCommand, "column addition");
       return command.call(client, { type: "add_column", expected_revision: revision, collection, name, field_type: fieldType, required, ...(inputs ? { initializers: inputs } : {}) });
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function setColumnRequiredness(witness: ViewWitness, collection: string, field: string, required: boolean) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.trackerCommand, "column requiredness");
       return command.call(client, { type: "set_column_requiredness", expected_revision: revision, collection, field, required });
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function setColumnConstraint(witness: ViewWitness, collection: string, field: string, constraint: FieldConstraintInput) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.setColumnConstraint, "column constraint");
       return command.call(client, revision, collection, field, constraint);
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function setColumnWidth(witness: ViewWitness, collection: string, field: string, width: number | null) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.setColumnWidth, "column width");
       return command.call(client, revision, collection, field, width);
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function setTableVisibility(witness: ViewWitness, collection: string, entities: string[], fields: string[], hidden: boolean) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.setTableVisibility, "row and column visibility");
       return command.call(client, revision, collection, entities, fields, hidden);
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function setCellStyle(witness: ViewWitness, collection: string, rows: CellStyleRows, fields: string[], changes: CellStyleChange[]) {
@@ -1301,21 +1304,21 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.setColumnAlignment, "column alignment");
       return command.call(client, revision, collection, field, alignment);
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function setColumnDateFormat(witness: ViewWitness, collection: string, field: string, format: DateFormat | null) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.setColumnDateFormat, "column date format");
       return command.call(client, revision, collection, field, format);
-    }, false, true);
+    }, { refreshRows: true });
   }
 
   function setColumnNumberFormat(witness: ViewWitness, collection: string, field: string, format: NumberFormat | null) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.setColumnNumberFormat, "column number format");
       return command.call(client, revision, collection, field, format);
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function copyFormula(witness: ViewWitness, request: FormulaCopy) {
@@ -1329,42 +1332,42 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.renameTable, "table rename");
       return command.call(client, revision, collection, name);
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function deleteTable(witness: ViewWitness, collection: string) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.deleteTable, "table delete");
       return command.call(client, revision, collection);
-    }, false, false, collection);
+    }, { deletedCollection: collection });
   }
 
   function moveCollection(witness: ViewWitness, collection: string, toIndex: number) {
     return confirmedMutation(witness, (client, revision) => {
       const move = capability(client.moveCollection, "sheet move");
       return move.call(client, revision, collection, toIndex);
-    }, false, true); // Reload Work's collection order after publication.
+    }, { refreshRows: true }); // Reload Work's collection order after publication.
   }
 
   function renameColumn(witness: ViewWitness, collection: string, field: string, name: string) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.trackerCommand, "column rename");
       return command.call(client, { type: "rename_column", expected_revision: revision, collection, field, name });
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function removeColumn(witness: ViewWitness, collection: string, field: string) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.trackerCommand, "column removal");
       return command.call(client, { type: "remove_column", expected_revision: revision, collection, field });
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function moveColumn(witness: ViewWitness, collection: string, field: string, toIndex: number) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.trackerCommand, "column move");
       return command.call(client, { type: "move_column", expected_revision: revision, collection, field, to_index: toIndex });
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function removeRows(witness: ViewWitness, collection: string, entities: string[]) {
