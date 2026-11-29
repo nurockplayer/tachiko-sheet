@@ -144,13 +144,22 @@ try {
         super(...args);
         this.addEventListener("message", event => {
           window.__exportEvidence.replies.push(structuredClone(event.data));
-          // Tables above 1,000 rows arrive as unfiltered windows (Work A-03); assemble them.
+          // The opening reply can supply the first rows. Later windows may overlap in flight.
           if (event.data.response?.type === "table") window.__exportEvidence.table = window.__trackObservedTable(window.__exportEvidence, structuredClone(event.data.response.payload));
-          if (event.data.response?.type === "table_window") {
-            const w = structuredClone(event.data.response.payload);
-            if (w.start === 0 || !this.__windowTable || this.__windowTable.revision !== w.revision) this.__windowTable = { ...(w.tracker_profile ? { tracker_profile: true } : {}), ...(w.native_table_profile ? { native_table_profile: true } : {}), revision: w.revision, collection: w.collection, columns: w.columns, rows: [] };
-            this.__windowTable.rows.push(...w.rows);
-            if (this.__windowTable.rows.length >= w.total_rows) { const assembled = this.__windowTable; this.__windowTable = null; window.__exportEvidence.table = window.__trackObservedTable(window.__exportEvidence, assembled, true); }
+          const response = event.data.response;
+          const windowReply = response?.type === "opened_window" ? response.payload.window :
+            response?.type === "table_window" ? response.payload : undefined;
+          if (windowReply) {
+            const w = structuredClone(windowReply);
+            if (w.start === 0 || !this.__windowTable || this.__windowTable.revision !== w.revision || this.__windowTable.collection.key !== w.collection.key) {
+              this.__windowTable = { ...(w.tracker_profile ? { tracker_profile: true } : {}), ...(w.native_table_profile ? { native_table_profile: true } : {}), revision: w.revision, collection: w.collection, columns: w.columns, rows: Array(w.total_rows) };
+            }
+            const table = this.__windowTable;
+            w.rows.forEach((row, index) => { table.rows[w.start + index] = row; });
+            if (response.type === "table_window" && !table.rows.includes(undefined)) {
+              this.__windowTable = null;
+              window.__exportEvidence.table = window.__trackObservedTable(window.__exportEvidence, table, true);
+            }
           }
           if (event.data.response?.type === "published") {
             const table = window.__trackPublished(window.__exportEvidence, event.data.response.payload);
