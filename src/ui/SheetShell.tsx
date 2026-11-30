@@ -1156,7 +1156,7 @@ export function SheetShell(props: SheetShellProps) {
         if (scrollTimer === null) scrollTimer = window.setInterval(scroll, 50);
       } else stopScroll();
     };
-    const finish = () => {
+    const finish = (event: MouseEvent) => {
       stopScroll();
       // Text the drag selected natively would turn the next press into a text drag, which ends all mouse events.
       if (dragSelectRef.current?.moved) window.getSelection()?.removeAllRanges();
@@ -1168,7 +1168,7 @@ export function SheetShell(props: SheetShellProps) {
       fillDragRef.current = null;
       fillPreviewRef.current = null;
       setFillPreview(null);
-      if (preview && drag) finishFillDragRef.current(preview, drag);
+      if (preview && drag) finishFillDragRef.current(preview, drag, isMacPlatform() ? event.altKey : event.ctrlKey);
     };
     const dropFillDrag = () => {
       stopScroll();
@@ -2424,21 +2424,21 @@ export function SheetShell(props: SheetShellProps) {
     setFillPreview(target);
   }
 
-  function finishFillDrag(area: CellRectangle, drag: { source: CellRectangle; identity: string | null; revision: string | undefined }): void {
+  function finishFillDrag(area: CellRectangle, drag: { source: CellRectangle; identity: string | null; revision: string | undefined }, toggleSeries: boolean): void {
     if (drag.identity !== collectionIdentity || drag.revision !== view?.revision) {
       announceClipboard("The table changed during the drag. Nothing was filled.", true, true);
       return;
     }
-    fillDown(area, true, drag.source);
+    fillDown(area, true, drag.source, toggleSeries);
   }
 
-  function fillDown(area: CellRectangle | null = selectionRectangle, fromFillHandle = false, source?: CellRectangle): void {
+  function fillDown(area: CellRectangle | null = selectionRectangle, fromFillHandle = false, source?: CellRectangle, toggleSeries = false): void {
     if (controlsLocked || rowCommandPendingRef.current || currentness !== "current" || editor || formulaDraftActive || rowDraftActive || anyNotesDraft || hasInvalidReportDraft || modalInteractionOpen) {
       announceClipboard("Finish the current edit or operation before filling cells.", true, true); return;
     }
     if (!table || !view || !witness) { announceClipboard("Filling cells is not available in this view.", true, true); return; }
     try {
-      const plan = fillDownPlan(displayRows, columns, area, Boolean(table.native_table_profile), !gridSettings.sort && !gridSettings.filters?.length, source);
+      const plan = fillDownPlan(displayRows, columns, area, Boolean(table.native_table_profile), !gridSettings.sort && !gridSettings.filters?.length, source, toggleSeries);
       const intent = completionIntent();
       const anchor = boundSelection?.anchor ?? { entity: rowEntity(displayRows[source?.top ?? area!.top]!), field: columns[source?.left ?? area!.left]!.id };
       const endColumn = anchor.field === columns[area!.left]!.id ? area!.right : area!.left;
@@ -7188,7 +7188,7 @@ export function SheetShell(props: SheetShellProps) {
             event.stopPropagation();
             const source = selectionRectangle ?? rectangle(coordinate, coordinate);
             if (source.bottom > source.top) {
-              announceClipboard("Fill from one row. Filling a series isn't available yet. Nothing was filled.", true, true);
+              announceClipboard("Double-click to fill from one row, or drag the handle to extend a series.", true, true);
               return;
             }
             const bottom = adjacentFillBottom(source, columns.length, (row, column) => {
