@@ -1224,7 +1224,7 @@ export function SheetShell(props: SheetShellProps) {
   const importRetryButtonRef = useRef<HTMLButtonElement | null>(null);
   const copyNameInputRef = useRef<HTMLInputElement | null>(null);
   const copyParentMessageAtAttemptRef = useRef<string | null>(message);
-  const downloadTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const downloadTriggerRef = useRef<HTMLElement | null>(null);
   const downloadPendingFocusRef = useRef<HTMLHeadingElement | null>(null);
   const reportCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const onDraftChangeRef = useRef(props.onDraftChange);
@@ -1331,6 +1331,8 @@ export function SheetShell(props: SheetShellProps) {
   const renameAvailable = Boolean(onRenameColumn && canRenameColumns(table, interop?.metadata ?? null));
   const importedXlsx = importOrigin ? importOrigin === "xlsx" || importOrigin === "imported" :
     /\.xlsx$/i.test(importedSourceName ?? "") || (!importedSourceName && !!interop?.metadata);
+  const importedSheetLifecycle = importedXlsx || importOrigin === "csv";
+  const saveCsvAsWorkbook = importOrigin === "csv" && (view?.collections.length ?? 0) > 1;
   const names = useMemo(() => sourceNames(interop?.metadata ?? null, importedSourceName, table), [interop?.metadata, importedSourceName, table]);
   const ledgerColumns = useMemo(() => interop?.ledgerColumns ? bindingCatalogNames(interop.ledgerColumns, interop.metadata, importedSourceName) : null, [interop?.ledgerColumns, interop?.metadata, importedSourceName]);
   // Resolve labels once for every consumer. IDs, keys and canonical projections
@@ -5190,7 +5192,7 @@ export function SheetShell(props: SheetShellProps) {
     window.setTimeout(() => spreadsheetInputRef.current?.focus(), 0);
   }
 
-  async function prepareDownload(format: "csv" | "xlsx" | "ro", trigger: HTMLButtonElement): Promise<void> {
+  async function prepareDownload(format: "csv" | "xlsx" | "ro", trigger: HTMLElement | null): Promise<void> {
     downloadTriggerRef.current = trigger;
     setLocalError(null);
     if (await onPrepareDownload(format)) {
@@ -5271,6 +5273,15 @@ export function SheetShell(props: SheetShellProps) {
       return;
     }
     if (cellDraftActive) { setLocalError("Finish or clear the unfinished changes before saving."); return; }
+    if (saveCsvAsWorkbook) {
+      if (rowDraftActive || anyNotesDraft || hasInvalidReportDraft) {
+        setLocalError(rowDraftActive ? "Add or discard the new row first." : "Finish or clear the unfinished changes before saving.");
+        return;
+      }
+      if (forClose) setCloseOpen(false);
+      await prepareDownload("xlsx", document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      return;
+    }
     const saveName = openedXlsxName ?? boundCopyName;
     if (!saveName) { openCopyDialog(forClose, openedXlsxCopyReason); return; }
     if (!onSave || cellDraftActive || rowDraftActive || anyNotesDraft || hasInvalidReportDraft) {
@@ -6288,7 +6299,7 @@ export function SheetShell(props: SheetShellProps) {
           type="button"
           className="ts-button ts-button--primary"
           onClick={() => void saveWork()}
-          title={openedXlsxName ? `Save changes to “${openedXlsxName}”.` : boundCopyName ? SAVE_BOUND_DESCRIPTION : SAVE_UNBOUND_DESCRIPTION}
+          title={saveCsvAsWorkbook ? "Save all sheets as an XLSX workbook." : openedXlsxName ? `Save changes to “${openedXlsxName}”.` : boundCopyName ? SAVE_BOUND_DESCRIPTION : SAVE_UNBOUND_DESCRIPTION}
           disabled={controlsLocked || saveStatus === "saving" || Boolean(view?.openedFromWorkFile && workFileSaveUnavailableReason)}
           aria-describedby={view?.openedFromWorkFile && workFileSaveUnavailableReason ? saveUnavailableId : controlsLocked ? lockNoteId : undefined}
         >
@@ -7715,17 +7726,17 @@ export function SheetShell(props: SheetShellProps) {
                 }}
                 onDragEnd={() => { tableDragRef.current = null; }}
                 onContextMenu={event => { event.preventDefault(); openTableMenu(collection, event.clientX, event.clientY); }}
-                onDoubleClick={() => { if (onRenameTable && witness && !columnChangesBlocked && (!names.table(collection.id) || importedXlsx)) setRenameTable({ key: collection.key, name, witness }); }}
+                onDoubleClick={() => { if (onRenameTable && witness && !columnChangesBlocked && (!names.table(collection.id) || importedSheetLifecycle)) setRenameTable({ key: collection.key, name, witness }); }}
                 onKeyDown={event => {
                   if (!witness || tableTabChangesBlocked || isComposingEvent(event)) return;
-                  if (event.key === "F2" && onRenameTable && (!names.table(collection.id) || importedXlsx)) { event.preventDefault(); setRenameTable({ key: collection.key, name, witness }); }
+                  if (event.key === "F2" && onRenameTable && (!names.table(collection.id) || importedSheetLifecycle)) { event.preventDefault(); setRenameTable({ key: collection.key, name, witness }); }
                   else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); openTableMenu(collection, rect.left, rect.top); }
                 }}
                 onClick={() => void selectCollection(collection.key)}>{name}</button>;
             })}
             <button type="button" className="ts-tab" aria-label="Add sheet"
-              disabled={!onAddTable || (!!interop?.metadata && !importedXlsx) || columnChangesBlocked || commitPending || modalInteractionOpen}
-              title={interop?.metadata && !importedXlsx ? "Adding sheets to imported work is not available yet." : "Add sheet (Shift+F11)"}
+              disabled={!onAddTable || (!!interop?.metadata && !importedSheetLifecycle) || columnChangesBlocked || commitPending || modalInteractionOpen}
+              title={interop?.metadata && !importedSheetLifecycle ? "Adding sheets to imported work is not available yet." : "Add sheet (Shift+F11)"}
               onClick={() => void addSheet()}>+</button>
             {hasTableMenu ? <button type="button" className="ts-tab" aria-label="Sheet actions" aria-haspopup="menu" title="Sheet actions"
               disabled={tableTabChangesBlocked}
@@ -7798,7 +7809,7 @@ export function SheetShell(props: SheetShellProps) {
   }
 
   async function addSheet(): Promise<void> {
-    if (interop?.metadata && !importedXlsx) {
+    if (interop?.metadata && !importedSheetLifecycle) {
       setLocalError("Adding sheets to imported work is not available yet.");
       return;
     }
@@ -8026,7 +8037,7 @@ export function SheetShell(props: SheetShellProps) {
           items[(index + offset + items.length) % items.length]?.focus();
         }
       }}>
-        <button type="button" role="menuitem" className="ts-cell-menu-item" disabled={!onRenameTable || (!!names.table(tableMenu.id) && !importedXlsx)} title={!onRenameTable ? "Renaming sheets is not available." : names.table(tableMenu.id) && !importedXlsx ? "Renaming imported sheets is not available yet." : undefined} onClick={() => { setTableMenu(null); if (onRenameTable && !columnChangesBlocked) setRenameTable({ key: tableMenu.key, name: tableMenu.name, witness: tableMenu.witness }); }}>Rename sheet…</button>
+        <button type="button" role="menuitem" className="ts-cell-menu-item" disabled={!onRenameTable || (!!names.table(tableMenu.id) && !importedSheetLifecycle)} title={!onRenameTable ? "Renaming sheets is not available." : names.table(tableMenu.id) && !importedSheetLifecycle ? "Renaming imported sheets is not available yet." : undefined} onClick={() => { setTableMenu(null); if (onRenameTable && !columnChangesBlocked) setRenameTable({ key: tableMenu.key, name: tableMenu.name, witness: tableMenu.witness }); }}>Rename sheet…</button>
         {onMoveTable ? ([-1, 1] as const).map(offset => {
           const toIndex = tableMenuIndex + offset;
           return <button key={offset} type="button" role="menuitem" className="ts-cell-menu-item"
@@ -8045,7 +8056,7 @@ export function SheetShell(props: SheetShellProps) {
           }}>Duplicate</button> : null}
         {onDeleteTable ? <button type="button" role="menuitem" className="ts-cell-menu-item" disabled={(view?.collections.length ?? 0) <= 1} title={(view?.collections.length ?? 0) <= 1 ? "Keep at least one sheet in this work." : undefined} onClick={() => { setTableMenu(null); if (!columnChangesBlocked) setDeleteTable({ key: tableMenu.key, name: tableMenu.name, witness: tableMenu.witness }); }}>Delete sheet…</button> : null}
         {(view?.collections.length ?? 0) <= 1 ? <span className="ts-hint">Keep at least one sheet in this work.</span> : null}
-        {names.table(tableMenu.id) && !importedXlsx ? <span className="ts-hint">Renaming imported sheets is not available yet.</span> : null}
+        {names.table(tableMenu.id) && !importedSheetLifecycle ? <span className="ts-hint">Renaming imported sheets is not available yet.</span> : null}
       </div> : null}
       {renameTable && onRenameTable ? <RenameTableDialog onDraftChange={setRenameTableDraftActive} initialName={renameTable.name} composing={() => props.appearancePreference.getSnapshot().composing} onRename={name => onRenameTable(renameTable.witness, renameTable.key, name)} onClose={() => { const key = renameTable.key; setRenameTable(null); setRenameTableDraftActive(false); requestAnimationFrame(() => document.getElementById(tableTabId(key))?.focus()); }} /> : null}
       {shortcutHelp ? <ShortcutHelpDialog mac={isMacPlatform()} desktop={import.meta.env.MODE === "desktop"} onClose={closeShortcutHelp} /> : null}

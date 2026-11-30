@@ -559,6 +559,44 @@ describe("headerless worksheets use the existing grid", () => {
     expect(ui.onWrite).not.toHaveBeenCalled();
   });
 
+  it.each(["button", "shortcut"])("routes multi-sheet CSV Save by %s to workbook consent", async trigger => {
+    const view = makeView();
+    view.collections.push({ ...view.collections[0]!, id: "col-2", key: "sheet_2", display_name: "Sheet 2" });
+    const onPrepareDownload = vi.fn(async () => true);
+    const onDownload = vi.fn(async () => true);
+    const ui = await mount(view, { importOrigin: "csv", boundCopyName: null, dirty: true, onPrepareDownload, onDownload });
+    if (trigger === "button") {
+      const save = Array.from(ui.container.querySelectorAll("button")).find(button => button.textContent === "Save")!;
+      await act(async () => save.click());
+    } else {
+      await ui.key("s", { ctrlKey: true });
+    }
+    expect(onPrepareDownload).toHaveBeenCalledExactlyOnceWith("xlsx");
+    expect(ui.onSave).not.toHaveBeenCalled();
+    const consent = ui.container.querySelector('[role="dialog"][aria-label="Confirm download"]')!;
+    const cancel = Array.from(consent.querySelectorAll("button")).find(button => button.textContent === "Cancel")!;
+    await act(async () => cancel.click());
+    expect(onDownload).not.toHaveBeenCalled();
+    expect(ui.container.querySelector('[role="dialog"][aria-label="Confirm download"]')).toBeNull();
+    expect(ui.container.querySelector('[data-testid="save-status"]')?.textContent).not.toBe("Saved on this device");
+  });
+
+  it.each([["csv", 1], ["xlsx", 2]] as const)("preserves Save behavior for %s with %i sheet(s)", async (importOrigin, count) => {
+    const view = makeView();
+    if (count === 2) view.collections.push({ ...view.collections[0]!, id: "col-2", key: "sheet_2", display_name: "Sheet 2" });
+    const onPrepareDownload = vi.fn(async () => true);
+    const openedXlsxName = importOrigin === "xlsx" ? "book.xlsx" : null;
+    const ui = await mount(view, { importOrigin, openedXlsxName, boundCopyName: null, onPrepareDownload });
+    await ui.key("s", { ctrlKey: true });
+    expect(onPrepareDownload).not.toHaveBeenCalled();
+    if (openedXlsxName) {
+      expect(ui.onSave).toHaveBeenCalledOnce();
+    } else {
+      expect(ui.container.querySelector('[role="dialog"][aria-label="Save a copy"]')).not.toBeNull();
+      expect(ui.onSave).not.toHaveBeenCalled();
+    }
+  });
+
   it("opens Save a copy with the reason when the desktop Trash is unavailable", async () => {
     const copyReason = "The Trash is unavailable. The original XLSX is unchanged.";
     const onSave = vi.fn(async () => ({ copyReason }));
