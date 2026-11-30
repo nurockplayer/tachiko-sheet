@@ -5,9 +5,14 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { writeOsClipboard } from "./paste-races.mjs";
 
-const pasteSpecialDetector = `() => [...document.querySelectorAll('[role="menu"][aria-label="Cell actions"]')].some(menu => {
-  const items = [...menu.querySelectorAll('[role="menuitem"]')].map(item => item.textContent.trim());
-  return items.length === 2 && items[0] === "Paste" && items[1] === "Paste values";
+const pasteSpecialDetector = `() => [...document.querySelectorAll('[role="menu"][aria-label="Paste Special"]')].some(menu => {
+  const items = [...menu.querySelectorAll('[role="menuitem"]')].map(item => [
+    item.querySelector('.ts-cell-menu-label')?.textContent.trim(),
+    item.getAttribute('aria-keyshortcuts')
+  ]);
+  return items.length === 3 && items[0][0] === "Paste values" && items[0][1] === "V" &&
+    items[1][0] === "Transpose values" && items[1][1] === "E" &&
+    items[2][0] === "Paste" && items[2][1] === "F";
 })`;
 
 // A paste of this value anywhere in the grid would be unmistakable.
@@ -34,7 +39,7 @@ export async function windowsAltGr({ evaluate, appPid }) {
   `);
   assert.equal(control, true, "the AltGr closed-menu check must reject the Ctrl+Alt+V control");
   assert.throws(() => assert.equal(control, false), assert.AssertionError);
-  console.log("PASS: Paste Special detector rejects open Ctrl+Alt+V control (Cell actions: Paste, Paste values)");
+  console.log("PASS: Paste Special detector rejects open Ctrl+Alt+V control (Paste values V, Transpose values E, Paste F)");
   const helper = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-File",
     fileURLToPath(new URL("../../scripts/installer-smoke/altgr.ps1", import.meta.url)),
     "-AppPid", String(appPid)], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true, timeout: 60_000 });
