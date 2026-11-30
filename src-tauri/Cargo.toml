@@ -1,6 +1,6 @@
 [package]
 name = "tachiko-sheet-desktop"
-version = "0.1.0"
+version = "1.0.0"
 description = "Tachiko Sheet desktop host"
 edition = "2024"
 rust-version = "1.85"

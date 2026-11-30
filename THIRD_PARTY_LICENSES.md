@@ -22,7 +22,7 @@ Regenerate with `node scripts/generate-third-party-licenses.mjs`.
 | `tachiko-formula-engine` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 246e4d587d417ffed742d7563c1acb5b2fff0cd8 |
 | `tachiko-merge-engine` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 246e4d587d417ffed742d7563c1acb5b2fff0cd8 |
 | `tachiko-semantic-core` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 246e4d587d417ffed742d7563c1acb5b2fff0cd8 |
-| `tachiko-sheet-desktop` | `0.1.0` | MIT OR Apache-2.0 | This repository (src-tauri) |
+| `tachiko-sheet-desktop` | `1.0.0` | MIT OR Apache-2.0 | This repository (src-tauri) |
 | `tachiko-storage` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 246e4d587d417ffed742d7563c1acb5b2fff0cd8 |
 | `tachiko-workspace-engine` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 246e4d587d417ffed742d7563c1acb5b2fff0cd8 |
 
@@ -699,8 +699,8 @@ Each vendored or on-disk file maps to the exact text identified by its SHA-256 h
 | `tachiko-merge-engine 1.0.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
 | `tachiko-semantic-core 1.0.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
 | `tachiko-semantic-core 1.0.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
-| `tachiko-sheet-desktop 0.1.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
-| `tachiko-sheet-desktop 0.1.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
+| `tachiko-sheet-desktop 1.0.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
+| `tachiko-sheet-desktop 1.0.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
 | `tachiko-storage 1.0.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
 | `tachiko-storage 1.0.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
 | `tachiko-workspace-engine 1.0.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
@@ -8507,7 +8507,7 @@ Used by:
 - `tachiko-formula-engine 1.0.0 — public/core-kit/notices/LICENSE-MIT`
 - `tachiko-merge-engine 1.0.0 — public/core-kit/notices/LICENSE-MIT`
 - `tachiko-semantic-core 1.0.0 — public/core-kit/notices/LICENSE-MIT`
-- `tachiko-sheet-desktop 0.1.0 — public/core-kit/notices/LICENSE-MIT`
+- `tachiko-sheet-desktop 1.0.0 — public/core-kit/notices/LICENSE-MIT`
 - `tachiko-storage 1.0.0 — public/core-kit/notices/LICENSE-MIT`
 - `tachiko-workspace-engine 1.0.0 — public/core-kit/notices/LICENSE-MIT`
 
@@ -12273,7 +12273,7 @@ Used by:
 - `tachiko-formula-engine 1.0.0 — public/core-kit/notices/LICENSE-APACHE`
 - `tachiko-merge-engine 1.0.0 — public/core-kit/notices/LICENSE-APACHE`
 - `tachiko-semantic-core 1.0.0 — public/core-kit/notices/LICENSE-APACHE`
-- `tachiko-sheet-desktop 0.1.0 — public/core-kit/notices/LICENSE-APACHE`
+- `tachiko-sheet-desktop 1.0.0 — public/core-kit/notices/LICENSE-APACHE`
 - `tachiko-storage 1.0.0 — public/core-kit/notices/LICENSE-APACHE`
 - `tachiko-workspace-engine 1.0.0 — public/core-kit/notices/LICENSE-APACHE`
 
