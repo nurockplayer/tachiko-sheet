@@ -180,7 +180,7 @@ export function formatNumberFor(value: number, format: NumberFormat | undefined)
  * value is unchanged; stored values seed the cell editor exactly.
  */
 export function formatNumber(value: number): string {
-  if (!Number.isFinite(value)) return String(value);
+  if (!Number.isFinite(value) || (Number.isInteger(value) && Math.abs(value) < 1e15)) return String(value);
   // Rounding near the float limit can overflow; then show the exact value.
   const rounded = Number(value.toPrecision(15));
   return String(Number.isFinite(rounded) ? rounded : value);

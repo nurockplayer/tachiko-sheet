@@ -4319,7 +4319,7 @@ export function SheetShell(props: SheetShellProps) {
       setA1Note(a1NoteText(notes));
       setEditor(null);
       setLocalError(null);
-      if (completionMayUpdateUi(intent)) withAppFocus(() => focusCell(editor.entity, editor.field));
+      if (worksheet && completionMayUpdateUi(intent)) withAppFocus(() => focusCell(editor.entity, editor.field));
       return true;
     }
     let edit: Parameters<SheetShellProps["onCommit"]>[2];
@@ -4347,9 +4347,9 @@ export function SheetShell(props: SheetShellProps) {
       setEditor(null);
       setLocalError(null);
       if (editor.value === "" && table?.native_table_profile) announceClipboard("Cleared 1 cell. Save to keep these changes.", false, true);
-      // The publication may settle after the user has already chosen another
-      // cell or control; never pull focus back from that newer choice.
-      if (completionMayUpdateUi(intent)) withAppFocus(() => focusCell(editor.entity, editor.field));
+      // The key handler focuses the destination. Only worksheets defer that
+      // move until the next frame, after their geometry has been installed.
+      if (worksheet && completionMayUpdateUi(intent)) withAppFocus(() => focusCell(editor.entity, editor.field));
     }
     return accepted;
   }
