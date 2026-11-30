@@ -62,9 +62,9 @@ export function fieldDisplay(field: FieldProjection | null | undefined, required
 const BLANK_DISPLAY: FieldDisplay = { text: "", tone: "muted", title: "Blank", description: "Blank" };
 
 /** Sparse table fields are joined by ID; only producer presence metadata marks a blank. */
-export function cellDisplay(row: TableRow, column: TableColumn): FieldDisplay {
+export function cellDisplay(row: TableRow, column: TableColumn, field?: FieldProjection | null): FieldDisplay {
   if (row.blank_fields?.includes(column.id)) return BLANK_DISPLAY;
-  return fieldDisplay(fieldForColumn(row, column.id), column.required, column.number_format);
+  return fieldDisplay(field === undefined ? fieldForColumn(row, column.id) : field, column.required, column.number_format);
 }
 
 /** Copy authoritative values, independently of display markers, tooltips or warnings. */
@@ -180,7 +180,7 @@ export function formatNumberFor(value: number, format: NumberFormat | undefined)
  * value is unchanged; stored values seed the cell editor exactly.
  */
 export function formatNumber(value: number): string {
-  if (!Number.isFinite(value)) return String(value);
+  if (!Number.isFinite(value) || (Number.isInteger(value) && Math.abs(value) < 1e15)) return String(value);
   // Rounding near the float limit can overflow; then show the exact value.
   const rounded = Number(value.toPrecision(15));
   return String(Number.isFinite(rounded) ? rounded : value);

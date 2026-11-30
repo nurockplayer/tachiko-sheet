@@ -68,6 +68,8 @@ export interface WorkbookView {
   table: TableProjection;
 }
 export interface ViewWitness { occurrence: string; revision: string }
+/** Presents the first rows while the full opening projection is assembled. */
+export type PresentOpeningWindow = (view: WorkbookView, totalRows: number) => Promise<void>;
 export type CellStyleRows = { row: number; rowCount: number } | { entities: string[] };
 
 /** Entity identity of one projected row: the FieldTarget identity the grid and test markers use. */
@@ -156,15 +158,15 @@ export interface SheetRuntime {
   queryGroupTotals(witness: ViewWitness, collection: string, dimensions: GroupDimension[], measures: string[], scope: GroupScope): Promise<GroupTotalsOutcome | null>;
   /** Work's read-only Excel A1 translation; null when the kit lacks it or the revision moved. */
   translateA1Formula(witness: ViewWitness, input: A1TranslationRequest): Promise<A1TranslationOutcome | null>;
-  openFiles(files: FileList): Promise<WorkbookView>;
-  openCanonical(files: readonly CanonicalProjectFile[], importedMetadata?: InteropMetadata): Promise<WorkbookView>;
+  openFiles(files: FileList, presentOpeningWindow?: PresentOpeningWindow): Promise<WorkbookView>;
+  openCanonical(files: readonly CanonicalProjectFile[], importedMetadata?: InteropMetadata, presentOpeningWindow?: PresentOpeningWindow): Promise<WorkbookView>;
   /**
    * Opens an unparsed core-produced format-2 export. When it descends from an
    * imported source, the public kit first validates the retained producer
    * metadata; no client codec is involved.
    */
-  openOpaque(bytes: ArrayBuffer, importedMetadata?: InteropMetadata): Promise<WorkbookView>;
-  openWorkFile(bytes: ArrayBuffer, importedMetadata?: InteropMetadata): Promise<WorkbookView>;
+  openOpaque(bytes: ArrayBuffer, importedMetadata?: InteropMetadata, presentOpeningWindow?: PresentOpeningWindow): Promise<WorkbookView>;
+  openWorkFile(bytes: ArrayBuffer, importedMetadata?: InteropMetadata, presentOpeningWindow?: PresentOpeningWindow): Promise<WorkbookView>;
   exportWorkFile(witness: ViewWitness, metadata?: InteropMetadata): Promise<OpaqueProjectExport>;
   read(): Promise<WorkbookView>;
   selectCollection(witness: ViewWitness, collection: string): Promise<WorkbookView>;
@@ -399,6 +401,7 @@ export interface SheetShellProps {
   appearancePreference: AppearancePreferenceController;
   requestByteLimit: number;
   view: WorkbookView | null;
+  openingWindowRows?: number;
   capacity?: { rows: number; maximum: number } | null;
   busy: boolean;
   dirty: boolean;

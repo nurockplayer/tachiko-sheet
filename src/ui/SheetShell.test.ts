@@ -723,7 +723,7 @@ describe("keyboard history queue", () => {
     } finally { vi.restoreAllMocks(); }
   });
 
-  it("uses the current zoom when ResizeObserver updates a windowed grid", async () => {
+  it("uses the full row count and current zoom when ResizeObserver updates a windowed grid", async () => {
     const observers = new Map<ResizeObserver, { callback: ResizeObserverCallback; elements: Set<Element> }>();
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.push(callback); return frames.length; });
@@ -745,11 +745,18 @@ describe("keyboard history queue", () => {
         return { id: entity, key: entity, fields: [projected(entity, "c-title", { kind: "text", value: `Row ${i}` })] };
       });
       vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return this.matches("tr.ts-row") ? 28 : this.matches("thead") ? 31 : 0; });
-      const ui = await mount({ view });
+      const opening = { ...view, table: { ...view.table, rows: view.table.rows.slice(0, 32) } };
+      const ui = await mount({ view: opening, openingWindowRows: view.table.rows.length });
       await flush();
+      await ui.update({ view, openingWindowRows: undefined });
       const grid = ui.container.querySelector<HTMLElement>(".ts-grid-scroll")!;
       Object.defineProperty(grid, "clientHeight", { value: 400, configurable: true });
       grid.scrollTop = 2800;
+      await act(async () => {
+        for (const [observer, entry] of observers) if (entry.elements.has(grid)) entry.callback([], observer);
+      });
+      await flush();
+      expect(ui.container.querySelector('tr[aria-rowindex="102"]')).not.toBeNull();
       await act(async () => {
         for (let i = 0; i < 10; i++) ui.container.querySelector<HTMLButtonElement>('[aria-label="Zoom in grid"]')!.click();
       });
@@ -869,7 +876,7 @@ describe("keyboard history queue", () => {
       const anchor = cell(0, "c-impact");
       await act(async () => anchor.click());
       expect(document.activeElement).toBe(anchor);
-      const initiallyMounted = cell(10, "c-title");
+      const initiallyMounted = cell(5, "c-title");
       expect(initiallyMounted).not.toBeNull();
       await act(async () => {
         scroller.scrollTop = 398 * 32;
@@ -2234,7 +2241,7 @@ describe("SheetShell static rendering", () => {
     const markup = render({ view });
     expect(markup).toContain('<div class="ts-grid-extent" style="min-height:269024px"><table');
     expect(markup).toContain('aria-rowcount="8407"');
-    expect((markup.match(/class="ts-row(?: ts-row--selected)?"/g) ?? []).length).toBe(80);
+    expect((markup.match(/class="ts-row(?: ts-row--selected)?"/g) ?? []).length).toBe(32);
     const small = render({ view: makeView() });
     expect(small).not.toContain('class="ts-grid-extent"');
     expect(small).toContain('<div class="ts-grid-scroll"><table');
