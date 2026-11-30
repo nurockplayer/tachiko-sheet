@@ -19,8 +19,8 @@ const fixtureText = j4CanaryText;
 const fixture = Object.entries(fixtureText).sort(([a], [b]) => a.localeCompare(b)).map(([path, body]) => ({path, bytes: text(body)}));
 const fixtureSha256 = createHash('sha256').update(JSON.stringify(Object.entries(fixtureText).sort())).digest('hex');
 const expectedFixtureSha256 = 'd8ab17b0bc84f89fbc996beb730f0842ec2bf848d1ab4afd315cc34fa1195d2b';
-const expectedCoreSourceCommit = 'ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe';
-const expectedCoreManifestSha256 = '4584a7bf788131e5545ab58633dfe64da2641910cd71e8351265999cac5d56b8';
+const expectedCoreSourceCommit = '246e4d587d417ffed742d7563c1acb5b2fff0cd8';
+const expectedCoreManifestSha256 = 'cb12fca82abfd625b5c739860396184c960f5af0a4aeb9f6f7c45d58998f948e';
 const expectedPersistedDefinition = [{
   id: definitionId,
   orders: {schema: salesSchema, lookup_key_field: fields.salesCode, quantity_field: fields.quantity},

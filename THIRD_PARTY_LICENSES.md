@@ -17,14 +17,14 @@ Regenerate with `node scripts/generate-third-party-licenses.mjs`.
 
 | Package | Version | Declared license | Source |
 | --- | --- | --- | --- |
-| `tachiko-designer-runtime` | `0.1.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe |
-| `tachiko-diff-engine` | `0.1.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe |
-| `tachiko-formula-engine` | `0.1.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe |
-| `tachiko-merge-engine` | `0.1.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe |
-| `tachiko-semantic-core` | `0.1.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe |
+| `tachiko-designer-runtime` | `0.1.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 246e4d587d417ffed742d7563c1acb5b2fff0cd8 |
+| `tachiko-diff-engine` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 246e4d587d417ffed742d7563c1acb5b2fff0cd8 |
+| `tachiko-formula-engine` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 246e4d587d417ffed742d7563c1acb5b2fff0cd8 |
+| `tachiko-merge-engine` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 246e4d587d417ffed742d7563c1acb5b2fff0cd8 |
+| `tachiko-semantic-core` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 246e4d587d417ffed742d7563c1acb5b2fff0cd8 |
 | `tachiko-sheet-desktop` | `0.1.0` | MIT OR Apache-2.0 | This repository (src-tauri) |
-| `tachiko-storage` | `0.1.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe |
-| `tachiko-workspace-engine` | `0.1.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe |
+| `tachiko-storage` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 246e4d587d417ffed742d7563c1acb5b2fff0cd8 |
+| `tachiko-workspace-engine` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 246e4d587d417ffed742d7563c1acb5b2fff0cd8 |
 
 Their license texts are the MIT and Apache-2.0 files carried with the kit notices.
 
@@ -893,20 +893,20 @@ Each vendored or on-disk file maps to the exact text identified by its SHA-256 h
 | `synstructure 0.14.0` | `LICENSE` | `219920e865eee70b7dcfc948a86b099e7f4fe2de01bcca2ca9a20c0a033f2b59` |
 | `tachiko-designer-runtime 0.1.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
 | `tachiko-designer-runtime 0.1.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
-| `tachiko-diff-engine 0.1.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
-| `tachiko-diff-engine 0.1.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
-| `tachiko-formula-engine 0.1.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
-| `tachiko-formula-engine 0.1.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
-| `tachiko-merge-engine 0.1.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
-| `tachiko-merge-engine 0.1.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
-| `tachiko-semantic-core 0.1.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
-| `tachiko-semantic-core 0.1.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
+| `tachiko-diff-engine 1.0.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
+| `tachiko-diff-engine 1.0.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
+| `tachiko-formula-engine 1.0.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
+| `tachiko-formula-engine 1.0.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
+| `tachiko-merge-engine 1.0.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
+| `tachiko-merge-engine 1.0.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
+| `tachiko-semantic-core 1.0.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
+| `tachiko-semantic-core 1.0.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
 | `tachiko-sheet-desktop 0.1.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
 | `tachiko-sheet-desktop 0.1.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
-| `tachiko-storage 0.1.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
-| `tachiko-storage 0.1.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
-| `tachiko-workspace-engine 0.1.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
-| `tachiko-workspace-engine 0.1.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
+| `tachiko-storage 1.0.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
+| `tachiko-storage 1.0.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
+| `tachiko-workspace-engine 1.0.0` | `public/core-kit/notices/LICENSE-APACHE` | `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4` |
+| `tachiko-workspace-engine 1.0.0` | `public/core-kit/notices/LICENSE-MIT` | `8fbbe1bd4ec8eed2985f3e9d225124af632ea6a911b95b9700d3ac44c87c062d` |
 | `tao 0.37.1` | `LICENSE` | `6dc0e068dcf3a5bc8e054205b85b7720e1d49265bbc64bf515d2cf79197df69a` |
 | `tao 0.37.1` | `LICENSE.spdx` | `02b6448337b757772d90e5f31caaa0f9e6afaad2221c01771d0a3deaa4d4196c` |
 | `tauri 2.12.0` | `LICENSE-APACHE-2.0` | `0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594` |
@@ -10329,13 +10329,13 @@ SOFTWARE.
 Used by:
 
 - `tachiko-designer-runtime 0.1.0 — public/core-kit/notices/LICENSE-MIT`
-- `tachiko-diff-engine 0.1.0 — public/core-kit/notices/LICENSE-MIT`
-- `tachiko-formula-engine 0.1.0 — public/core-kit/notices/LICENSE-MIT`
-- `tachiko-merge-engine 0.1.0 — public/core-kit/notices/LICENSE-MIT`
-- `tachiko-semantic-core 0.1.0 — public/core-kit/notices/LICENSE-MIT`
+- `tachiko-diff-engine 1.0.0 — public/core-kit/notices/LICENSE-MIT`
+- `tachiko-formula-engine 1.0.0 — public/core-kit/notices/LICENSE-MIT`
+- `tachiko-merge-engine 1.0.0 — public/core-kit/notices/LICENSE-MIT`
+- `tachiko-semantic-core 1.0.0 — public/core-kit/notices/LICENSE-MIT`
 - `tachiko-sheet-desktop 0.1.0 — public/core-kit/notices/LICENSE-MIT`
-- `tachiko-storage 0.1.0 — public/core-kit/notices/LICENSE-MIT`
-- `tachiko-workspace-engine 0.1.0 — public/core-kit/notices/LICENSE-MIT`
+- `tachiko-storage 1.0.0 — public/core-kit/notices/LICENSE-MIT`
+- `tachiko-workspace-engine 1.0.0 — public/core-kit/notices/LICENSE-MIT`
 
 ````text
 MIT License
@@ -14505,13 +14505,13 @@ Used by:
 - `serialize-to-javascript 0.1.2 — LICENSE-APACHE`
 - `serialize-to-javascript-impl 0.1.2 — LICENSE-APACHE`
 - `tachiko-designer-runtime 0.1.0 — public/core-kit/notices/LICENSE-APACHE`
-- `tachiko-diff-engine 0.1.0 — public/core-kit/notices/LICENSE-APACHE`
-- `tachiko-formula-engine 0.1.0 — public/core-kit/notices/LICENSE-APACHE`
-- `tachiko-merge-engine 0.1.0 — public/core-kit/notices/LICENSE-APACHE`
-- `tachiko-semantic-core 0.1.0 — public/core-kit/notices/LICENSE-APACHE`
+- `tachiko-diff-engine 1.0.0 — public/core-kit/notices/LICENSE-APACHE`
+- `tachiko-formula-engine 1.0.0 — public/core-kit/notices/LICENSE-APACHE`
+- `tachiko-merge-engine 1.0.0 — public/core-kit/notices/LICENSE-APACHE`
+- `tachiko-semantic-core 1.0.0 — public/core-kit/notices/LICENSE-APACHE`
 - `tachiko-sheet-desktop 0.1.0 — public/core-kit/notices/LICENSE-APACHE`
-- `tachiko-storage 0.1.0 — public/core-kit/notices/LICENSE-APACHE`
-- `tachiko-workspace-engine 0.1.0 — public/core-kit/notices/LICENSE-APACHE`
+- `tachiko-storage 1.0.0 — public/core-kit/notices/LICENSE-APACHE`
+- `tachiko-workspace-engine 1.0.0 — public/core-kit/notices/LICENSE-APACHE`
 
 ````text
                                  Apache License
