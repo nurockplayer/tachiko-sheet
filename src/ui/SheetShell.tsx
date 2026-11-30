@@ -49,7 +49,7 @@ import type {
 } from "../contracts.js";
 import type { InterfaceProfileV1 } from "../application/interface-profile-contract.js";
 import { LOCAL_RUNTIME_RELOAD_REQUIRED_MESSAGE, reportPresentationTextLimitViolation, savedCopiesAreVisible } from "../contracts.js";
-import { EDIT_CELLS_MAX, cutBlockRefusal, cutValueEdits, ClipboardRefusal, decodeTsv, encodeTsv, NATIVE_INSERTION_LIMIT_MESSAGE, pasteRefusal, rectangle, routePaste, stepAddress, type CellAddress, type CellRectangle } from "./clipboard.js";
+import { EDIT_CELLS_MAX, cutBlockRefusal, cutValueEdits, ClipboardRefusal, decodeTsv, encodeTsv, NATIVE_INSERTION_LIMIT_MESSAGE, pasteRefusal, rectangle, routePaste, stepAddress, transposeClipboardRows, type CellAddress, type CellRectangle } from "./clipboard.js";
 import { SelectionStatisticsBar } from "./SelectionStatisticsBar.js";
 import { selectionStatisticsRange, selectionStatisticsTargets } from "./selection-statistics.js";
 import type { SelectionStatisticsProjection, SelectionStatisticsRange } from "../../public/core-kit/runtime/protocol.js";
@@ -214,6 +214,8 @@ export function cellEditorListAttributes(suggestionCount: number, allowedCount: 
     ? { role: "combobox", "aria-autocomplete": "list", "aria-expanded": open }
     : {};
 }
+
+type ClipboardPasteMode = "paste" | "values" | "transpose" | "formulas";
 
 interface GridPosition {
   entity: string;
@@ -2051,7 +2053,7 @@ export function SheetShell(props: SheetShellProps) {
     pasteText(position, event.clipboardData.getData("text/plain"));
   }
 
-  function pasteText(position: GridPosition, text: string, valuesOnly = false): void {
+  function pasteText(position: GridPosition, text: string, mode: ClipboardPasteMode = "paste"): void {
     if (!view || !witness || !table) return;
     const pasteSource = boundCopiedArea ? copiedArea : null;
     const draft = position.entity === DRAFT_ROW;
@@ -2062,6 +2064,10 @@ export function SheetShell(props: SheetShellProps) {
     const pasteBlocked = controlsLocked || rowCommandPendingRef.current || currentness !== "current" || cellDraftActive || formulaDraftActive || anyNotesDraft || hasInvalidReportDraft || rowDraft?.needsReview === true || modalInteractionOpen;
     const cutSource = pasteSource?.cut?.text.replaceAll("\r\n", "\n") === text.replaceAll("\r\n", "\n") ? pasteSource : null;
     if (cutSource?.cut) {
+      if (mode === "transpose" || mode === "formulas") {
+        announceClipboard("Copy the source cells before using this Paste Special option. Nothing was pasted.", true, true);
+        return;
+      }
       const cut = cutSource.cut;
       if (pasteBlocked || rowDraftActive) { announceClipboard("Finish the current edit or operation before pasting.", true); return; }
       const to = draft || unallocated ? null : allocatedMoveTargets({
@@ -2069,7 +2075,7 @@ export function SheetShell(props: SheetShellProps) {
         bottom: start.row + cut.entities.length - 1, right: start.column + cut.fields.length - 1,
       });
       let values: CellEdit["input"][] | undefined;
-      if (valuesOnly) {
+      if (mode === "values") {
         values = [];
         for (const entity of cut.entities) {
           const row = displayRows[rowIndexByEntity.get(entity)!]!;
@@ -2152,7 +2158,10 @@ export function SheetShell(props: SheetShellProps) {
       return;
     } else if (pasteSource?.cut) setCopiedArea(null);
     let decoded: string[][];
-    try { decoded = decodeTsv(text); }
+    try {
+      decoded = decodeTsv(text);
+      if (mode === "transpose") decoded = transposeClipboardRows(decoded);
+    }
     catch (error) { announceClipboard(error instanceof ClipboardRefusal ? error.message : explain(error, "The clipboard could not be read. Nothing was pasted."), true); return; }
     const pastedPosition = draft || unallocated ? position : { entity: rowEntity(displayRows[start.row]!), field: columns[start.column]!.id };
     const pasteColumns = worksheet ? columns.filter(column => !column.id.startsWith("worksheet-column:")) : columns;
@@ -2166,7 +2175,7 @@ export function SheetShell(props: SheetShellProps) {
       return;
     }
     const copied = copiedFormulaRef.current;
-    if (!valuesOnly && !draft && (unallocated || onCopyFormula) && copied && copied.identity === collectionIdentity && Boolean(table.native_table_profile)
+    if ((mode === "paste" || mode === "formulas") && !draft && (unallocated || onCopyFormula) && copied && copied.identity === collectionIdentity && Boolean(table.native_table_profile)
       && decoded.length === 1 && decoded[0]?.length === 1 && decoded[0][0] === copied.text) {
       if (pasteBlocked) { announceClipboard("Finish the current edit or operation before pasting.", true); return; }
       if (rowDraftActive) { announceClipboard("Add or discard the new row first.", true); return; }
@@ -2186,8 +2195,13 @@ export function SheetShell(props: SheetShellProps) {
         }
       } catch (error) {
         if (error instanceof FormulaPasteRefusal) { announceClipboard(error.message, true, true); return; }
+        if (mode === "formulas") throw error;
         // The plan is pure; anything else falls back to the ordinary value paste.
       }
+    }
+    if (mode === "formulas") {
+      announceClipboard("No copied formula is available for this destination. Copy a formula cell and paste into its column in the same table. Nothing was pasted.", true, true);
+      return;
     }
     const singleUnallocatedRow = unallocated && decoded.length === 1;
     const viewRefusal = draft || singleUnallocatedRow ? null : rowViewPasteRefusal(gridSettings, start.row, decoded.length, pasteRowCount);
@@ -2281,7 +2295,7 @@ export function SheetShell(props: SheetShellProps) {
       }
       announceClipboard(result.kind === "confirmed" ? `${draft ? "Added" : "Updated"} ${route.rows.length} row${route.rows.length === 1 ? "" : "s"}. Save to keep these changes.`
         : result.kind === "refused" ? pasteRefusal(result.message, result.fieldType, result.refusalCode)
-        : "The paste outcome needs review. Refresh to check it; the paste has not been retried.", result.kind !== "confirmed", edits.some(edit => edit.input.kind === "clear"));
+        : "The paste outcome needs review. Refresh to check it; the paste has not been retried.", result.kind !== "confirmed", mode === "transpose" || edits.some(edit => edit.input.kind === "clear"));
     }, () => {
       if (liveOccurrenceRef.current === intent.occurrence && clipboardIdentityRef.current === collectionIdentity) announceClipboard("The paste could not be confirmed. Refresh to check it before pasting again.", true);
     }).finally(() => { rowCommandPendingRef.current = false; setCommitPending(false); });
@@ -2591,7 +2605,7 @@ export function SheetShell(props: SheetShellProps) {
   }
 
   /** A paste with no paste event to read from: the menu, Paste Special and Ctrl+Shift+V. */
-  async function pasteFromClipboard(position: GridPosition, valuesOnly = false): Promise<void> {
+  async function pasteFromClipboard(position: GridPosition, mode: ClipboardPasteMode = "paste"): Promise<void> {
     const mac = isMacPlatform();
     const target = pasteTargetRef.current;
     // The focused cell, or the off-screen one that closing the menu is bringing back.
@@ -2602,8 +2616,8 @@ export function SheetShell(props: SheetShellProps) {
     const focusAtRead = focusedCell();
     let text: string;
     try { text = await navigator.clipboard.readText(); } catch {
-      // Ctrl+V would paste a copied formula, so it can't stand in for Paste values.
-      announceClipboard(valuesOnly ? "The clipboard can't be read here, so Paste values isn't available. Nothing was pasted." : `The clipboard can't be read here. Press ${mac ? "⌘V" : "Ctrl+V"} to paste.`, true);
+      const action = mode === "values" ? "Paste values" : mode === "transpose" ? "Transpose values" : "Paste formulas";
+      announceClipboard(mode === "paste" ? `The clipboard can't be read here. Press ${mac ? "⌘V" : "Ctrl+V"} to paste.` : `The clipboard can't be read here, so ${action} isn't available. Nothing was pasted.`, true);
       return;
     }
     // The read can take a while. Paste only where it was asked for, on the latest render's draft and busy checks.
@@ -2612,14 +2626,15 @@ export function SheetShell(props: SheetShellProps) {
       announceClipboard("The table or selection changed while reading the clipboard. Nothing was pasted.", true);
       return;
     }
-    pasteTextRef.current(position, text, valuesOnly);
+    pasteTextRef.current(position, text, mode);
   }
 
   function pasteSpecialItems(position: GridPosition): CellMenuItem[] {
-    const run = (valuesOnly: boolean) => () => { closeCellMenu(); void pasteFromClipboard(position, valuesOnly); };
+    const run = (mode: ClipboardPasteMode) => () => { closeCellMenu(); void pasteFromClipboard(position, mode); };
     return [
-      { label: "Paste", disabled: controlsLocked, run: run(false) },
-      { label: "Paste values", disabled: controlsLocked, run: run(true) },
+      { label: "Paste values", mnemonic: "V", disabled: controlsLocked, run: run("values") },
+      { label: "Transpose values", mnemonic: "E", disabled: controlsLocked, run: run("transpose") },
+      { label: "Paste", mnemonic: "F", disabled: controlsLocked, run: run("formulas") },
     ];
   }
 
@@ -2647,7 +2662,8 @@ export function SheetShell(props: SheetShellProps) {
       { label: "Cut", shortcut: menuShortcut("X", mac), disabled: blocked, run: command(() => { document.execCommand("cut"); }) },
       { label: "Copy", shortcut: menuShortcut("C", mac), run: command(() => { document.execCommand("copy"); }) },
       { label: "Paste", shortcut: menuShortcut("V", mac), disabled: blocked, run: command(() => { void pasteFromClipboard(position); }) },
-      { label: "Paste values", shortcut: mac ? "⇧⌘V" : "Ctrl+Shift+V", disabled: blocked, run: command(() => { void pasteFromClipboard(position, true); }) },
+      { label: "Paste values", shortcut: mac ? "⇧⌘V" : "Ctrl+Shift+V", disabled: blocked, run: command(() => { void pasteFromClipboard(position, "values"); }) },
+      { label: "Paste Special…", shortcut: mac ? "⌃⌘V" : "Ctrl+Alt+V", disabled: blocked, run: () => setCellMenu(current => current && { ...current, pasteSpecial: true }) },
       "separator",
       { label: "Clear contents", shortcut: "Delete", disabled: blocked, run: command(() => clearGrid(position)) },
       { label: "Fill down", shortcut: menuShortcut("D", mac), disabled: blocked || rows < 2, run: command(() => fillDown()) },
@@ -4606,7 +4622,7 @@ export function SheetShell(props: SheetShellProps) {
       }
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey) {
         event.preventDefault();
-        void pasteFromClipboard(position, true);
+        void pasteFromClipboard(position, "values");
         return;
       }
     }
@@ -6651,7 +6667,7 @@ export function SheetShell(props: SheetShellProps) {
                 ? <div className="ts-grid-extent" style={{ minHeight: gridWindowScrollHeight(gridRowCount, gridRowHeight, gridHeaderHeight, gridFooterHeight) * gridScale }}>{gridTable}</div>
                 : gridTable}
             </div>
-        {cellMenu ? <CellContextMenu x={cellMenu.x} y={cellMenu.y} items={cellMenu.column && cellMenu.trigger ? columnMenuItems(cellMenu.column, cellMenu.trigger) : cellMenu.pasteSpecial ? pasteSpecialItems(cellMenu.position) : !cellMenu.position.field ? visibilityMenuItems("row", cellMenu.position) : cellMenuItems(cellMenu.position)} label={cellMenu.column ? "Column actions" : undefined} onClose={closeCellMenu} /> : null}
+        {cellMenu ? <CellContextMenu key={cellMenu.pasteSpecial ? "paste-special" : "context"} x={cellMenu.x} y={cellMenu.y} items={cellMenu.column && cellMenu.trigger ? columnMenuItems(cellMenu.column, cellMenu.trigger) : cellMenu.pasteSpecial ? pasteSpecialItems(cellMenu.position) : !cellMenu.position.field ? visibilityMenuItems("row", cellMenu.position) : cellMenuItems(cellMenu.position)} label={cellMenu.pasteSpecial ? "Paste Special" : cellMenu.column ? "Column actions" : undefined} onClose={closeCellMenu} /> : null}
         <p className="ts-hint ts-column-status" role="status" aria-live="polite">{columnAnnouncement}</p>
         <p className="ts-hint ts-clipboard-status" role="status" aria-live="polite" aria-atomic="true">{clipboardMessage && (!clipboardMessage.refused || clipboardMessage.polite) ? clipboardMessage.text : null}</p>
         {clipboardMessage?.refused && !clipboardMessage.polite ? <p className="ts-dialog-error ts-row-error ts-clipboard-status" role="alert" aria-live="assertive" aria-atomic="true">{clipboardMessage.text}</p> : null}

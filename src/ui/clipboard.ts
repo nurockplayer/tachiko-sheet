@@ -34,6 +34,7 @@ export const PASTE_MAX_ROWS = 10_000;
 export const EDIT_CELLS_MAX = 100_000;
 export const PASTE_MAX_CHARS = 16_777_216;
 const TOO_MANY_ROWS = `The pasted block exceeds the ${PASTE_MAX_ROWS.toLocaleString("en-US")}-row limit. Nothing was pasted.`;
+const RAGGED_BLOCK = "The pasted rows have different widths. Copy a rectangular block; nothing was pasted.";
 /** A plain-language refusal of the clipboard text itself; shown as written. */
 export class ClipboardRefusal extends Error {}
 /** Why a block must not be cut: its source would be cleared but it could not be pasted back. */
@@ -82,6 +83,12 @@ export function decodeTsv(text: string, maxRows = PASTE_MAX_ROWS, maxChars = PAS
 export function clipboardBoolean(value: string, type: string): string {
   return type === "boolean" && /^(true|false)$/i.test(value) ? value.toLowerCase() : value;
 }
+export function transposeClipboardRows(rows: string[][]): string[][] {
+  const first = rows[0]!;
+  if (rows.some(row => row.length !== first.length)) throw new ClipboardRefusal(RAGGED_BLOCK);
+  if (first.length > PASTE_MAX_ROWS) throw new ClipboardRefusal(TOO_MANY_ROWS);
+  return first.map((_, column) => rows.map(row => row[column]!));
+}
 export interface PasteContext {
   native: boolean; draft: boolean; blocked: boolean; pendingDraft: boolean;
   positional?: boolean;
@@ -99,7 +106,7 @@ export function routePaste(rows: string[][], context: PasteContext): PasteRoute 
   const refuse = (message: string): PasteRoute => ({ kind: "refused", message });
   if (context.blocked) return refuse("Finish the current edit or operation before pasting.");
   if (context.pendingDraft && !context.draft) return refuse("Add or discard the new row first.");
-  if (!rows.length || !rows[0]?.length || rows.some(row => row.length !== rows[0]!.length)) return refuse("The pasted rows have different widths. Copy a rectangular block; nothing was pasted.");
+  if (!rows.length || !rows[0]?.length || rows.some(row => row.length !== rows[0]!.length)) return refuse(RAGGED_BLOCK);
   const { row, column } = context.start, width = rows[0].length;
   if (row < 0 || column < 0) return refuse("Select a current cell before pasting.");
   if (context.positional) {
