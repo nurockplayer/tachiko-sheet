@@ -47,16 +47,19 @@ function evidence() {
       super(...args);
       this.addEventListener("message", (event) => {
         if (event.data.response?.type === "table") window.__habits.tables.push(window.__trackObservedTable(window.__habits, structuredClone(event.data.response.payload)));
-        if (event.data.response?.type === "table_window") {
-          const part = event.data.response.payload;
-          if (part.start === 0) this.habitsWindow = { ...part, rows: [] };
+        const response = event.data.response;
+        const part = response?.type === "opened_window" ? response.payload.window :
+          response?.type === "table_window" ? response.payload : undefined;
+        if (part && (part.rows.length > 0 || part.total_rows === 0)) {
+          const previous = this.habitsWindow;
+          if (!previous || previous.revision !== part.revision || previous.collection.id !== part.collection.id) {
+            this.habitsWindow = { ...structuredClone(part), rows: Array(part.total_rows) };
+          }
           const table = this.habitsWindow;
-          if (table && part.revision === table.revision && part.start === table.rows.length) {
-            table.rows.push(...structuredClone(part.rows));
-            if (table.rows.length === part.total_rows) {
-              window.__habits.tables.push(window.__trackObservedTable(window.__habits, table, true));
-              this.habitsWindow = null;
-            }
+          structuredClone(part.rows).forEach((row, index) => { table.rows[part.start + index] = row; });
+          if (response.type === "table_window" && !table.rows.includes(undefined)) {
+            window.__habits.tables.push(window.__trackObservedTable(window.__habits, table, true));
+            this.habitsWindow = null;
           }
         }
         if (event.data.response?.type === "published") {
@@ -3187,7 +3190,8 @@ const cases = [
     const xml = sheetXml(await (await download).path());
     assert.match(xml, /<c\b[^>]*\br="C1"[^>]*\bt="e"[^>]*><f>\(?1\s*\/\s*0\)?<\/f><v>#DIV\/0!<\/v><\/c>/);
     assert.match(xml, /<c\b[^>]*\br="C2"[^>]*\bt="e"[^>]*><f>\(?#REF!\s*\+\s*1\)?<\/f><v>#REF!<\/v><\/c>/);
-    assert.match(xml, /<c\b[^>]*\br="C3"[^>]*\bt="e"[^>]*><f>INDEX\([^<]+MATCH\(999,[^<]+<\/f><v>#N\/A<\/v><\/c>/);
+    const lookupCell = xml.match(/<c\b[^>]*\br="C3"[^>]*>.*?<\/c>/)?.[0] ?? "";
+    assert.match(lookupCell, /<c\b[^>]*\bt="e"[^>]*><f>INDEX\([^<]+MATCH\(999,[^<]+<\/f><v>#N\/A<\/v><\/c>/);
   } },
   { id: "N24", name: "Save semantics", tier: "A", run: async (page) => {
     const fixture = new URL("../fixtures/excel/n24-original.xlsx", import.meta.url);
