@@ -63,7 +63,15 @@ export function CellContextMenu({ x, y, items, label = "Cell actions", onClose }
       if (item !== undefined && item !== "separator" && !item.disabled) item.run();
       return;
     }
-    if (!NAVIGATION_KEYS.includes(event.key)) return;
+    if (!NAVIGATION_KEYS.includes(event.key)) {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+      const key = event.key.toUpperCase();
+      const item = items.find(candidate => candidate !== "separator" && candidate.mnemonic === key);
+      if (item === undefined || item === "separator" || item.disabled) return;
+      event.preventDefault();
+      if (!event.repeat) item.run();
+      return;
+    }
     event.preventDefault();
     const next = nextMenuIndex(items, active, event.key);
     if (next >= 0) itemRefs.current[next]?.focus();
@@ -81,12 +89,14 @@ export function CellContextMenu({ x, y, items, label = "Cell actions", onClose }
           className="ts-cell-menu-item"
           aria-disabled={item.disabled || undefined}
           aria-description={item.description}
+          aria-keyshortcuts={item.mnemonic}
           tabIndex={-1}
           onClick={() => { if (!item.disabled) item.run(); }}
         >
           <span className="ts-cell-menu-label">{item.label}</span>
           {item.description ? <span className="ts-cell-menu-shortcut" aria-hidden="true">{item.description}</span> : null}
           {item.shortcut ? <span className="ts-cell-menu-shortcut" aria-hidden="true">{item.shortcut}</span> : null}
+          {item.mnemonic ? <span className="ts-cell-menu-shortcut" aria-hidden="true">{item.mnemonic}</span> : null}
         </button>)}
     </div>
   );
