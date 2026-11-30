@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { WorkerDesignerClient } from "../../public/core-kit/runtime/worker-client.js";
 import { startDesignerWorker } from "../../public/core-kit/runtime/worker-runtime.js";
 import * as kit from "../../public/core-kit/experimental-client.js";
-import { csvSheetName } from "../ui/source-names.js";
 import { createSheetRuntime } from "./session.js";
 
 // Keep the actual public worker protocol, importer and WASM; only the Worker
@@ -38,16 +37,15 @@ const options = { delimiter: ",", header: true };
 const selection = { column_types: [["text", "number", "number"]] as ("text" | "number")[][], extra_columns: [[]] };
 
 describe("working-size imported sessions with the vendored kit", () => {
-  it("exports a multi-sheet workbook opened from a long CSV filename", async () => {
+  it("exports a multi-sheet workbook with the original CSV worksheet name", async () => {
     const client = await realClient();
     const runtime = createSheetRuntime(async () => ({ ...kit, createExperimentalDesignerClient: () => client }));
     try {
       const bytes = new TextEncoder().encode("Name,Qty,Total\nCoffee,2,20\n").buffer;
-      const imported = await runtime.importSpreadsheet(bytes, "csv", options, selection, false,
-        csvSheetName("Sales report for the previous calendar year.csv"));
+      const imported = await runtime.importSpreadsheet(bytes, "csv", options, selection);
       const added = await runtime.addTable(imported.view, "Summary", [{ name: "Note", field_type: "text" }]);
       const metadata = added.publication.import_metadata!;
-      expect(metadata.sheets.map(sheet => sheet.name)).toEqual(["Sales report for the previous c", "Summary"]);
+      expect(metadata.sheets.map(sheet => sheet.name)).toEqual(["Imported table", "Summary"]);
       await expect(runtime.exportSpreadsheet(added.view, metadata, "xlsx")).resolves.toHaveProperty("bytes");
     } finally { client.close(); }
   }, 30_000);
@@ -95,9 +93,9 @@ describe("working-size imported sessions with the vendored kit", () => {
     const runtime = createSheetRuntime(async () => ({ ...kit, createExperimentalDesignerClient: () => client }));
     try {
       const bytes = new TextEncoder().encode("Name,Qty,Total\nCoffee,2,20\n").buffer;
-      const imported = await runtime.importSpreadsheet(bytes, "csv", options, selection, false, "january-sales");
-      expect(imported.view.table.collection.display_name).toBe("january-sales");
-      expect(imported.metadata.sheets[0]?.name).toBe("january-sales");
+      const imported = await runtime.importSpreadsheet(bytes, "csv", options, selection);
+      expect(imported.view.table.collection.display_name).toBe("Imported table");
+      expect(imported.metadata.sheets[0]?.name).toBe("Imported table");
       await expect(runtime.trackerHistory(imported.view, "undo")).rejects.toThrow(/no operation is available in this history direction/);
       let view = await runtime.read();
       let metadata = imported.metadata;
@@ -110,7 +108,7 @@ describe("working-size imported sessions with the vendored kit", () => {
       const undone = await runtime.trackerHistory(view, "undo");
       view = undone.view;
       metadata = undone.publication.import_metadata!;
-      expect(metadata.sheets[0]?.name).toBe("january-sales");
+      expect(metadata.sheets[0]?.name).toBe("Imported table");
       await expect(runtime.exportSpreadsheet(view, metadata, "xlsx")).resolves.toHaveProperty("bytes");
       const redone = await runtime.trackerHistory(view, "redo");
       expect(redone.publication.import_metadata).toBeDefined();

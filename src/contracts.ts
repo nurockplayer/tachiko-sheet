@@ -182,7 +182,7 @@ export interface SheetRuntime {
   discoverKeyedGroupedSums(witness: ViewWitness): Promise<KeyedGroupedSumResult[]>;
   /** The public kit parses all spreadsheet bytes; Sheet retains no parser. */
   inspectSpreadsheet(bytes: ArrayBuffer, format: SpreadsheetFormat, options: ImportOptions): Promise<SourceWorkbook>;
-  importSpreadsheet(bytes: ArrayBuffer, format: SpreadsheetFormat, options: ImportOptions, selection: ImportSelection, writableXlsx?: boolean, csvSheetName?: string | null): Promise<ImportedWorkbook>;
+  importSpreadsheet(bytes: ArrayBuffer, format: SpreadsheetFormat, options: ImportOptions, selection: ImportSelection, writableXlsx?: boolean): Promise<ImportedWorkbook>;
   previewCleanup(witness: ViewWitness, operation: CleanupOperation): Promise<CleanupPreview>;
   commitCleanup(witness: ViewWitness, previewId: string): Promise<ConfirmedPublication>;
   exportSpreadsheetOverwrite(witness: ViewWitness): Promise<SpreadsheetExport>;

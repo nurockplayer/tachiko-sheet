@@ -70,7 +70,7 @@ import { capacityForView, type CapacityReading } from "./ui/capacity-message.js"
 import { workFileOpenRefusal } from "./ui/work-file-copy.js";
 import { templateLabel, type TemplateId } from "./ui/templates.js";
 import { copyFailureReason } from "./ui/save-close.js";
-import { copyColumnNames, csvSheetName, sourceNames } from "./ui/source-names.js";
+import { copyColumnNames, sourceNames } from "./ui/source-names.js";
 import { escapeSequenceMessage, findingColumnTables, isEscapeSequenceRefusal } from "./ui/interop-copy.js";
 import { useHostFiles } from "./host/host-files.js";
 import { openedXlsxTargets, type XlsxSaveTarget } from "./host/opened-file.js";
@@ -1560,7 +1560,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       checkpointBeforeOpen(true);
       setCurrentness("pending");
       const target = inspectedXlsxRef.current.get(pending);
-      const imported = await runtime.importSpreadsheet(bytes, pending.format, { delimiter: pending.csv?.delimiter ?? ",", header: true, ...(pending.keepSummaryRows ? { keep_summary_rows: true } : {}) }, selection, typeof target === "function", csvSheetName(pending.name));
+      const imported = await runtime.importSpreadsheet(bytes, pending.format, { delimiter: pending.csv?.delimiter ?? ",", header: true, ...(pending.keepSummaryRows ? { keep_summary_rows: true } : {}) }, selection, typeof target === "function");
       openedXlsxRef.current = target === undefined ? null : { occurrence: imported.view.occurrence, name: pending.name, target };
       // Import installs a different work occurrence. Never present an older
       // work's groups or definition IDs against this newly imported view.
