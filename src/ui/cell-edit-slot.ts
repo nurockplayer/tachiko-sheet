@@ -19,10 +19,15 @@ export function cellEditSlot(row: TableRow, column: TableColumn): CellEditSlot |
   if (field) return field.editable_scalar ? {
     target: field.target, kind: field.editable_scalar, original: seedTextOf(field), blank: false, formula: Boolean(field.formula), required: column.required,
   } : null;
-  if (!column.required && row.blank_fields?.includes(column.id) && (supportsOptional(column.field_type) || column.field_type === "auto")) {
+  if (blankCellEditable(row, column)) {
     return { target: { entity: rowEntity(row), field: column.id }, kind: column.field_type as CellEditSlot["kind"], original: "", blank: true, formula: false, required: false };
   }
   return null;
+}
+
+export function blankCellEditable(row: TableRow, column: TableColumn): boolean {
+  return !column.required && (supportsOptional(column.field_type) || column.field_type === "auto") &&
+    row.blank_fields?.includes(column.id) === true;
 }
 
 /** Choices for the cell editor: an allowed-values column's declared values. Work still validates the commit. */

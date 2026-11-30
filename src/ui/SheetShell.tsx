@@ -99,7 +99,7 @@ import { ReportCanvas } from "./ReportCanvas.js";
 import { rowSource } from "./row-source.js";
 import { copyColumnNames, sourceNames } from "./source-names.js";
 import { bindingCatalogNames } from "./binding-catalog-names.js";
-import { completionFor, cellEditSlot, cellEditorOptions, cellEditorUnchanged, cellOptionMatches, cellOptionsKeyAction, type CellOptionsUi, CellClearRefusal, emptyCellEdit, pastedCellEdit, type CellEditSlot } from "./cell-edit-slot.js";
+import { blankCellEditable, completionFor, cellEditSlot, cellEditorOptions, cellEditorUnchanged, cellOptionMatches, cellOptionsKeyAction, type CellOptionsUi, CellClearRefusal, emptyCellEdit, pastedCellEdit, type CellEditSlot } from "./cell-edit-slot.js";
 import { clearCellEdits } from "./clear-cells.js";
 import { fillDownPlan, FillDownRefusal } from "./fill-down.js";
 import { adjacentFillBottom, fillDragTarget } from "./fill-handle.js";
@@ -182,6 +182,7 @@ interface CellEditorProps {
   "aria-controls"?: string;
   "aria-activedescendant"?: string;
   disabled: boolean;
+  readOnly?: boolean;
   value: string;
   ref(node: HTMLInputElement | HTMLTextAreaElement | null): void;
   onDoubleClick(event: React.MouseEvent<HTMLInputElement | HTMLTextAreaElement>): void;
@@ -585,6 +586,7 @@ export function SheetShell(props: SheetShellProps) {
   const {
     requestByteLimit,
     view,
+    openingWindowRows,
     busy,
     dirty,
     currentness,
@@ -933,7 +935,7 @@ export function SheetShell(props: SheetShellProps) {
   // Work's note about the last translated formula stays until the next edit starts.
   const [a1Note, setA1Note] = useState<string | null>(null);
   useEffect(() => { if (editor || formulaDraft) setA1Note(null); }, [editor, formulaDraft]);
-  const [gridRange, setGridRange] = useState<GridWindowRange>({ start: 0, end: 80 });
+  const [gridRange, setGridRange] = useState<GridWindowRange>({ start: 0, end: 32 });
   const gridRowHeightRef = useRef(32);
   // Mirrors the ref so a measured pitch change re-renders spacer heights.
   const [gridRowHeight, setGridRowHeight] = useState(32);
@@ -1037,6 +1039,13 @@ export function SheetShell(props: SheetShellProps) {
   const panelId = (name: ActiveTab) => `ts-panel-${name}`;
 
   const cellRefs = useRef(new Map<string, HTMLTableCellElement>());
+  const bindCell = useCallback((node: HTMLTableCellElement | null) => {
+    if (!node) return;
+    const { workEntity, workField, unallocatedEntity, unallocatedField } = node.dataset;
+    const key = cellKey((workEntity ?? unallocatedEntity)!, (workField ?? unallocatedField)!);
+    cellRefs.current.set(key, node);
+    return () => { cellRefs.current.delete(key); };
+  }, []);
   const historyFocusRequestRef = useRef<HistoryFocusRequest | null>(null);
   const historyQueueRef = useRef<{ direction: "undo" | "redo"; initiator: HTMLElement | null }[]>([]);
   const historyQueueIdentityRef = useRef<string | null>(null);
@@ -1339,7 +1348,8 @@ export function SheetShell(props: SheetShellProps) {
   }, [table, names, worksheet]);
   const columnAxis = useMemo(() => visibilityAxis(sheetColumns, column => column.id), [sheetColumns]);
   const columns = columnAxis.visible;
-  const insertionLimitReached = Boolean(table?.native_table_profile && nativeInsertionLimitReached(rowSource(table).total));
+  const storedRowCount = openingWindowRows ?? (table ? rowSource(table).total : 0);
+  const insertionLimitReached = Boolean(table?.native_table_profile && nativeInsertionLimitReached(storedRowCount));
   const hasDraftRow = Boolean(table?.native_table_profile && onInsertRow && !insertionLimitReached);
   const tableSpace = Boolean(table?.native_table_profile && onWriteCellAt && !worksheet && !importedSourceName && !interop?.metadata);
   const storedRows = table?.rows;
@@ -1405,8 +1415,8 @@ export function SheetShell(props: SheetShellProps) {
     });
   }, [view, storedRows, storedRowAxis]);
   const displayRows = rowAxis.visible;
-  const storedRowCount = table ? rowSource(table).total : 0;
-  const firstBlankRow = displayRows.length + Number(hasDraftRow);
+  const gridRowCount = openingWindowRows ?? displayRows.length;
+  const firstBlankRow = gridRowCount + Number(hasDraftRow);
   const blankRowsFiltered = tableSpace && hasDraftRow && Boolean(gridSettings.filters?.length);
   const blankRowCount = tableSpace && hasDraftRow && !blankRowsFiltered
     ? Math.max(0, Math.min(NATIVE_INSERTION_ROW_LIMIT - storedRowCount - 1, Math.max(1, gridViewportRows - firstBlankRow)))
@@ -1435,7 +1445,7 @@ export function SheetShell(props: SheetShellProps) {
     focusCell(entity, field);
     return true;
   }
-  const gridWindowed = displayRows.length > GRID_WINDOW_THRESHOLD;
+  const gridWindowed = gridRowCount > GRID_WINDOW_THRESHOLD;
   useLayoutEffect(() => {
     const grid = gridScrollRef.current;
     const gutter = grid?.querySelector<HTMLElement>(".ts-gutter-head");
@@ -2751,7 +2761,7 @@ export function SheetShell(props: SheetShellProps) {
 
   useLayoutEffect(() => {
     if (gridWindowed) syncGridWindow();
-  }, [gridWindowed, collectionIdentity, tab, displayRows.length]);
+  }, [gridWindowed, collectionIdentity, tab, gridRowCount]);
 
   // A formula-submit handoff is decided against the projection this render
   // displays, not the one the submit started from: the commit can reveal a row
@@ -2879,7 +2889,7 @@ export function SheetShell(props: SheetShellProps) {
     });
     observer.observe(scroller);
     return () => observer.disconnect();
-  }, [gridWindowed, tab, collectionIdentity, gridZoom, tableSpace]);
+  }, [gridWindowed, tab, collectionIdentity, gridZoom, tableSpace, gridRowCount]);
 
   useLayoutEffect(() => {
     const strip = tableTabsRef.current;
@@ -2949,6 +2959,12 @@ export function SheetShell(props: SheetShellProps) {
   }, [captureCopyParentFailure, copyParentFailureMessage, message]);
 
   const controlsLocked = busy || commitPending || currentness === "unknown";
+  const openingRowsLoading = openingWindowRows !== undefined;
+  const [openingCommitPending, setOpeningCommitPending] = useState(false);
+  function storedCellEditorLocked(position: GridPosition): boolean {
+    return controlsLocked && !(openingRowsLoading && !commitPending && !openingCommitPending &&
+      currentness !== "unknown" && storedRowFor(position.entity) && !tableSpaceAddress(position));
+  }
   const saveUnavailableReason = closeSaveUnavailableReason({ saveStatus, currentness, busy: controlsLocked, workFileSaveUnavailableReason: view?.openedFromWorkFile ? workFileSaveUnavailableReason : null }, false);
   const modalInteractionOpen = shortcutHelp || deleteTable !== null || renameTable !== null || columnDialog !== null || ruleDialog !== null || alignmentDialog !== null || formatDialog !== null || formatCellsDialog !== null || rangeTableDialog !== null || deleteName !== null || newTableOpen || duplicateOpen || copyOpen || closeOpen || downloadFormat !== null || Boolean(interop?.importInspection);
   const historyDraftLocked = editor !== null || anyNotesDraft || rowDraftActive || formulaDraftActive;
@@ -3137,11 +3153,12 @@ export function SheetShell(props: SheetShellProps) {
     }
   }, [importPending, importError, interop?.importInspection]);
 
+  const salesGridLayout = view !== null && salesCatalogLayoutEligible(view, salesCatalogLayout);
   useLayoutEffect(() => {
     const grid = gridScrollRef.current;
     const appRoot = grid?.closest<HTMLElement>(".ts-app");
     const panel = grid?.closest<HTMLElement>(".ts-panel");
-    if (!grid || !appRoot || !panel || !view || tab !== "table") return;
+    if (!grid || !appRoot || !panel || tab !== "table") return;
 
     let frame: number | null = null;
     const measure = () => {
@@ -3152,7 +3169,7 @@ export function SheetShell(props: SheetShellProps) {
         "--ts-grid-available-height",
         `${available}px`,
       );
-      if (salesCatalogLayoutEligible(view, salesCatalogLayout)) {
+      if (salesGridLayout) {
         grid.style.setProperty("--ts-sales-grid-max-height", `${Math.max(168, Math.min(window.innerHeight * 0.55, available * 0.55))}px`);
       } else grid.style.removeProperty("--ts-sales-grid-max-height");
     };
@@ -3160,7 +3177,10 @@ export function SheetShell(props: SheetShellProps) {
       if (frame === null) frame = window.requestAnimationFrame(measure);
     };
 
-    measure();
+    // Measure a new scrollport before its first paint. On subsequent updates,
+    // retain its last height and let geometry settle together before measuring.
+    if (grid.style.getPropertyValue("--ts-grid-available-height")) scheduleMeasure();
+    else measure();
     const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(scheduleMeasure);
     if (resizeObserver) {
       resizeObserver.observe(panel);
@@ -3188,14 +3208,12 @@ export function SheetShell(props: SheetShellProps) {
       resizeObserver?.disconnect();
       profileObserver.disconnect();
       if (frame !== null) window.cancelAnimationFrame(frame);
-      grid.style.removeProperty("--ts-grid-available-height");
-      grid.style.removeProperty("--ts-sales-grid-max-height");
     };
-  }, [view, tab, currentness, errorMessage, busy, commitPending, salesCatalogLayout, find !== null, replaceDraft !== null, replacePreviewId, replaceMessage]);
+  }, [collectionIdentity, tab, currentness, errorMessage, busy, commitPending, salesGridLayout, find !== null, replaceDraft !== null, replacePreviewId, replaceMessage]);
 
   useEffect(() => {
     onDraftChangeRef.current(draftActive);
-  }, [draftActive]);
+  }, [draftActive, openingRowsLoading]);
 
   useEffect(() => {
     if (!savedClose || busy || copyPending) return;
@@ -3483,7 +3501,7 @@ export function SheetShell(props: SheetShellProps) {
       return;
     }
     const slot = currentEditorSlot({ entity, field: fieldId });
-    if (!slot || controlsLocked) return;
+    if (!slot || storedCellEditorLocked({ entity, field: fieldId })) return;
     if (editor && editor.entity !== DRAFT_ROW && editor.value !== editor.original && (editor.entity !== entity || editor.field !== slot.target.field)) {
       setLocalError("Apply or cancel the value you are editing before you edit another cell.");
       focusCell(editor.entity, editor.field);
@@ -4065,7 +4083,7 @@ export function SheetShell(props: SheetShellProps) {
   function syncGridWindow(): void {
     const scroller = gridScrollRef.current;
     if (!scroller || !table) return;
-    const next = gridWindowRange(scroller.scrollTop / gridScale, scroller.clientHeight / gridScale, gridRowHeightRef.current, displayRows.length);
+    const next = gridWindowRange(scroller.scrollTop / gridScale, scroller.clientHeight / gridScale, gridRowHeightRef.current, gridRowCount);
     setGridRange((current) => current.start === next.start && current.end === next.end ? current : next);
   }
 
@@ -4143,8 +4161,26 @@ export function SheetShell(props: SheetShellProps) {
     return true;
   }
 
+  const queuedOpeningEditor = useRef<{ instance: number; viewKey: string | null; resume: (commit: () => Promise<boolean>) => void } | null>(null);
+  useEffect(() => {
+    if (openingRowsLoading || busy || !queuedOpeningEditor.current) return;
+    const queued = queuedOpeningEditor.current;
+    queuedOpeningEditor.current = null;
+    setOpeningCommitPending(false);
+    // Use the complete row geometry for every submission path, including
+    // formula translation and positional writes.
+    queued.resume(viewKey === queued.viewKey && editorRef.current?.instance === queued.instance
+      ? commitEditor : async () => false);
+  });
+
   async function commitEditor(): Promise<boolean> {
     const editor = editorRef.current;
+    if (editor && openingRowsLoading && !queuedOpeningEditor.current && !storedCellEditorLocked(editor)) {
+      setOpeningCommitPending(true);
+      return new Promise((resolve, reject) => {
+        queuedOpeningEditor.current = { instance: editor.instance, viewKey, resume: commit => void commit().then(resolve, reject) };
+      });
+    }
     if (!editor || commitPending || controlsLocked || rowCommandPendingRef.current) return false;
     if (editor.entity === DRAFT_ROW) {
       setEditor(null);
@@ -4309,7 +4345,7 @@ export function SheetShell(props: SheetShellProps) {
       setA1Note(a1NoteText(notes));
       setEditor(null);
       setLocalError(null);
-      if (completionMayUpdateUi(intent)) withAppFocus(() => focusCell(editor.entity, editor.field));
+      if (worksheet && completionMayUpdateUi(intent)) withAppFocus(() => focusCell(editor.entity, editor.field));
       return true;
     }
     let edit: Parameters<SheetShellProps["onCommit"]>[2];
@@ -4337,9 +4373,9 @@ export function SheetShell(props: SheetShellProps) {
       setEditor(null);
       setLocalError(null);
       if (editor.value === "" && table?.native_table_profile) announceClipboard("Cleared 1 cell. Save to keep these changes.", false, true);
-      // The publication may settle after the user has already chosen another
-      // cell or control; never pull focus back from that newer choice.
-      if (completionMayUpdateUi(intent)) withAppFocus(() => focusCell(editor.entity, editor.field));
+      // The key handler focuses the destination. Only worksheets defer that
+      // move until the next frame, after their geometry has been installed.
+      if (worksheet && completionMayUpdateUi(intent)) withAppFocus(() => focusCell(editor.entity, editor.field));
     }
     return accepted;
   }
@@ -4731,7 +4767,7 @@ export function SheetShell(props: SheetShellProps) {
     if (!draft && mod && !event.shiftKey && event.key === ";") {
       event.preventDefault();
       const column = columns.find(candidate => candidate.id === position.field);
-      const editable = Boolean(currentEditorSlot(position)) && !controlsLocked;
+      const editable = Boolean(currentEditorSlot(position)) && !storedCellEditorLocked(position);
       if (column?.field_type === "date" && editable && !formulaCellAt(position)) beginEdit(entity, position.field, todayIsoDate());
       else announceClipboard(`${menuShortcut(";", isMacPlatform())} enters today’s date in a Date cell.`, false, true);
       return;
@@ -4749,7 +4785,7 @@ export function SheetShell(props: SheetShellProps) {
     }
     if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab", "Enter", "F2"].includes(event.key)) setCellSelection(null);
     const formulaCell = !draft && formulaCellAt(position);
-    const editable = (draft || Boolean(currentEditorSlot(position))) && !controlsLocked;
+    const editable = (draft || Boolean(currentEditorSlot(position))) && !storedCellEditorLocked(position);
     // Shift+F2 opens the formula bar for this exact cell instance.
     if (!draft && event.shiftKey && event.key === "F2" && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
@@ -6166,7 +6202,7 @@ export function SheetShell(props: SheetShellProps) {
 
   function renderToolbar(): ReactNode {
     return (
-      <header className="ts-workbook-head">
+      <header className="ts-workbook-head" inert={openingRowsLoading}>
         <div className="ts-document-identity">
           <img className="ts-document-mark" src="/tachiko-sheet-mark.svg" alt="" aria-hidden="true" />
           <div className="ts-title-block">
@@ -6332,7 +6368,7 @@ export function SheetShell(props: SheetShellProps) {
       <table style={{ zoom: gridScale, width: sizedGrid ? undefined : `${gridZoom}%` }} className={`ts-grid${salesCatalog ? " ts-grid--sales-catalog" : ""}${sizedGrid ? " ts-grid--sized" : ""}${dragSelecting ? " ts-grid--drag-selecting" : ""}`} role="grid" aria-label="Table"
         aria-description={blankRowCount > 0 ? `${storedRowCount} stored ${storedRowCount === 1 ? "record" : "records"}. Blank grid rows are available for entry.` : undefined}
         onCopy={event => copyGrid(clipboardPosition(event.target), event.clipboardData, () => event.preventDefault())} onCut={event => cutGrid(clipboardPosition(event.target), event.clipboardData, () => event.preventDefault())} onPaste={pasteGrid} aria-busy={busy} aria-rowcount={gridWindowed ? firstBlankRow + 1 + Number(hasColumnTotals) + blankRowCount : undefined}>
-        <thead>
+        <thead inert={openingRowsLoading}>
           <tr aria-rowindex={gridWindowed ? 1 : undefined}>
             {/* The gutter reads "Row" in the DOM (frozen seeds and accessible
                 readback); the A1 row number is drawn by CSS, like the letters. */}
@@ -6474,14 +6510,14 @@ export function SheetShell(props: SheetShellProps) {
           </tr>
         </thead>
         <tbody>
-          {gridWindowed ? gridWindowSegments(gridRange, pinnedGridRows(), displayRows.length).map((segment) => segment.kind === "spacer"
+          {gridWindowed ? gridWindowSegments(gridRange, pinnedGridRows(), gridRowCount).map((segment) => segment.kind === "spacer"
             ? <tr key={segment.key} className="ts-grid-spacer" aria-hidden="true"><td colSpan={gridColumnCount} style={{ height: segment.rows * gridRowHeight, padding: 0, border: 0 }} /></tr>
             : displayRows[segment.index] ? renderRow(displayRows[segment.index]!, segment.index) : null)
             : displayRows.map((row, index) => renderRow(row, index))}
         </tbody>
         {/* One tfoot per table (HTML): Work's totals row, then the entry row and its actions. */}
-        {hasColumnTotals || hasDraftRow ? <tfoot role="rowgroup" className={[hasColumnTotals ? "ts-totals-footer" : "", hasDraftRow ? "ts-entry-footer" : ""].filter(Boolean).join(" ")}>
-        {hasColumnTotals ? <tr className={footerTotals ? "ts-totals-row ts-totals-row--shown" : "ts-totals-row"} aria-label={footerTotals ? "Column totals for the rows shown" : "Column totals"} aria-rowindex={gridWindowed ? displayRows.length + 2 : undefined}>
+        {hasColumnTotals || hasDraftRow ? <tfoot role="rowgroup" inert={openingRowsLoading} className={[hasColumnTotals ? "ts-totals-footer" : "", hasDraftRow ? "ts-entry-footer" : ""].filter(Boolean).join(" ")}>
+        {hasColumnTotals ? <tr className={footerTotals ? "ts-totals-row ts-totals-row--shown" : "ts-totals-row"} aria-label={footerTotals ? "Column totals for the rows shown" : "Column totals"} aria-rowindex={gridWindowed ? gridRowCount + 2 : undefined}>
             <th scope="row" className="ts-row-head" data-testid="totals-scope" title={footerTotals
               ? `Totals for the ${footerTotals.rows === 1 ? "1 row" : `${footerTotals.rows} rows`} shown. Clear the filter to total every row.`
               : "Totals for every row in the table, including rows a filter hides."}>{footerTotals ? <>Σ<span className="ts-column-view-marker" aria-hidden="true">▽</span></> : "Σ"}</th>
@@ -6495,9 +6531,9 @@ export function SheetShell(props: SheetShellProps) {
             {adjacentColumn ? <td /> : null}
           </tr> : null}
         {hasDraftRow ? <>
-          <tr className="ts-entry-row" aria-label="New row" aria-rowindex={gridWindowed ? displayRows.length + (hasColumnTotals ? 3 : 2) : undefined}>
+          <tr className="ts-entry-row" aria-label="New row" aria-rowindex={gridWindowed ? gridRowCount + (hasColumnTotals ? 3 : 2) : undefined}>
             <th scope="row" className="ts-row-head" aria-label="New row">{tableSpace ? a1RowNumber(sheetRows.length, headerRow) : "+"}</th>
-            {columns.map(column => renderCell(null, DRAFT_ROW, column))}
+            {columns.map((column, index) => renderCell(null, DRAFT_ROW, column, index))}
             {adjacentColumn ? <td /> : null}
           </tr>
           <tr role="presentation" className="ts-entry-feedback"><td role="presentation" colSpan={gridColumnCount}>
@@ -6515,8 +6551,8 @@ export function SheetShell(props: SheetShellProps) {
           const rowNumber = a1RowNumber(sheetRows.length + 1 + offset, headerRow);
           return <tr key={entity} aria-rowindex={gridWindowed ? index + 2 + Number(hasColumnTotals) : undefined}>
             <th scope="row" className="ts-row-head" aria-label={`Blank grid row ${rowNumber}`}>{rowNumber}</th>
-            {columns.map(column => renderCell(null, entity, column))}
-            {adjacentColumn ? renderCell(null, entity, adjacentColumn) : null}
+            {columns.map((column, index) => renderCell(null, entity, column, index))}
+            {adjacentColumn ? renderCell(null, entity, adjacentColumn, -1) : null}
           </tr>;
         })}
         </tfoot> : null}
@@ -6612,7 +6648,7 @@ export function SheetShell(props: SheetShellProps) {
                   scrollTop against a temporarily shorter table during that commit.
                   A table min-height would instead stretch the rendered row heights. */}
               {gridWindowed
-                ? <div className="ts-grid-extent" style={{ minHeight: gridWindowScrollHeight(displayRows.length, gridRowHeight, gridHeaderHeight, gridFooterHeight) * gridScale }}>{gridTable}</div>
+                ? <div className="ts-grid-extent" style={{ minHeight: gridWindowScrollHeight(gridRowCount, gridRowHeight, gridHeaderHeight, gridFooterHeight) * gridScale }}>{gridTable}</div>
                 : gridTable}
             </div>
         {cellMenu ? <CellContextMenu x={cellMenu.x} y={cellMenu.y} items={cellMenu.column && cellMenu.trigger ? columnMenuItems(cellMenu.column, cellMenu.trigger) : cellMenu.pasteSpecial ? pasteSpecialItems(cellMenu.position) : !cellMenu.position.field ? visibilityMenuItems("row", cellMenu.position) : cellMenuItems(cellMenu.position)} label={cellMenu.column ? "Column actions" : undefined} onClose={closeCellMenu} /> : null}
@@ -6797,8 +6833,8 @@ export function SheetShell(props: SheetShellProps) {
         event.preventDefault();
         openRowMenu(event.clientX, event.clientY, index, event.currentTarget);
       }}>{a1RowNumber(rowAxis.indices.get(entity)!, headerRow)}</th>
-      {columns.map((column) => renderCell(row, entity, column))}
-      {adjacentColumn ? renderCell(row, entity, adjacentColumn) : null}
+      {columns.map((column, index) => renderCell(row, entity, column, index))}
+      {adjacentColumn ? renderCell(row, entity, adjacentColumn, -1) : null}
     </tr>;
   }
 
@@ -6859,12 +6895,13 @@ export function SheetShell(props: SheetShellProps) {
       // is admitted, so typing another value reaches its refusal.
       placeholder: column.constraint?.kind === "number_inclusive_range" ? `${column.constraint.min}–${column.constraint.max}`
         : column.constraint?.kind === "text_literal_set" ? column.constraint.values.join(" / ") : draft ? column.field_type === "boolean" ? "true / false" : column.field_type === "date" ? "YYYY-MM-DD" : undefined : undefined,
-      "aria-busy": commitPending,
+      "aria-busy": commitPending || openingCommitPending,
       "data-testid": "cell-editor",
       ...cellEditorListAttributes(suggestions?.names.length ?? 0, allCellOptions.length, optionsOpen),
       "aria-controls": optionsOpen ? cellOptionsId : undefined,
       "aria-activedescendant": optionsOpen && optionsUi.index >= 0 ? `${cellOptionsId}-${optionsUi.index}` : undefined,
-      disabled: controlsLocked,
+      disabled: controlsLocked && !openingRowsLoading,
+      readOnly: openingCommitPending,
       value: editor.value,
       ref: focusEditorInput,
       onDoubleClick: (event) => event.stopPropagation(),
@@ -6972,34 +7009,39 @@ export function SheetShell(props: SheetShellProps) {
     </>;
   }
 
-  function renderCell(row: TableRow | null, entity: string, column: TableColumn): ReactNode {
+  function renderCell(row: TableRow | null, entity: string, column: TableColumn, columnIndex: number): ReactNode {
     if (!view) return null;
     const draft = entity === DRAFT_ROW;
     const position = { entity, field: column.id };
     const unallocated = tableSpaceAddress(position);
     const raw = boundRowDraft?.values[column.id] ?? "";
     const draftBoolean = column.field_type === "boolean" ? parseBooleanDraft(raw) : null;
-    const shownFormula = !draft && !unallocated && showFormulas ? fieldForColumn(row!, column.id)?.formula?.source ?? null : null;
+    const sheetColumnIndex = columnAxis.indices.get(column.id) ?? -1;
+    const denseField = row?.fields[sheetColumnIndex];
+    const field = denseField?.target.field === column.id ? denseField : row && fieldForColumn(row, column.id);
+    const shownFormula = showFormulas && !unallocated ? field?.formula?.source ?? null : null;
     const display: FieldDisplay = draft ? { text: draftBoolean !== null ? booleanText(draftBoolean) : raw, tone: "plain", title: null }
       : shownFormula !== null ? { text: `=${shownFormula}`, tone: "plain", title: null }
-      : unallocated ? { text: "", tone: "plain", title: null } : cellDisplay(row!, column);
+      : unallocated ? { text: "", tone: "plain", title: null } : cellDisplay(row!, column, field);
     const key = cellKey(entity, column.id);
     const cellIdentity = `${viewKey ?? ""}\u0000${key}`;
     const editing = editor !== null && editor.entity === entity && editor.field === column.id;
     // A formula field instance is read-only in the grid; the bar edits it.
-    const formulaCell = !draft && Boolean(row && isFormulaCell(row, column));
-    const editable = !controlsLocked && (draft ? !cellDraftActive && currentness === "current"
-      : !formulaCell && (unallocated !== null || Boolean(currentEditorSlot(position))));
+    const formulaCell = field?.formula != null;
+    const editable = !storedCellEditorLocked(position) && (draft ? !cellDraftActive && currentness === "current"
+      : !formulaCell && (unallocated !== null || Boolean(row && (
+        (worksheet && (row.id.startsWith("worksheet-row:") || column.id.startsWith("worksheet-column:"))) ||
+        (field ? field.editable_scalar : blankCellEditable(row, column))
+      ))));
     const classes = ["ts-cell", `ts-cell--${display.tone}`];
     if (frozenColumnClass(column.id)) classes.push("ts-frozen-first-column");
     if (display.calculationFailed) classes.push("ts-cell--calc-failed");
     if (formulaCell) classes.push("ts-cell--formula");
-    const coordinate = address({ entity, field: column.id });
+    const coordinate = { row: rowIndexByEntity.get(entity) ?? -1, column: columnIndex };
     const rangeSelected = !draft && selectionRectangle && coordinate.row >= selectionRectangle.top && coordinate.row <= selectionRectangle.bottom && coordinate.column >= selectionRectangle.left && coordinate.column <= selectionRectangle.right;
     // The outlined cells of the formula being typed. A1 rows follow the
     // displayed order, so a sorted view outlines the row the formula uses.
     const sheetRowIndex = rowAxis.indices.get(entity) ?? -1;
-    const sheetColumnIndex = columnAxis.indices.get(column.id) ?? -1;
     const referencedRow = draft ? 0 : a1RowNumber(sheetRowIndex);
     const formulaReferenced = !worksheet && !draft && referencedRanges.length > 0
       && referencedRanges.some((range) => referencedRow >= range.top && referencedRow <= range.bottom
@@ -7028,10 +7070,7 @@ export function SheetShell(props: SheetShellProps) {
     return (
       <td
         key={column.id}
-        ref={(node) => {
-          if (node) cellRefs.current.set(key, node);
-          else cellRefs.current.delete(key);
-        }}
+        ref={bindCell}
         className={classes.join(" ")}
         style={{ textAlign: column.style?.alignment ?? (column.field_type === "number" || column.field_type === "date" ? "right" : column.field_type === "boolean" ? "center" : "left"), fontWeight: cellStyle?.bold ? 700 : undefined, fontStyle: cellStyle?.italic ? "italic" : undefined, backgroundColor: cellStyle?.fill ? `#${cellStyle.fill}` : undefined, borderTop: borderSides.includes("top") ? "1px solid black" : undefined, borderRight: borderSides.includes("right") ? "1px solid black" : undefined, borderBottom: borderSides.includes("bottom") ? "1px solid black" : undefined, borderLeft: borderSides.includes("left") ? "1px solid black" : undefined }}
         data-testid={unallocated ? `table-space:${a1ColumnLetter(unallocated.column)}${a1RowNumber(unallocated.row, headerRow)}` : worksheet ? `worksheet:${a1ColumnLetter(sheetColumnIndex)}${a1RowNumber(sheetRowIndex, headerRow)}` : `cell:${entity}:${column.id}`}
@@ -7579,9 +7618,9 @@ export function SheetShell(props: SheetShellProps) {
   function renderWorkbook(): ReactNode {
     if (!view || !table) return null;
     return (
-      <div className="ts-workbook" data-testid="project-ready" aria-busy={busy}>
+      <div className="ts-workbook" data-testid={openingRowsLoading ? "opening-window" : "project-ready"} aria-busy={busy}>
         {renderToolbar()}
-        <nav className="ts-work-context" aria-label="Workbook actions">
+        <nav className="ts-work-context" aria-label="Workbook actions" inert={openingRowsLoading}>
           <div className="ts-actions ts-view-commands" role="group" aria-label="View commands">
             <span className="ts-field-label">View</span>
             <button type="button" className="ts-button" aria-pressed={Boolean(gridSettings.freezeFirstColumn)} onClick={() => updateGridSettings(current => ({ ...current, freezeFirstColumn: !current.freezeFirstColumn }))}>Freeze First Column</button>
@@ -7622,7 +7661,9 @@ export function SheetShell(props: SheetShellProps) {
         </div> : null}
         {controlsLocked ? (
           <p className="ts-hint ts-operation-notice" id={lockNoteId} role="note">
-            {currentness === "unknown" ? "The current work is not confirmed. Use Refresh to recheck it before editing." : "An operation is in progress; editing is disabled until it finishes."}
+            {currentness === "unknown" ? "The current work is not confirmed. Use Refresh to recheck it before editing."
+              : openingRowsLoading ? "Loading the remaining rows. You can edit loaded cells."
+              : "An operation is in progress; editing is disabled until it finishes."}
           </p>
         ) : null}
         <div className="ts-workspace" role="tabpanel" id="ts-table-workspace" tabIndex={-1} aria-labelledby={tableTabId(view.table.collection.key)} onKeyDown={onWorkspaceTableKeyDown}>
@@ -7633,7 +7674,7 @@ export function SheetShell(props: SheetShellProps) {
             {tab === "table" ? null : tab === "summary" ? renderSummaryPanel() : tab === "report" ? renderReportPanel() : tab === "brief" ? renderBriefPanel() : renderInteropPanel()}
           </div>
         </div>
-        <footer className="ts-workspace-footer">
+        <footer className="ts-workspace-footer" inert={openingRowsLoading}>
           <div ref={tableTabsRef} className="ts-tabs" role="tablist" aria-label="Sheets" onKeyDown={onTableTabsKeyDown}
             onDragOver={event => {
               if (!tableDragRef.current || tableTabChangesBlocked) return;

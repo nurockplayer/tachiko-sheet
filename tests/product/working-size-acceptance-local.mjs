@@ -11,7 +11,7 @@ import { capacitySnapshot, observeCapacity } from "./capacity-diagnostics.mjs";
 import { LOCAL_ORIGIN, installDistRoutes } from "./dist-routes.mjs";
 import { fillDraftCell } from "./grid-row-entry-driver.mjs";
 import { waitForColdHome } from "./home-entry.mjs";
-import { observeWorkWasm, traceEdits } from "./working-size-timing.mjs";
+import { observeWorkWasm, traceEdits, traceOpen } from "./working-size-timing.mjs";
 
 const dist = process.env.WORK_DIST;
 assert.ok(dist, "WORK_DIST must name a built product");
@@ -121,10 +121,16 @@ try {
   const cell = (index, column) => row(index).locator("td").nth(column);
   const ready = () => page.getByTestId("project-ready").and(page.locator('[aria-busy="false"]')).waitFor();
   const open = files => page.getByTestId("open-project").setInputFiles(files);
+  const gridSize = async () => Number(await grid.getAttribute("aria-rowcount")) - 1
+    - await grid.locator(".ts-entry-row").count() - await grid.locator(".ts-totals-row").count();
   const reveal = async index => {
-    await page.evaluate(i => {
-      const scroll = document.querySelector(".ts-grid-scroll");
-      const pitch = scroll.querySelector("tbody tr.ts-row").offsetHeight;
+    await grid.evaluate((table, i) => {
+      const scroll = table.closest(".ts-grid-scroll");
+      // Include virtual spacers in the measurement. A single mounted row can
+      // differ from the grid's pitch, which compounds over a distant jump.
+      const rows = Number(table.getAttribute("aria-rowcount")) - 1
+        - table.querySelectorAll("tfoot tr[aria-rowindex]").length;
+      const pitch = table.tBodies[0].offsetHeight / rows;
       scroll.scrollTop = Math.max(0, i * pitch - scroll.clientHeight / 2);
     }, index);
     await row(index).waitFor();
@@ -136,15 +142,38 @@ try {
     return matches;
   }, [index, pairs, mark]);
   const formulaValues = value => [[1, value], [7, value * 2], [8, value + 2], [9, 5]];
-  const gridSize = async () => Number(await grid.getAttribute("aria-rowcount")) - 1
-    - await grid.locator(".ts-entry-row").count() - await grid.locator(".ts-totals-row").count();
+  const openAndMeasure = async (label, action, value) => {
+    const finish = await traceOpen(context, label);
+    await page.evaluate(({ label, expected }) => {
+      const observer = new MutationObserver(() => {
+        const opening = document.querySelector('[data-testid="opening-window"]');
+        const tr = opening?.querySelector("tbody tr.ts-row");
+        if (tr?.cells[2]?.getAttribute("aria-readonly") !== "false" ||
+          !expected.every(([column, value]) => tr?.cells[column + 1]?.textContent.trim() === String(value))) return;
+        observer.disconnect();
+        requestAnimationFrame(() => {
+          if (opening.isConnected && !opening.inert && tr.getBoundingClientRect().height > 0) {
+            performance.mark(`g1:${label}:first-window`);
+          }
+        });
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      performance.mark(`g1:${label}:start`);
+    }, { label, expected: formulaValues(value) });
+    const ms = await timed(label, async () => {
+      await action();
+      await page.waitForFunction(label => performance.getEntriesByName(`g1:${label}:first-window`).length > 0, label);
+      await cellsAre(0, formulaValues(value), `g1:${label}:visible`);
+    }, 3000);
+    await ready();
+    const { sheetMs, firstWindowMs, firstWindowSheetMs } = await finish(ms);
+    measure(`${label}_sheet`, sheetMs);
+    measure(`${label}_first_window`, firstWindowMs);
+    measure(`${label}_first_window_sheet`, firstWindowSheetMs);
+  };
 
   console.log(`FIXTURE ${rowCount} rows x 10 columns, 3 formula columns, ${new Date().toLocaleString("sv-SE", { timeZone: "Asia/Tokyo" })} JST`);
-  await timed("open", async () => {
-    await open(folder);
-    await ready();
-    await cellsAre(0, formulaValues(1));
-  }, 3000);
+  await openAndMeasure("open", () => open(folder), 1);
   assert.equal(await gridSize(), rowCount);
   const requests = () => page.evaluate(() => ({ ...window.__capacityEvidence.requests }));
   const openRequests = await requests();
@@ -190,11 +219,7 @@ try {
   });
   await page.reload();
   await waitForColdHome(page);
-  await timed("reopen", async () => {
-    await button("Open saved Working size copy").click();
-    await ready();
-    await cellsAre(0, formulaValues(edits[0][1]));
-  }, 3000);
+  await openAndMeasure("reopen", () => button("Open saved Working size copy").click(), edits[0][1]);
   assert.equal(await gridSize(), rowCount);
   for (const [index, value] of [edits[15], [lastRow, rowCount]]) {
     await reveal(index);
@@ -223,7 +248,16 @@ try {
   await page.reload();
   await waitForColdHome(page);
   await open(bulk);
+  const firstOpeningCell = page.getByTestId("opening-window").locator('tbody tr[aria-rowindex="2"] td[aria-readonly="false"]').first();
+  await firstOpeningCell.press("F2");
+  const openingEditor = page.getByTestId("cell-editor");
+  await openingEditor.fill("Edited while opening");
+  await openingEditor.press("Enter");
   await ready();
+  await cellsAre(0, [[0, "Edited while opening"]]);
+  await button("Undo").click();
+  await ready();
+  await cellsAre(0, [[0, "r0c0"]]);
   await reveal(3999);
   await cellsAre(3999, [[24, "r3999c24"]]);
   await reveal(0);

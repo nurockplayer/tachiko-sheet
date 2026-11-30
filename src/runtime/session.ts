@@ -52,7 +52,14 @@ import {
   type OpaqueProjectExport,
   type ViewWitness,
   type WorkbookView,
+  type PresentOpeningWindow,
 } from "../contracts.js";
+
+const patchRowIndices = new WeakMap<TableProjection["rows"], {
+  columns: TableProjection["columns"];
+  display: boolean;
+  indices: Map<string, number>;
+}>();
 
 /**
  * Kept here because the save-closure adapter serves only contracts and session.
@@ -72,28 +79,34 @@ export function patchTable(table: TableProjection, changed: FieldProjection[], d
     if (previous && !sameValue(previous, field)) return null;
     row.set(field.target.field, field);
   }
-  const rows: TableProjection["rows"] = [];
-  for (const row of table.rows) {
-    const blanks = row.blank_fields ?? [];
-    if (row.fields.length + blanks.length !== columnIds.length) return null;
-    // Stored fields and blanks partition the columns in projection order.
-    let fieldIndex = 0, blankIndex = 0;
-    for (const id of columnIds) {
-      const field = row.fields[fieldIndex];
-      if (field?.target.field === id) {
-        if ((!display && Object.hasOwn(field, "display")) || field.blank === true || field.target.entity !== row.id) return null;
-        fieldIndex++;
-      } else if (blanks[blankIndex] === id) {
-        blankIndex++;
-      } else {
-        return null;
+  let index = patchRowIndices.get(table.rows);
+  if (index?.columns !== table.columns || index.display !== display) {
+    index = { columns: table.columns, display, indices: new Map() };
+    for (const [position, row] of table.rows.entries()) {
+      const blanks = row.blank_fields ?? [];
+      if (row.fields.length + blanks.length !== columnIds.length) return null;
+      // Stored fields and blanks partition the columns in projection order.
+      let fieldIndex = 0, blankIndex = 0;
+      for (const id of columnIds) {
+        const field = row.fields[fieldIndex];
+        if (field?.target.field === id) {
+          if ((!display && Object.hasOwn(field, "display")) || field.blank === true || field.target.entity !== row.id) return null;
+          fieldIndex++;
+        } else if (blanks[blankIndex] === id) {
+          blankIndex++;
+        } else {
+          return null;
+        }
       }
+      if (!index.indices.has(row.id)) index.indices.set(row.id, position);
     }
-    const changes = updates.get(row.id);
-    if (!changes) {
-      rows.push(row);
-      continue;
-    }
+  }
+  // A patch preserves row order, and unchanged rows have already been checked.
+  const rows = table.rows.slice();
+  for (const [entity, changes] of updates) {
+    const position = index.indices.get(entity);
+    if (position === undefined) return null;
+    const row = table.rows[position]!;
     const present = new Map(row.fields.map(field => [field.target.field, field]));
     for (const [id, field] of changes) {
       if (field.blank === true) present.delete(id);
@@ -108,10 +121,10 @@ export function patchTable(table: TableProjection, changed: FieldProjection[], d
     const fields = columnIds.flatMap(id => present.has(id) ? [present.get(id)!] : []);
     const blank_fields = columnIds.filter(id => !present.has(id));
     const { blank_fields: _oldBlanks, ...rest } = row;
-    rows.push({ ...rest, fields, ...(blank_fields.length ? { blank_fields } : {}) });
-    updates.delete(row.id);
+    rows[position] = { ...rest, fields, ...(blank_fields.length ? { blank_fields } : {}) };
   }
-  return updates.size === 0 ? { ...table, rows } : null;
+  patchRowIndices.set(rows, index);
+  return { ...table, rows };
 }
 
 function sameValue(a: unknown, b: unknown): boolean {
@@ -202,6 +215,7 @@ interface ActiveWork {
 interface CoherentRead {
   view: WorkbookView;
   collection: string;
+  summaryDefinitionIds?: readonly string[];
 }
 
 const COHERENT_READ_ATTEMPTS = 3;
@@ -470,24 +484,37 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       const remaining = Math.min(count, first.total_rows - start) - rows.length;
       return remaining > 0 ? rows.concat(await readRange(start + rows.length, remaining)) : rows;
     }
-    const rows = [...windowRows(first, 0, openingWindow ? openingWindow.rows.length : count)];
-    while (rows.length < first.total_rows) {
-      const batch: Promise<TableProjection["rows"]>[] = [];
-      for (let start = rows.length; start < first.total_rows && batch.length < WINDOW_BATCH; start += count) {
-        batch.push(readRange(start, count));
+    const initialRows = windowRows(first, 0, openingWindow ? openingWindow.rows.length : count);
+    const rangeCount = Math.ceil((first.total_rows - initialRows.length) / count);
+    const ranges = new Array<TableProjection["rows"]>(rangeCount);
+    let nextRange = 0;
+    let failed = false;
+    const readers = Array.from({ length: Math.min(rangeCount, WINDOW_BATCH) }, async () => {
+      try {
+        while (!failed && nextRange < rangeCount) {
+          const range = nextRange++;
+          ranges[range] = await readRange(initialRows.length + range * count, count);
+        }
+      } catch (error) {
+        failed = true;
+        throw error;
       }
-      for (const result of await Promise.allSettled(batch)) {
-        if (result.status === "rejected") throw result.reason;
-        rows.push(...result.value);
-      }
+    });
+    for (const result of await Promise.allSettled(readers)) {
+      if (result.status === "rejected") throw result.reason;
     }
-    return { columnsRevision: first.columns_revision, display: true, table: {
-      ...(first.tracker_profile ? { tracker_profile: true } : {}),
-      ...(first.native_table_profile ? { native_table_profile: true } : {}),
-      cell_styling: first.cell_styling,
-      revision: first.revision, collection: first.collection, columns: first.columns, rows,
-      ...(first.column_totals ? { column_totals: first.column_totals } : {}),
-    } };
+    const rows = initialRows.concat(...ranges);
+    return { columnsRevision: first.columns_revision, display: true, table: tableFromWindow(first, rows) };
+  }
+
+  function tableFromWindow(window: TableWindowProjection, rows: TableProjection["rows"]): TableProjection {
+    return {
+      ...(window.tracker_profile ? { tracker_profile: true } : {}),
+      ...(window.native_table_profile ? { native_table_profile: true } : {}),
+      cell_styling: window.cell_styling,
+      revision: window.revision, collection: window.collection, columns: window.columns, rows,
+      ...(window.column_totals ? { column_totals: window.column_totals } : {}),
+    };
   }
 
   /** Work's window totals are whole-table, so every window at one revision carries the same ones (Work #591). */
@@ -503,6 +530,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     expected: number,
     collection: string | null,
     opened?: OpenedWindowProjection,
+    presentOpeningWindow?: PresentOpeningWindow,
   ): Promise<CoherentRead> {
     for (let attempt = 1; ; attempt += 1) {
       const occurrence = await afterUsable(expected, dispatch(kit, () => client.observeOccurrence()));
@@ -519,6 +547,34 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
         continue;
       }
       const key = collection ?? bootstrap.default_collection;
+      const inspect = client.inspectCurrentProject;
+      const inspectProject = async () => {
+        if (!inspect) return;
+        const inspection = await afterUsable(expected, dispatch(kit, () => inspect.call(client)));
+        requireCurrentProjectionRevision(occurrence.revision, inspection.revision, "current project inspection");
+        importedMapping = inspection.import_metadata ?? importedMapping;
+      };
+      const projectView = (table: TableProjection): WorkbookView => ({
+        title: bootstrap.title,
+        ...(importedMapping ? { importMetadata: importedMapping } : {}),
+        ...(openedFromWorkFile ? { openedFromWorkFile: true } : {}),
+        ...(requiresPortableSave ? { requiresPortableSave: true } : {}),
+        occurrence: occurrence.scope,
+        revision: occurrence.revision,
+        collections: bootstrap.collections,
+        table,
+      });
+      const openingWindow = opening?.window;
+      const inspectBeforeWindow = presentOpeningWindow && openingWindow?.native_table_profile &&
+        !bootstrap.keyed_grouped_sum_definition_ids?.length &&
+        openingWindow.start === 0 && openingWindow.total_rows === openingWindow.unfiltered_rows;
+      if (inspectBeforeWindow) await inspectProject();
+      if (inspectBeforeWindow && !importedMapping) {
+        // The Work reply already contains the first rows. Leave the rest to
+        // the existing coherent read after the host can paint this window.
+        const view = projectView(tableFromWindow(openingWindow, openingWindow.rows.slice(0, 32)));
+        await afterUsable(expected, presentOpeningWindow(view, openingWindow.total_rows));
+      }
       const loaded = await queryWholeTable(kit, client, expected, occurrence.revision, key, opening?.window);
       const table = loaded.table;
       if (table.revision !== occurrence.revision) {
@@ -527,26 +583,13 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
         }
         continue;
       }
-      const inspect = client.inspectCurrentProject;
-      if (inspect) {
-        const inspection = await afterUsable(expected, dispatch(kit, () => inspect.call(client)));
-        requireCurrentProjectionRevision(occurrence.revision, inspection.revision, "current project inspection");
-        importedMapping = inspection.import_metadata ?? importedMapping;
-      }
+      if (!inspectBeforeWindow) await inspectProject();
       columnsRevision = loaded.columnsRevision;
       readDisplay = loaded.display;
       liveRead = {
         collection: key,
-        view: {
-          title: bootstrap.title,
-          ...(importedMapping ? { importMetadata: importedMapping } : {}),
-          ...(openedFromWorkFile ? { openedFromWorkFile: true } : {}),
-          ...(requiresPortableSave ? { requiresPortableSave: true } : {}),
-          occurrence: occurrence.scope,
-          revision: occurrence.revision,
-          collections: bootstrap.collections,
-          table,
-        },
+        ...(opening ? { summaryDefinitionIds: bootstrap.keyed_grouped_sum_definition_ids ?? [] } : {}),
+        view: projectView(table),
       };
       return liveRead;
     }
@@ -666,6 +709,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     fromWorkFile = false,
     fromNewTable = false,
     importedMetadata?: InteropMetadata,
+    presentOpeningWindow?: PresentOpeningWindow,
   ): Promise<WorkbookView> {
     let opened: OpenedProjection | OpenedWindowProjection;
     try {
@@ -698,7 +742,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     closed = false;
     let read: CoherentRead;
     try {
-      read = await loadCoherentView(kit, client, expected, null, "window" in opened ? opened : undefined);
+      read = await loadCoherentView(kit, client, expected, null, "window" in opened ? opened : undefined, presentOpeningWindow);
     } catch (error) {
       throw new OpenedProjectionRecoveryError(error);
     }
@@ -745,7 +789,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     });
   }
 
-  function openFiles(files: FileList): Promise<WorkbookView> {
+  function openFiles(files: FileList, presentOpeningWindow?: PresentOpeningWindow): Promise<WorkbookView> {
     const requestedAt = epoch;
     return enqueue(async () => {
       assertNotReplaced(requestedAt);
@@ -753,11 +797,11 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       assertNotReplaced(requestedAt);
       const transfer = await kit.projectTransferFromFiles(files);
       const open = capability(client.openProjectWorkingSize, "working-size project open");
-      return openSession(kit, client, requestedAt, () => open.call(client, transfer));
+      return openSession(kit, client, requestedAt, () => open.call(client, transfer), false, false, undefined, presentOpeningWindow);
     });
   }
 
-  function openCanonical(files: readonly CanonicalProjectFile[], importedMetadata?: InteropMetadata): Promise<WorkbookView> {
+  function openCanonical(files: readonly CanonicalProjectFile[], importedMetadata?: InteropMetadata, presentOpeningWindow?: PresentOpeningWindow): Promise<WorkbookView> {
     const requestedAt = epoch;
     return enqueue(async () => {
       assertNotReplaced(requestedAt);
@@ -775,11 +819,11 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
         return openSession(kit, client, requestedAt, () => open.call(client, transfer, importedMetadata), false, false, importedMetadata);
       }
       const open = capability(client.openProjectWorkingSize, "working-size project open");
-      return openSession(kit, client, requestedAt, () => open.call(client, transfer));
+      return openSession(kit, client, requestedAt, () => open.call(client, transfer), false, false, undefined, presentOpeningWindow);
     });
   }
 
-  async function openWorkFile(bytes: ArrayBuffer, importedMetadata?: InteropMetadata): Promise<WorkbookView> {
+  async function openWorkFile(bytes: ArrayBuffer, importedMetadata?: InteropMetadata, presentOpeningWindow?: PresentOpeningWindow): Promise<WorkbookView> {
     requireWorkFileSize(bytes.byteLength);
     const requestedAt = epoch;
     const transfer = bytes.slice(0);
@@ -804,11 +848,11 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
         }
       }
       const open = capability(client.openPortableRoWorkingSize, "working-size work-file open");
-      return openSession(kit, client, requestedAt, () => open.call(client, transfer), true);
+      return openSession(kit, client, requestedAt, () => open.call(client, transfer), true, false, undefined, presentOpeningWindow);
     });
   }
 
-  function openOpaque(bytes: ArrayBuffer, importedMetadata?: InteropMetadata): Promise<WorkbookView> {
+  function openOpaque(bytes: ArrayBuffer, importedMetadata?: InteropMetadata, presentOpeningWindow?: PresentOpeningWindow): Promise<WorkbookView> {
     const requestedAt = epoch;
     return enqueue(async () => {
       assertNotReplaced(requestedAt);
@@ -827,7 +871,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       // The host record is a core-produced opaque transfer. It is cloned for
       // dispatch only; Sheet never parses, relabels, or rebuilds its bytes.
       const open = capability(client.openProjectWorkingSize, "working-size project open");
-      return openSession(kit, client, requestedAt, () => open.call(client, bytes.slice(0)));
+      return openSession(kit, client, requestedAt, () => open.call(client, bytes.slice(0)), false, false, undefined, presentOpeningWindow);
     });
   }
 
@@ -1079,9 +1123,8 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
   function confirmedMutation(
     witness: ViewWitness,
     command: (client: PublicClient, revision: string) => Promise<PublicationProjection>,
-    authoredSchema = false,
-    refreshRows = false,
-    deletedCollection?: string,
+    { authoredSchema = false, refreshRows = false, deletedCollection, preserveSummaryDefinitions = false }:
+      { authoredSchema?: boolean; refreshRows?: boolean; deletedCollection?: string; preserveSummaryDefinitions?: boolean } = {},
   ) {
     return enqueue(async () => {
       const live = requireWitness(witness);
@@ -1132,6 +1175,8 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
               const { column_totals: _oldTotals, ...table } = patched;
               patchedRead = {
                 collection: live.collection,
+                ...(preserveSummaryDefinitions && liveRead.summaryDefinitionIds
+                  ? { summaryDefinitionIds: liveRead.summaryDefinitionIds } : {}),
                 view: { ...liveRead.view, revision: publication.resulting_revision, table: {
                   ...table, revision: publication.resulting_revision,
                   ...(window.column_totals ? { column_totals: window.column_totals } : {}),
@@ -1168,7 +1213,9 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
   }
 
   function editConfirmed(witness: ViewWitness, target: FieldTarget, change: ScalarEdit) {
-    return confirmedMutation(witness, (client, revision) => dispatchScalarEdit(client, revision, target, change));
+    // Scalar edits can change result values while preserving the definition inventory.
+    return confirmedMutation(witness, (client, revision) => dispatchScalarEdit(client, revision, target, change),
+      { preserveSummaryDefinitions: true });
   }
 
   function insertRow(witness: ViewWitness, collection: string, initializers: RowInitializer[], before?: string, count?: number) {
@@ -1180,7 +1227,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
         ...(before !== undefined ? { position: { before } } : {}),
         ...(count !== undefined ? { count } : {}),
       });
-    }, false, before !== undefined);
+    }, { refreshRows: before !== undefined });
   }
 
   function editCells(witness: ViewWitness, edits: CellEdit[]) {
@@ -1197,7 +1244,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.trackerCommand, "cell move");
       return command.call(client, { type: "move_cells", expected_revision: revision, moves: inputs });
-    }, false, true);
+    }, { refreshRows: true });
   }
 
   function moveCellsAt(witness: ViewWitness, collection: string, moves: PositionalCellMove[]) {
@@ -1205,7 +1252,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.trackerCommand, "worksheet cell move");
       return command.call(client, { type: "move_cells_at", expected_revision: revision, collection, moves: inputs });
-    }, false, true);
+    }, { refreshRows: true });
   }
 
   function writeCellAt(witness: ViewWitness, collection: string, row: number, column: number, input: string | ScalarValueEdit) {
@@ -1232,35 +1279,35 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.trackerCommand, "column addition");
       return command.call(client, { type: "add_column", expected_revision: revision, collection, name, field_type: fieldType, required, ...(inputs ? { initializers: inputs } : {}) });
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function setColumnRequiredness(witness: ViewWitness, collection: string, field: string, required: boolean) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.trackerCommand, "column requiredness");
       return command.call(client, { type: "set_column_requiredness", expected_revision: revision, collection, field, required });
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function setColumnConstraint(witness: ViewWitness, collection: string, field: string, constraint: FieldConstraintInput) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.setColumnConstraint, "column constraint");
       return command.call(client, revision, collection, field, constraint);
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function setColumnWidth(witness: ViewWitness, collection: string, field: string, width: number | null) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.setColumnWidth, "column width");
       return command.call(client, revision, collection, field, width);
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function setTableVisibility(witness: ViewWitness, collection: string, entities: string[], fields: string[], hidden: boolean) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.setTableVisibility, "row and column visibility");
       return command.call(client, revision, collection, entities, fields, hidden);
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function setCellStyle(witness: ViewWitness, collection: string, rows: CellStyleRows, fields: string[], changes: CellStyleChange[]) {
@@ -1278,21 +1325,21 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.setColumnAlignment, "column alignment");
       return command.call(client, revision, collection, field, alignment);
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function setColumnDateFormat(witness: ViewWitness, collection: string, field: string, format: DateFormat | null) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.setColumnDateFormat, "column date format");
       return command.call(client, revision, collection, field, format);
-    }, false, true);
+    }, { refreshRows: true });
   }
 
   function setColumnNumberFormat(witness: ViewWitness, collection: string, field: string, format: NumberFormat | null) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.setColumnNumberFormat, "column number format");
       return command.call(client, revision, collection, field, format);
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function copyFormula(witness: ViewWitness, request: FormulaCopy) {
@@ -1306,42 +1353,42 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.renameTable, "table rename");
       return command.call(client, revision, collection, name);
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function deleteTable(witness: ViewWitness, collection: string) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.deleteTable, "table delete");
       return command.call(client, revision, collection);
-    }, false, false, collection);
+    }, { deletedCollection: collection });
   }
 
   function moveCollection(witness: ViewWitness, collection: string, toIndex: number) {
     return confirmedMutation(witness, (client, revision) => {
       const move = capability(client.moveCollection, "sheet move");
       return move.call(client, revision, collection, toIndex);
-    }, false, true); // Reload Work's collection order after publication.
+    }, { refreshRows: true }); // Reload Work's collection order after publication.
   }
 
   function renameColumn(witness: ViewWitness, collection: string, field: string, name: string) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.trackerCommand, "column rename");
       return command.call(client, { type: "rename_column", expected_revision: revision, collection, field, name });
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function removeColumn(witness: ViewWitness, collection: string, field: string) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.trackerCommand, "column removal");
       return command.call(client, { type: "remove_column", expected_revision: revision, collection, field });
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function moveColumn(witness: ViewWitness, collection: string, field: string, toIndex: number) {
     return confirmedMutation(witness, (client, revision) => {
       const command = capability(client.trackerCommand, "column move");
       return command.call(client, { type: "move_column", expected_revision: revision, collection, field, to_index: toIndex });
-    }, true);
+    }, { authoredSchema: true });
   }
 
   function removeRows(witness: ViewWitness, collection: string, entities: string[]) {
@@ -1645,9 +1692,13 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       const expected = epoch;
       const { kit, client } = await loadKitOnce();
       const query = capability(client.queryKeyedGroupedSum, "keyed grouped-summary query");
-      const bootstrap = await afterUsable(expected, dispatch(kit, () => client.bootstrap()));
-      requireCurrentProjectionRevision(live.revision, bootstrap.revision, "grouped-summary discovery");
-      const ids = bootstrap.keyed_grouped_sum_definition_ids ?? [];
+      let ids = liveRead?.view.revision === live.revision && liveRead.view.occurrence === live.scope
+        ? liveRead.summaryDefinitionIds : undefined;
+      if (!ids) {
+        const bootstrap = await afterUsable(expected, dispatch(kit, () => client.bootstrap()));
+        requireCurrentProjectionRevision(live.revision, bootstrap.revision, "grouped-summary discovery");
+        ids = bootstrap.keyed_grouped_sum_definition_ids ?? [];
+      }
       const results: KeyedGroupedSumResult[] = [];
       for (const id of ids) {
         const result = await afterUsable(expected, dispatch(kit, () => query.call(client, id)));
