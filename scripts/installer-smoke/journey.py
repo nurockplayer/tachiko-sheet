@@ -1,0 +1,187 @@
+"""Drive the installed release app with OS input and read its visible UI."""
+
+import csv
+import io
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from zipfile import ZipFile
+
+import pyautogui as ui
+from PIL import ImageGrab
+
+
+ROOT = Path(__file__).resolve().parents[2]
+MAC = sys.platform == "darwin"
+MOD = "command" if MAC else "ctrl"
+QUIT = ("alt", "f4") if sys.platform == "win32" else (MOD, "q")
+BEFORE = "Before"
+EDITED = "Canary"
+IMPORT_REVIEW = ("Review import preview", "Check each column's type before importing")
+N24 = ROOT / "tests/fixtures/excel/n24-original.xlsx"
+NS = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+
+
+def tokens(text):
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
+def screen_words():
+    screen = ImageGrab.grab()
+    width, height = ui.size()
+    # The grid font needs the extra pixels. Mouse coordinates use logical
+    # display units even when the screenshot is captured on a Retina screen.
+    image = screen.resize((2 * width, 2 * height))
+    data = io.BytesIO()
+    image.save(data, format="PNG")
+    result = subprocess.run(
+        ["tesseract", "stdin", "stdout", "--psm", "11", "tsv"],
+        input=data.getvalue(), capture_output=True, check=True, timeout=15,
+        env={**os.environ, "OMP_THREAD_LIMIT": "1"},
+    )
+    words = []
+    for row in csv.DictReader(io.StringIO(result.stdout.decode("utf-8")), delimiter="\t"):
+        x = (int(row["left"]) + int(row["width"]) // 2) // 2
+        y = (int(row["top"]) + int(row["height"]) // 2) // 2
+        words.extend((token, x, y) for token in tokens(row["text"]))
+    return words
+
+
+def wait_text(app, *phrases, absent=()):
+    wanted = [tokens(phrase) for phrase in phrases]
+    hidden = [tokens(phrase) for phrase in absent]
+    deadline = time.monotonic() + 60
+    while True:
+        if app.poll() is not None:
+            raise RuntimeError(f"App exited with code {app.returncode} while looking for {phrases!r}")
+        words = screen_words()
+        text = [word for word, _, _ in words]
+        matches = [words[i] for i in range(len(words)) if any(text[i:i + len(marker)] == marker for marker in wanted)]
+        hidden_present = any(text[i:i + len(marker)] == marker for i in range(len(words)) for marker in hidden)
+        if matches and not hidden_present:
+            # The cell is below its possible echo in the formula bar.
+            return max(matches, key=lambda item: item[2])[1:]
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"Expected one of {phrases!r} on screen. Last OCR: {' '.join(text)[:1200]}")
+        time.sleep(0.5)
+
+
+def start(program, document):
+    print(f"Open {document.name} with {program}", flush=True)
+    if MAC:
+        return subprocess.Popen(["open", "-n", "-W", "-a", program, document])
+    return subprocess.Popen([program, document])
+
+
+def quit_app(app, *, discard=False):
+    ui.hotkey(*QUIT)
+    if discard:
+        # The native dialog defaults to Discard and Close. The sheet behind
+        # it also has a Discard button for row drafts.
+        wait_text(app, "they will be lost")
+        ui.press("enter")
+    code = app.wait(timeout=30)
+    if code != 0:
+        raise RuntimeError(f"Quit returned exit code {code}")
+
+
+def open_xlsx(app, value):
+    wait_text(app, *IMPORT_REVIEW)
+    # The fixture's fidelity findings put focus on the heading. Shift+Tab
+    # wraps to Import file, whose light-on-accent label OCR can miss.
+    ui.hotkey("shift", "tab")
+    ui.press("enter")
+    wait_text(app, "Save a copy", absent=IMPORT_REVIEW)
+    return wait_text(app, value, absent=IMPORT_REVIEW)
+
+
+def edit_cell(app, cell, value):
+    ui.doubleClick(*cell, interval=0.1)
+    ui.hotkey(MOD, "a")
+    ui.write(value, interval=0.07)
+    ui.press("enter")
+    wait_text(app, value)
+
+
+def a2(path):
+    with ZipFile(path) as workbook:
+        sheet = ET.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+        cell = sheet.find(".//s:c[@r='A2']", NS)
+        if cell is None:
+            raise AssertionError("The on-disk workbook has no A2")
+        if cell.get("t") == "s":
+            strings = ET.fromstring(workbook.read("xl/sharedStrings.xml"))
+            cell = strings.findall("s:si", NS)[int(cell.findtext("s:v", namespaces=NS))]
+        return "".join(cell.itertext()).strip()
+
+
+def smoke(program, directory, apps):
+    work = directory / "smoke.ro"
+    shutil.copyfile(ROOT / "public/templates/budget.ro", work)
+    workbook = directory / "smoke.xlsx"
+    shutil.copyfile(N24, workbook)
+    original = workbook.read_bytes()
+    assert a2(workbook) == BEFORE
+
+    app = start(program, work)
+    apps.append(app)
+    wait_text(app, "Groceries")
+    quit_app(app)
+    print(".ro contents opened: PASS", flush=True)
+
+    app = start(program, workbook)
+    apps.append(app)
+    edit_cell(app, open_xlsx(app, BEFORE), EDITED)
+    ui.hotkey(MOD, "s")
+    deadline = time.monotonic() + 60
+    while workbook.read_bytes() == original and time.monotonic() < deadline:
+        if app.poll() is not None:
+            raise RuntimeError(f"App exited with code {app.returncode} before saving the original XLSX")
+        time.sleep(0.5)
+    assert workbook.read_bytes() != original, "Save did not change the original path"
+    assert a2(workbook) == EDITED, "Save did not write the new A2 at the original path"
+    wait_text(app, "Unchanged", "Saved on this device")
+    quit_app(app)
+    print("Edit, Save to the original XLSX, and quit: PASS", flush=True)
+
+    app = start(program, workbook)
+    apps.append(app)
+    open_xlsx(app, EDITED)
+    quit_app(app, discard=True)
+    print("Relaunch and reopen shows the saved edit: PASS", flush=True)
+
+    refused = directory / "refused.xlsx"
+    # Work imports this unsupported part but refuses to overwrite its source.
+    with ZipFile(N24) as seed, ZipFile(refused, "w") as target:
+        for name in seed.namelist():
+            target.writestr(name, seed.read(name))
+        target.writestr("docProps/custom.xml", "<Properties/>")
+    refused_bytes = refused.read_bytes()
+    app = start(program, refused)
+    apps.append(app)
+    edit_cell(app, open_xlsx(app, BEFORE), "Rejected")
+    ui.hotkey(MOD, "s")
+    wait_text(app, "Could not save to the original XLSX")
+    # OCR can misread the final l in the source part's .xml suffix.
+    wait_text(app, "custom.xml", "docProps custom")
+    quit_app(app, discard=True)
+    assert refused.read_bytes() == refused_bytes, "Refused Save changed the original bytes"
+    print("Save refusal preserved every original byte: PASS", flush=True)
+
+
+if __name__ == "__main__":
+    apps = []
+    with tempfile.TemporaryDirectory(prefix="sheet-installer-smoke-") as directory:
+        try:
+            smoke(Path(sys.argv[1]).resolve(strict=True), Path(directory), apps)
+        finally:
+            for app in apps:
+                if app.poll() is None:
+                    app.kill()
+                    app.wait(timeout=10)

@@ -54,7 +54,9 @@ sleep 10
 kill -0 "$pid" 2>/dev/null || fail 'process exited during 10-second hold'
 kill -TERM "$pid"
 for ((i=0; i<15; i++)); do
-  if ! kill -0 "$pid" 2>/dev/null; then wait "$pid" || true; pid=""; echo 'installer-smoke macos: PASS'; exit 0; fi
+  if ! kill -0 "$pid" 2>/dev/null; then wait "$pid" || true; pid=""; break; fi
   sleep 1
 done
-fail 'process did not exit within 15 seconds'
+[[ -z "$pid" ]] || fail 'process did not exit within 15 seconds'
+python "$(dirname "$0")/journey.py" "$app"
+echo 'installer-smoke macos: PASS'

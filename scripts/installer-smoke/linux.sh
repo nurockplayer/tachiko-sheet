@@ -19,13 +19,15 @@ echo "$mime"
 [[ ";${mime#MimeType=}" == *';application/x-tachiko-work;'* ]] || fail 'desktop file does not register the .ro MIME type'
 chmod +x "$appimage"
 fixture=$(realpath "$(dirname "$0")/../../public/templates/budget.ro")
+journey=$(realpath "$(dirname "$0")/journey.py")
 smoke() {
   local program=$1 mode=${2:-direct}
-  xvfb-run -a dbus-run-session -- bash -c '
+  xvfb-run -a -s "-screen 0 1440x1000x24" dbus-run-session -- bash -c '
     set -euo pipefail
     home=$(mktemp -d)
     pid=""
-    cleanup() { if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then kill -KILL "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; rm -rf "$home"; }
+    wm=""
+    cleanup() { if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then kill -KILL "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; if [[ -n "$wm" ]]; then kill "$wm"; wait "$wm" || true; fi; rm -rf "$home"; }
     trap cleanup EXIT
     export HOME="$home"
     if [[ "$2" == shell ]]; then
@@ -61,11 +63,21 @@ smoke() {
     echo "visible window + 10-second hold: PASS ($2)"
     kill -TERM "$pid"
     for ((i=0; i<15; i++)); do
-      if ! kill -0 "$pid" 2>/dev/null; then wait "$pid" || true; pid=""; exit 0; fi
+      if ! kill -0 "$pid" 2>/dev/null; then wait "$pid" || true; pid=""; break; fi
       sleep 1
     done
-    echo "process did not exit within 15 seconds" >&2; exit 1
-  ' _ "$program" "$mode" "$fixture" "$(basename "$desktop")" || fail "launch check failed: $program ($mode)"
+    [[ -z "$pid" ]] || { echo "process did not exit within 15 seconds" >&2; exit 1; }
+    if [[ "$2" == direct ]]; then
+      # Let Openbox manage the app window before the journey sends keystrokes.
+      openbox --startup "touch \"$home/openbox-ready\"" & wm=$!
+      for ((i=0; i<100; i++)); do
+        [[ -f "$home/openbox-ready" ]] && break
+        sleep 0.1
+      done
+      [[ -f "$home/openbox-ready" ]] || { echo "Openbox did not start within 10 seconds" >&2; exit 1; }
+      python "$5" "$1"
+    fi
+  ' _ "$program" "$mode" "$fixture" "$(basename "$desktop")" "$journey" || fail "installed app smoke failed: $program ($mode)"
 }
 smoke "$binary"
 smoke "$appimage"

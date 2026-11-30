@@ -140,6 +140,10 @@ jobs:
             desktop-evidence/production/identity.json
             desktop-evidence/production/ENGINEERING-NOTICE.txt
 
+      - name: Install production smoke dependencies
+        shell: bash
+        run: bash scripts/installer-smoke/setup-ci.sh
+
       - name: Install the production DMG and start the app
         run: bash scripts/installer-smoke/macos.sh desktop-evidence/production/Tachiko-Sheet.dmg
 
