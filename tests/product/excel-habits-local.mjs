@@ -145,6 +145,7 @@ async function addRow(page, values, expectedRows) {
   const count = await cells.count();
   assert.ok(values.length > 0 && values.length <= count, "the entry row has a cell for every value");
   for (let index = 0; index < values.length; index += 1) {
+    if (values[index] === "" && index < values.length - 1) continue;
     await cells.nth(index).dblclick();
     const editor = page.getByTestId("cell-editor");
     await editor.waitFor();
@@ -169,6 +170,18 @@ async function replaceCell(page, id, text) {
 async function fillHandleBox(page) {
   const cell = await page.getByTestId("fill-handle").locator("xpath=ancestor::td").boundingBox();
   return { x: cell.x + cell.width - 7, y: cell.y + cell.height - 7, width: 7, height: 7 };
+}
+
+async function dragFillHandle(page, targetId, modifier) {
+  const handle = await fillHandleBox(page);
+  const target = await page.getByTestId(targetId).boundingBox();
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  if (modifier) await page.keyboard.down(modifier);
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 8 });
+  await page.mouse.up();
+  if (modifier) await page.keyboard.up(modifier);
+  await settle(page);
 }
 
 async function dragCells(page, from, to) {
@@ -1213,20 +1226,16 @@ const cases = [
     assert.equal(await cellText(page, await projection(page), 3, 1), "9", "double-clicking the fill handle did not fill to the adjacent column's last row");
     await assertFillSelection(doubleTable, [0, 1, 2, 3], 1, "double-click");
 
-    // A selection of several rows is refused with a message and changes nothing.
+    // Double-click fill still requires a one-row source.
     await page.getByTestId(cellIdFor(doubleTable, 0, 0)).click();
     await page.getByTestId(cellIdFor(doubleTable, 1, 0)).click({ modifiers: ["Shift"] });
     const beforeRangeDrag = await snapshot();
     const rangeHandle = await fillHandleBox(page);
-    const rangeTarget = await page.getByTestId(cellIdFor(doubleTable, 3, 0)).boundingBox();
-    await page.mouse.move(rangeHandle.x + rangeHandle.width / 2, rangeHandle.y + rangeHandle.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(rangeTarget.x + rangeTarget.width / 2, rangeTarget.y + rangeTarget.height / 2, { steps: 8 });
-    await page.mouse.up();
+    await page.mouse.dblclick(rangeHandle.x + rangeHandle.width / 2, rangeHandle.y + rangeHandle.height / 2);
     await settle(page);
-    assert.match((await page.locator(".ts-clipboard-status").first().textContent()).trim(), /^Fill from one row\./, "dragging a multi-row selection's handle announced nothing");
-    assert.deepEqual(await snapshot(), beforeRangeDrag, "dragging a multi-row selection's handle changed cells");
-    await assertFillSelection(doubleTable, [0, 1], 0, "refused multi-row fill");
+    assert.match((await page.locator(".ts-clipboard-status").first().textContent()).trim(), /^Double-click to fill from one row/);
+    assert.deepEqual(await snapshot(), beforeRangeDrag, "double-clicking a multi-row selection's handle changed cells");
+    await assertFillSelection(doubleTable, [0, 1], 0, "refused multi-row double-click fill");
 
     // The existing ways to fill still work.
     await dragCells(page, cellIdFor(doubleTable, 0, 0), cellIdFor(doubleTable, 1, 0));
@@ -1396,6 +1405,94 @@ const cases = [
     const rightFormula = xml.match(/<c\b[^>]*\br="D3"[^>]*>\s*<f>([^<]+)<\/f>/)?.[1];
     assert.equal(leftFormula, `(${sheet}A$2+${sheet}$A$2)`);
     assert.equal(rightFormula, `(${sheet}B$2+${sheet}$A$2)`);
+  } },
+  { id: "22a", name: "Fill a numeric series and toggle copy", tier: "A", run: async (page) => {
+    await newTable(page, "Numeric fill", [{ name: "Value", type: "number" }]);
+    const original = ["1", "2", "9", "9", "9"];
+    for (const [row, value] of original.entries()) await addRow(page, [value], row + 1);
+    const table = await projection(page);
+    const id = row => cellIdFor(table, row, 0);
+    const values = () => Promise.all(original.map((_, row) => cellText(page, table, row, 0)));
+    const mac = await page.evaluate(() => /mac/i.test(navigator.platform));
+    const modifier = mac ? "Alt" : "Control";
+    const undo = async () => {
+      await page.getByRole("button", { name: "Undo", exact: true }).click();
+      await settle(page);
+      assert.deepEqual(await values(), original);
+    };
+    const fill = async (two, toggle) => {
+      await page.getByTestId(id(0)).click();
+      if (two) await page.getByTestId(id(1)).click({ modifiers: ["Shift"] });
+      await dragFillHandle(page, id(4), toggle ? modifier : undefined);
+    };
+    await fill(false, false);
+    assert.deepEqual(await values(), ["1", "1", "1", "1", "1"]);
+    await undo();
+    await fill(false, true);
+    assert.deepEqual(await values(), ["1", "2", "3", "4", "5"]);
+    await undo();
+    await fill(true, true);
+    assert.deepEqual(await values(), ["1", "2", "1", "2", "1"]);
+    await undo();
+    await fill(true, false);
+    assert.deepEqual(await values(), ["1", "2", "3", "4", "5"]);
+    await undo();
+    await fill(true, false);
+    await saveCopy(page, "numeric-series");
+    await home(page);
+    await page.getByRole("button", { name: "Open saved numeric-series", exact: true }).click();
+    await waitForCellText(page, id(4), "5");
+    assert.deepEqual(await values(), ["1", "2", "3", "4", "5"]);
+  } },
+  { id: "22b", name: "Fill calendar and numbered text series", tier: "A", run: async (page) => {
+    await newTable(page, "Calendar and text fill", [
+      { name: "Day", type: "date" }, { name: "Month date", type: "date" },
+      { name: "Weekday", type: "text" }, { name: "Month", type: "text" }, { name: "Item", type: "text" },
+    ]);
+    await addRow(page, ["2026-12-01", "2026-01-31", "Sat", "December", "Item 1"], 1);
+    await addRow(page, ["2026-01-01", "2026-02-28", "old", "old", "old"], 2);
+    await addRow(page, ["2026-01-01", "2026-01-01", "old", "old", "old"], 3);
+    const table = await projection(page);
+    const id = (row, column) => cellIdFor(table, row, column);
+    await page.getByTestId(id(0, 0)).click();
+    await page.getByTestId(id(0, 4)).click({ modifiers: ["Shift"] });
+    await dragFillHandle(page, id(2, 4));
+    const filled = await projection(page);
+    for (const [index, expected] of [[1, ["2026-12-02", "Sun", "January", "Item 2"]], [2, ["2026-12-03", "Mon", "February", "Item 3"]]]) {
+      assert.deepEqual([0, 2, 3, 4].map(column => fieldAt(filled, index, column).stored.value), expected);
+    }
+    await replaceCell(page, id(1, 1), "2026-02-28");
+    await page.getByTestId(id(0, 1)).click();
+    await page.getByTestId(id(1, 1)).click({ modifiers: ["Shift"] });
+    await dragFillHandle(page, id(2, 1));
+    assert.equal(fieldAt(await projection(page), 2, 1).stored.value, "2026-03-31");
+  } },
+  { id: "22c", name: "Keep extending a series while the grid scrolls", tier: "A", run: async (page) => {
+    await newTable(page, "Series beyond the viewport", [{ name: "Value", type: "number" }]);
+    for (const [row, value] of ["1", "2", "9", "9", "9"].entries()) await addRow(page, [value], row + 1);
+    const table = await projection(page);
+    const id = row => cellIdFor(table, row, 0);
+    const grid = page.locator(".ts-grid-scroll");
+    const bottom = await grid.evaluate(node => {
+      const header = node.querySelector("thead").getBoundingClientRect().height;
+      const row = node.querySelector("tr.ts-row").getBoundingClientRect().height;
+      node.style.minHeight = "0";
+      node.style.maxHeight = `${header + row * 2.5}px`;
+      node.scrollTop = 0;
+      return node.getBoundingClientRect().top + node.clientTop + node.clientHeight;
+    });
+    await page.getByTestId(id(0)).click();
+    await page.getByTestId(id(1)).click({ modifiers: ["Shift"] });
+    const handle = await fillHandleBox(page);
+    const x = handle.x + handle.width / 2;
+    await page.mouse.move(x, handle.y + handle.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x, bottom + 8, { steps: 8 });
+    await expect(page.getByTestId(id(4))).toHaveClass(/ts-cell--fill-preview/);
+    assert.ok(await grid.evaluate(node => node.scrollTop > 0), "the grid did not scroll");
+    await page.mouse.up();
+    await waitForCellText(page, id(4), "5");
+    assert.deepEqual(await Promise.all([2, 3, 4].map(row => cellText(page, table, row, 0))), ["3", "4", "5"]);
   } },
   { id: "23", name: "Row operations", tier: "A", budgetMs: 45_000, run: async (page) => {
     await example(page);
@@ -2136,8 +2233,18 @@ const cases = [
     assert.equal(await isFormula(3), false, "the cell menu's Paste values pasted the formula");
     await settle(page);
 
-    // A slow clipboard read pastes nothing if the active cell moved meanwhile, with no range selected.
     const qty = (row) => cellIdFor(sums, row, 0);
+    // Paste also accepts an ordinary copied value.
+    await page.getByTestId(qty(0)).click();
+    await page.keyboard.press("Control+c");
+    await settle(page);
+    await page.getByTestId(total(3)).click();
+    await page.keyboard.press("Control+Alt+v");
+    await choice("Paste").click();
+    await waitForCellText(page, total(3), "2");
+    await settle(page);
+
+    // A slow clipboard read pastes nothing if the active cell moved meanwhile, with no range selected.
     await page.evaluate(() => { navigator.clipboard.readText = () => new Promise((resolve) => setTimeout(() => resolve("99"), 1000)); });
     await page.getByTestId(qty(0)).click();
     await page.keyboard.press("Control+Shift+v");
@@ -2151,6 +2258,67 @@ const cases = [
     await page.evaluate(() => { navigator.clipboard.readText = () => Promise.reject(new Error("refused")); });
     await page.keyboard.press("Control+Shift+v");
     await page.locator(".ts-clipboard-status").filter({ hasText: "Paste values isn't available" }).waitFor();
+  } },
+  { id: "40a", name: "Paste Special letters and Transpose", tier: "B", budgetMs: 60_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "Transpose", [{ name: "A", type: "number" }, { name: "B", type: "number" }, { name: "C", type: "number" }, { name: "Note" }]);
+    await addRow(page, ["1", "2", "3", "r1"], 1);
+    await addRow(page, ["4", "5", "6", "r2"], 2);
+    for (let row = 3; row <= 5; row += 1) await addRow(page, ["", "", "", `r${row}`], row);
+    const table = await projection(page);
+    const id = (row, column) => cellIdFor(table, row, column);
+
+    // Copy the 2x3 block A2:C3 and paste it transposed at A4 with Ctrl+Alt+V, E.
+    await page.getByTestId(id(0, 0)).click();
+    await page.keyboard.press("Shift+ArrowRight");
+    await page.keyboard.press("Shift+ArrowRight");
+    await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.press("Control+c");
+    await settle(page);
+    await page.getByTestId(id(2, 0)).click();
+    await page.keyboard.press("Control+Alt+v");
+    await page.getByRole("menuitem", { name: /Transpose/ }).waitFor();
+    await page.keyboard.press("e");
+    const expected = [[2, 0, "1"], [2, 1, "4"], [3, 0, "2"], [3, 1, "5"], [4, 0, "3"], [4, 1, "6"]];
+    for (const [row, column, text] of expected) await waitForCellText(page, id(row, column), text);
+    await waitForCellText(page, id(2, 2), "");
+
+    // One Undo removes the whole transposed block.
+    await settle(page);
+    await page.keyboard.press("Control+z");
+    for (const [row, column] of expected) await waitForCellText(page, id(row, column), "");
+
+    // Right-click offers Paste Special… with the same choices.
+    await page.getByTestId(id(2, 0)).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Paste Special…", exact: true }).click();
+    await page.getByRole("menuitem", { name: /Transpose/ }).waitFor();
+    await page.keyboard.press("Escape");
+    await settle(page);
+
+    // Text that a Number column cannot hold is refused as a whole: nothing changes.
+    await page.evaluate(() => { navigator.clipboard.readText = () => Promise.resolve("7\tabc"); });
+    await page.getByTestId(id(2, 2)).click();
+    await page.keyboard.press("Control+Alt+v");
+    await page.keyboard.press("e");
+    await page.locator(".ts-clipboard-status").waitFor();
+    await settle(page);
+    assert.equal(await cellText(page, table, 2, 2), "", "a refused transpose wrote its first value");
+    assert.equal(await cellText(page, table, 3, 2), "", "a refused transpose wrote part of the block");
+
+    // V pastes a value, never the formula.
+    await page.getByTestId(id(0, 2)).press("F2");
+    await page.getByTestId("cell-editor").waitFor();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("=A2*B2");
+    await page.keyboard.press("Enter");
+    await waitForCellText(page, id(0, 2), "2");
+    await page.getByTestId(id(0, 2)).click();
+    await page.keyboard.press("Control+c");
+    await settle(page);
+    await page.getByTestId(id(1, 2)).click();
+    await page.keyboard.press("Control+Alt+v");
+    await page.keyboard.press("v");
+    await waitForCellText(page, id(1, 2), "2");
+    assert.equal(fieldAt(await projection(page), 1, 2)?.formula ?? null, null, "V pasted the formula");
   } },
   { id: "41", name: "Change reference mode", tier: "B", run: async (page) => {
     await newTable(page, "Cycle", [{ name: "Qty", type: "number" }, { name: "Price", type: "number" }, { name: "Total", type: "number" }]);
@@ -3296,9 +3464,9 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", ...baseIds.slice(21), "53", "N1", "N2", "N3", "N4", "N16", "N24"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
-  console.error(`HARNESS: the case list is not 01-52 plus 21a, 53, N1-N4, N16 and N24 (got ${cases.length}).`);
+  console.error(`HARNESS: the case list is not 01-53 plus 21a, 22a-22c, 40a, N1-N4, N16 and N24 (got ${cases.length}).`);
   await browser.close();
   process.exit(1);
 }
@@ -3332,6 +3500,12 @@ for (const testCase of cases) {
   await installDistRoutes(context, dist);
   await installPublishedTablePatcher(context);
   await context.addInitScript(evidence);
+  if (testCase.id === "40a") {
+    // A real Copy supersedes the external clipboard read stub in this case.
+    await context.addInitScript(() => {
+      document.addEventListener("copy", () => { delete navigator.clipboard.readText; }, true);
+    });
+  }
   const page = await context.newPage();
   page.setDefaultTimeout(testCase.waitMs ?? 4000);
   let outcome = "PASS";

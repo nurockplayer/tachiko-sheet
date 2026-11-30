@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { cutBlockRefusal, PASTE_MAX_CHARS, PASTE_MAX_ROWS, clipboardBoolean, decodeTsv, encodeTsv, pasteRefusal, rectangle, routePaste, stepAddress, type PasteContext } from "./clipboard.js";
+import { cutBlockRefusal, PASTE_MAX_CHARS, PASTE_MAX_ROWS, clipboardBoolean, decodeTsv, encodeTsv, pasteRefusal, rectangle, routePaste, stepAddress, transposeClipboardRows, type PasteContext } from "./clipboard.js";
+
+describe("transpose clipboard rows", () => {
+  it("swaps axes while preserving blank and quoted cells", () => {
+    expect(transposeClipboardRows(decodeTsv('1\t\t"a\tb"\n4\t5\t6'))).toEqual([["1", "4"], ["", "5"], ["a\tb", "6"]]);
+  });
+  it("refuses ragged input and a transpose beyond the clipboard row limit", () => {
+    expect(() => transposeClipboardRows(decodeTsv("a\tb\nc"))).toThrow(/different widths/);
+    expect(() => transposeClipboardRows([Array(PASTE_MAX_ROWS + 1).fill("")])).toThrow(/row limit/);
+  });
+});
 
 describe("quoted TSV", () => {
   it.each([
