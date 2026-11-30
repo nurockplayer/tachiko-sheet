@@ -7,7 +7,7 @@ Captured 2026-12-01 JST from the full 30-file corpus on Sheet `30b4d65`, using W
 | Files opened | 21/30 |
 | Files refused at open | 9 |
 | Opened XLSX saved in place | 1/16 |
-| Exact formula cells retained on written XLSX | 17/61 |
+| Exact formula cells retained on written XLSX | 0/61 |
 | Merges retained | 0/4 |
 | Explicit column widths retained | 5/8 |
 | Number formats retained | 3/14 |
