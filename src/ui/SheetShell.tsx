@@ -2064,7 +2064,7 @@ export function SheetShell(props: SheetShellProps) {
     const pasteBlocked = controlsLocked || rowCommandPendingRef.current || currentness !== "current" || cellDraftActive || formulaDraftActive || anyNotesDraft || hasInvalidReportDraft || rowDraft?.needsReview === true || modalInteractionOpen;
     const cutSource = pasteSource?.cut?.text.replaceAll("\r\n", "\n") === text.replaceAll("\r\n", "\n") ? pasteSource : null;
     if (cutSource?.cut) {
-      if (mode === "transpose" || mode === "formulas") {
+      if (mode === "transpose") {
         announceClipboard("Copy the source cells before using this Paste Special option. Nothing was pasted.", true, true);
         return;
       }
@@ -2175,8 +2175,9 @@ export function SheetShell(props: SheetShellProps) {
       return;
     }
     const copied = copiedFormulaRef.current;
-    if ((mode === "paste" || mode === "formulas") && !draft && (unallocated || onCopyFormula) && copied && copied.identity === collectionIdentity && Boolean(table.native_table_profile)
-      && decoded.length === 1 && decoded[0]?.length === 1 && decoded[0][0] === copied.text) {
+    const copiedFormulaMatches = copied && decoded.length === 1 && decoded[0]?.length === 1 && decoded[0][0] === copied.text;
+    if ((mode === "paste" || mode === "formulas") && copiedFormulaMatches &&
+      !draft && (unallocated || onCopyFormula) && copied.identity === collectionIdentity && Boolean(table.native_table_profile)) {
       if (pasteBlocked) { announceClipboard("Finish the current edit or operation before pasting.", true); return; }
       if (rowDraftActive) { announceClipboard("Add or discard the new row first.", true); return; }
       if (unallocated) { announceClipboard("Pasting a formula requires an existing cell. Nothing was pasted.", true, true); return; }
@@ -2199,7 +2200,7 @@ export function SheetShell(props: SheetShellProps) {
         // The plan is pure; anything else falls back to the ordinary value paste.
       }
     }
-    if (mode === "formulas") {
+    if (mode === "formulas" && copiedFormulaMatches) {
       announceClipboard("No copied formula is available for this destination. Copy a formula cell and paste into its column in the same table. Nothing was pasted.", true, true);
       return;
     }

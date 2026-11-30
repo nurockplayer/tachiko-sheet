@@ -2233,8 +2233,18 @@ const cases = [
     assert.equal(await isFormula(3), false, "the cell menu's Paste values pasted the formula");
     await settle(page);
 
-    // A slow clipboard read pastes nothing if the active cell moved meanwhile, with no range selected.
     const qty = (row) => cellIdFor(sums, row, 0);
+    // Paste also accepts an ordinary copied value.
+    await page.getByTestId(qty(0)).click();
+    await page.keyboard.press("Control+c");
+    await settle(page);
+    await page.getByTestId(total(3)).click();
+    await page.keyboard.press("Control+Alt+v");
+    await choice("Paste").click();
+    await waitForCellText(page, total(3), "2");
+    await settle(page);
+
+    // A slow clipboard read pastes nothing if the active cell moved meanwhile, with no range selected.
     await page.evaluate(() => { navigator.clipboard.readText = () => new Promise((resolve) => setTimeout(() => resolve("99"), 1000)); });
     await page.getByTestId(qty(0)).click();
     await page.keyboard.press("Control+Shift+v");
