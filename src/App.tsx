@@ -452,10 +452,9 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
     return () => { current = false; cancelAnimationFrame(frame); };
   }, [runtime, view]);
   const importBytesRef = useRef<ArrayBuffer | null>(null);
-  const inspectedXlsxRef = useRef(new WeakMap<ImportInspection, XlsxSaveTarget>());
-  const openedXlsxRef = useRef<{ occurrence: string; name: string; save: XlsxSaveTarget } | null>(null);
-  const openedXlsx = openedXlsxRef.current;
-  const openedXlsxName = openedXlsx && openedXlsx.occurrence === view?.occurrence ? openedXlsx.name : null;
+  const inspectedXlsxRef = useRef(new WeakMap<ImportInspection, XlsxSaveTarget | string>());
+  const openedXlsxRef = useRef<{ occurrence: string; name: string; target: XlsxSaveTarget | string } | null>(null);
+  const openedXlsx = openedXlsxRef.current?.occurrence === view?.occurrence ? openedXlsxRef.current : null;
   // Cancel bumps this, so an inspection still running (a Separator or Text
   // encoding re-read) cannot reopen the preview it was cancelled from.
   const inspectGenerationRef = useRef(0);
@@ -1560,9 +1559,9 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       // latest same-occurrence report, dirty marker, and save receipt.
       checkpointBeforeOpen(true);
       setCurrentness("pending");
-      const save = inspectedXlsxRef.current.get(pending);
-      const imported = await runtime.importSpreadsheet(bytes, pending.format, { delimiter: pending.csv?.delimiter ?? ",", header: true, ...(pending.keepSummaryRows ? { keep_summary_rows: true } : {}) }, selection, Boolean(save));
-      openedXlsxRef.current = save ? { occurrence: imported.view.occurrence, name: pending.name, save } : null;
+      const target = inspectedXlsxRef.current.get(pending);
+      const imported = await runtime.importSpreadsheet(bytes, pending.format, { delimiter: pending.csv?.delimiter ?? ",", header: true, ...(pending.keepSummaryRows ? { keep_summary_rows: true } : {}) }, selection, typeof target === "function");
+      openedXlsxRef.current = target === undefined ? null : { occurrence: imported.view.occurrence, name: pending.name, target };
       // Import installs a different work occurrence. Never present an older
       // work's groups or definition IDs against this newly imported view.
       installJ4DefinitionIds([]);
@@ -2656,10 +2655,11 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
           onHistory={runHistory}
           onCreateCopy={createCopy}
           boundCopyName={boundCopyRef.current?.occurrence === view?.occurrence ? boundCopyName : null}
-          openedXlsxName={openedXlsxName}
+          openedXlsxName={typeof openedXlsx?.target === "function" ? openedXlsx.name : null}
+          openedXlsxCopyReason={typeof openedXlsx?.target === "string" ? openedXlsx.target : null}
           onSave={async () => {
             const target = openedXlsxRef.current;
-            if (target && target.occurrence === viewRef.current?.occurrence) return saveOpenedXlsx(target.save);
+            if (typeof target?.target === "function" && target.occurrence === viewRef.current?.occurrence) return saveOpenedXlsx(target.target);
             const binding = boundCopyRef.current;
             if (!binding || binding.occurrence !== viewRef.current?.occurrence) return false;
             const outcome = await createCopy(binding.copy.name, binding.copy);

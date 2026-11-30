@@ -7,13 +7,31 @@ export async function observeTableProjections(context) {
       constructor(...args) {
         super(...args);
         this.addEventListener("message", event => {
-          // Tables above 1,000 rows arrive as unfiltered windows (Work A-03); assemble them.
-          if (event.data.response?.type === "table") window.__observedTable = structuredClone(event.data.response.payload);
-          if (event.data.response?.type === "table_window") {
-            const w = structuredClone(event.data.response.payload);
-            if (w.start === 0 || !this.__windowTable || this.__windowTable.revision !== w.revision) this.__windowTable = { ...(w.tracker_profile ? { tracker_profile: true } : {}), ...(w.native_table_profile ? { native_table_profile: true } : {}), revision: w.revision, collection: w.collection, columns: w.columns, rows: [] };
-            this.__windowTable.rows.push(...w.rows);
-            if (this.__windowTable.rows.length >= w.total_rows) { const assembled = this.__windowTable; this.__windowTable = null; window.__observedTable = assembled; }
+          const response = event.data.response;
+          if (response?.type === "table") {
+            this.__windowTable = null;
+            window.__observedTable = structuredClone(response.payload);
+          }
+          // Open can supply the first rows. Later replies can arrive out of order
+          // when a byte-limited window needs a continuation.
+          const projection = response?.type === "opened_window" ? response.payload.window :
+            response?.type === "table_window" ? response.payload : undefined;
+          if (projection && (projection.rows.length > 0 || projection.total_rows === 0)) {
+            const w = structuredClone(projection);
+            if (w.start === 0 || this.__windowTable?.revision !== w.revision ||
+                this.__windowTable.collection.key !== w.collection.key) {
+              this.__windowTable = {
+                ...(w.tracker_profile ? { tracker_profile: true } : {}),
+                ...(w.native_table_profile ? { native_table_profile: true } : {}),
+                revision: w.revision, collection: w.collection, columns: w.columns, rows: Array(w.total_rows),
+              };
+            }
+            const table = this.__windowTable;
+            w.rows.forEach((row, index) => { table.rows[w.start + index] = row; });
+            if (response.type === "table_window" && !table.rows.includes(undefined)) {
+              window.__observedTable = table;
+              this.__windowTable = null;
+            }
           }
         });
       }

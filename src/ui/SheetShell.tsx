@@ -640,6 +640,7 @@ export function SheetShell(props: SheetShellProps) {
     onCreateCopy,
     boundCopyName = null,
     openedXlsxName = null,
+    openedXlsxCopyReason = null,
     onSave,
     onDeleteCopy,
     onClose,
@@ -2380,7 +2381,7 @@ export function SheetShell(props: SheetShellProps) {
     try {
       const allocatedArea = worksheet ? { ...area,
         bottom: Math.min(area.bottom, displayRows.findIndex(row => row.id.startsWith("worksheet-row:")) - 1),
-        right: Math.min(area.right, table.columns.length - 1),
+        right: Math.min(area.right, columns.findIndex(column => column.id.startsWith("worksheet-column:")) - 1),
       } : area;
       const edits = allocatedArea.bottom < allocatedArea.top || allocatedArea.right < allocatedArea.left ? []
         : clearCellEdits(displayRows, columns, allocatedArea, Boolean(table.native_table_profile));
@@ -5254,7 +5255,7 @@ export function SheetShell(props: SheetShellProps) {
     }
     if (cellDraftActive) { setLocalError("Finish or clear the unfinished changes before saving."); return; }
     const saveName = openedXlsxName ?? boundCopyName;
-    if (!saveName) { openCopyDialog(forClose); return; }
+    if (!saveName) { openCopyDialog(forClose, openedXlsxCopyReason); return; }
     if (!onSave || cellDraftActive || rowDraftActive || anyNotesDraft || hasInvalidReportDraft) {
       setLocalError(rowDraftActive ? "Add or discard the new row first."
         : "Finish or clear the unfinished changes before saving.");
