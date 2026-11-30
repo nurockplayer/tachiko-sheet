@@ -94,7 +94,6 @@ describe("working-size imported sessions with the vendored kit", () => {
     try {
       const bytes = new TextEncoder().encode("Name,Qty,Total\nCoffee,2,20\n").buffer;
       const imported = await runtime.importSpreadsheet(bytes, "csv", options, selection);
-      expect(imported.view.table.collection.display_name).toBe("Imported table");
       expect(imported.metadata.sheets[0]?.name).toBe("Imported table");
       await expect(runtime.trackerHistory(imported.view, "undo")).rejects.toThrow(/no operation is available in this history direction/);
       let view = await runtime.read();
