@@ -3415,7 +3415,7 @@ dependencies = [
 [[package]]
 name = "tachiko-designer-runtime"
 version = "0.1.0"
-source = "git+https://github.com/nurockplayer/tachiko-work?rev=ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe#ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe"
+source = "git+https://github.com/nurockplayer/tachiko-work?rev=246e4d587d417ffed742d7563c1acb5b2fff0cd8#246e4d587d417ffed742d7563c1acb5b2fff0cd8"
 dependencies = [
  "quick-xml 0.37.5",
  "ryu-js",
@@ -3430,8 +3430,8 @@ dependencies = [
 
 [[package]]
 name = "tachiko-diff-engine"
-version = "0.1.0"
-source = "git+https://github.com/nurockplayer/tachiko-work?rev=ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe#ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe"
+version = "1.0.0"
+source = "git+https://github.com/nurockplayer/tachiko-work?rev=246e4d587d417ffed742d7563c1acb5b2fff0cd8#246e4d587d417ffed742d7563c1acb5b2fff0cd8"
 dependencies = [
  "tachiko-formula-engine",
  "tachiko-semantic-core",
@@ -3440,8 +3440,8 @@ dependencies = [
 
 [[package]]
 name = "tachiko-formula-engine"
-version = "0.1.0"
-source = "git+https://github.com/nurockplayer/tachiko-work?rev=ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe#ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe"
+version = "1.0.0"
+source = "git+https://github.com/nurockplayer/tachiko-work?rev=246e4d587d417ffed742d7563c1acb5b2fff0cd8#246e4d587d417ffed742d7563c1acb5b2fff0cd8"
 dependencies = [
  "tachiko-semantic-core",
  "thiserror 2.0.21",
@@ -3449,8 +3449,8 @@ dependencies = [
 
 [[package]]
 name = "tachiko-merge-engine"
-version = "0.1.0"
-source = "git+https://github.com/nurockplayer/tachiko-work?rev=ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe#ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe"
+version = "1.0.0"
+source = "git+https://github.com/nurockplayer/tachiko-work?rev=246e4d587d417ffed742d7563c1acb5b2fff0cd8#246e4d587d417ffed742d7563c1acb5b2fff0cd8"
 dependencies = [
  "tachiko-formula-engine",
  "tachiko-semantic-core",
@@ -3458,8 +3458,8 @@ dependencies = [
 
 [[package]]
 name = "tachiko-semantic-core"
-version = "0.1.0"
-source = "git+https://github.com/nurockplayer/tachiko-work?rev=ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe#ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe"
+version = "1.0.0"
+source = "git+https://github.com/nurockplayer/tachiko-work?rev=246e4d587d417ffed742d7563c1acb5b2fff0cd8#246e4d587d417ffed742d7563c1acb5b2fff0cd8"
 dependencies = [
  "serde",
 ]
@@ -3488,8 +3488,8 @@ dependencies = [
 
 [[package]]
 name = "tachiko-storage"
-version = "0.1.0"
-source = "git+https://github.com/nurockplayer/tachiko-work?rev=ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe#ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe"
+version = "1.0.0"
+source = "git+https://github.com/nurockplayer/tachiko-work?rev=246e4d587d417ffed742d7563c1acb5b2fff0cd8#246e4d587d417ffed742d7563c1acb5b2fff0cd8"
 dependencies = [
  "renamore",
  "ryu-js",
@@ -3503,8 +3503,8 @@ dependencies = [
 
 [[package]]
 name = "tachiko-workspace-engine"
-version = "0.1.0"
-source = "git+https://github.com/nurockplayer/tachiko-work?rev=ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe#ac719ae7b0148d2fe17c15f7ca18ff75513c0cbe"
+version = "1.0.0"
+source = "git+https://github.com/nurockplayer/tachiko-work?rev=246e4d587d417ffed742d7563c1acb5b2fff0cd8#246e4d587d417ffed742d7563c1acb5b2fff0cd8"
 dependencies = [
  "serde",
  "tachiko-diff-engine",
