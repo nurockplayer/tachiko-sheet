@@ -100,6 +100,10 @@ jobs:
         shell: bash
         run: cp -R src-tauri/target/${{ matrix.target }}/release/bundle production-bundle
 
+      - name: Install production smoke dependencies
+        shell: bash
+        run: bash scripts/installer-smoke/setup-ci.sh
+
       - name: Install production bundles and check file associations (Linux)
         if: runner.os == 'Linux'
         env:
