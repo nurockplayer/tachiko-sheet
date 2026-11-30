@@ -157,7 +157,8 @@ function targetTrees() {
       'tree',
       '--manifest-path', manifest,
       '--locked',
-      '--edges', 'normal',
+      // Proc macros run on the generator host and are not shipped.
+      '--edges', 'normal,no-proc-macro',
       '--no-dedupe',
       '--prefix', 'none',
       '--format', '{p}|{l}',
@@ -167,9 +168,8 @@ function targetTrees() {
       if (!line.trim()) continue;
       const separator = line.lastIndexOf('|');
       if (separator < 0) fail(`could not parse cargo tree output: ${line}`);
-      let display = line.slice(0, separator).trim();
+      const display = line.slice(0, separator).trim();
       const license = line.slice(separator + 1).trim();
-      if (display.endsWith(' (proc-macro)')) display = display.slice(0, -' (proc-macro)'.length);
       const match = display.match(/^(\S+) v(\S+?)(?: \((.*)\))?$/);
       if (!match) fail(`could not parse cargo tree package: ${line}`);
       const [, name, version, source = ''] = match;
@@ -411,8 +411,8 @@ function render({ rust, js }) {
   push();
   push('Tachiko Sheet ships this inventory for the three desktop targets (macOS universal,');
   push('Windows x64 and Linux x64) and for the production JavaScript dependencies of the');
-  push('page. Package metadata comes from `cargo tree --locked --edges normal` over all');
-  push('four targets and from `pnpm licenses list --prod`; license and notice text comes');
+  push('page. Package metadata comes from `cargo tree --locked --edges normal,no-proc-macro`');
+  push('over all four targets and from `pnpm licenses list --prod`; license and notice text comes');
   push('byte-for-byte from `cargo vendor` and each package\'s LICENSE file. Packages that');
   push('ship no text take it from the upstream revision named in the override table.');
   push();
