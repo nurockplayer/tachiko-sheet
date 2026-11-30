@@ -46,7 +46,9 @@ export function sourceNames(
     table(collectionId) {
       const sheet = sheets.get(collectionId);
       if (!sheet) return null;
-      return singleCsvLike ? label(fileName?.replace(/\.csv$/i, "")) : label(sheet.name);
+      return singleCsvLike && sheet.name === "Imported table"
+        ? label(fileName?.replace(/\.csv$/i, ""))
+        : label(sheet.name);
     },
     column(collectionId, fieldId) {
       const current = table?.collection.id === collectionId ? columns.get(fieldId) : undefined;

@@ -3465,6 +3465,7 @@ sys.stdout.buffer.write(target.getvalue())
     await ready(page);
     const tabs = page.locator(".ts-table-tab");
     const original = (await tabs.first().textContent()).trim();
+    assert.equal(original, "shift-jis", "an opened CSV's tab is not named after the file");
 
     // 1. Add sheet is available on CSV-opened work (button and Shift+F11) and nothing says "not available".
     const addSheet = page.getByRole("button", { name: "Add sheet", exact: true });
@@ -3539,6 +3540,25 @@ sys.stdout.buffer.write(target.getvalue())
     assert.equal(Number(fieldAt(table, 0, 1)?.stored?.value), 21, "the added sheet's number did not survive Save and reopen");
     assert.equal(fieldAt(table, 0, 1)?.stored?.kind, "number");
   } },
+  { id: "X8b", name: "Renamed CSV sheet keeps its name when a sheet is added", tier: "A", budgetMs: 60_000, waitMs: 10_000, run: async (page) => {
+    const csv = fileURLToPath(new URL("../fixtures/excel/shift-jis.csv", import.meta.url));
+    await home(page);
+    await (await homeImportInput(page)).setInputFiles(csv);
+    const preview = page.getByRole("dialog", { name: "Review import preview", exact: true });
+    await preview.waitFor();
+    await preview.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(page);
+    const tabs = page.locator(".ts-table-tab");
+    await tabs.first().click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Rename sheet…", exact: true }).click();
+    const rename = page.getByRole("dialog", { name: "Rename sheet", exact: true });
+    await rename.getByLabel("Sheet name").fill("Orders");
+    await rename.getByRole("button", { name: "Rename", exact: true }).click(); await settle(page);
+    assert.deepEqual((await tabs.allTextContents()).map((n) => n.trim()), ["Orders"], "renaming the CSV sheet did not show the new name");
+    await page.getByRole("button", { name: "Add sheet", exact: true }).click(); await settle(page);
+    assert.equal((await tabs.first().textContent()).trim(), "Orders", "Add sheet replaced the user's sheet name with the file name");
+    assert.equal(await tabs.count(), 2);
+  } },
 ];
 
 function withTimeout(promise, ms) {
@@ -3552,7 +3572,7 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
   console.error(`HARNESS: the case list is not 01-53 plus 21a, 22a-22c, 40a, N1-N4, N16, N24 and X8 (got ${cases.length}).`);
   await browser.close();

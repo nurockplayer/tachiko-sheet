@@ -17,6 +17,11 @@ describe("source names", () => {
     expect(names.column("s1", "s1-f2")).toBeNull();
   });
 
+  it("shows the Work name after the only CSV worksheet is renamed", () => {
+    const names = sourceNames(metadata(sheet("s1", "Orders", true, ["item"])), "sales.csv");
+    expect(names.table("s1")).toBe("Orders");
+  });
+
   it("uses worksheet names for XLSX and falls back when unknown or headerless", () => {
     const names = sourceNames(metadata(sheet("a", "Catalog", true, ["code"]), sheet("b", "Sales", false, ["A"])), "book.xlsx");
     expect(names.table("a")).toBe("Catalog");
