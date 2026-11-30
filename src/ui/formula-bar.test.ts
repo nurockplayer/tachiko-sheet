@@ -39,7 +39,7 @@ import {
   type FormulaGridPosition,
   type FormulaHandoffGrid,
   type FormulaSubmitHandoff, formulaBarSource, formulaColumnNameHint } from "./formula-bar.js";
-import { fieldForColumn, type TableColumn, type TableRow } from "./projection-access.js";
+import { fieldForColumn, rowEntity, type TableColumn, type TableRow } from "./projection-access.js";
 
 const task: TableColumn = { id: "task", key: "task", display_name: "Task", field_type: "text", required: true };
 const impact: TableColumn = { id: "impact", key: "impact", display_name: "Impact", field_type: "number", required: false };
@@ -106,11 +106,13 @@ function state(
   focus: { entity: string; field: string } | null,
   options: { native?: boolean; currentness?: "current" | "unknown"; locked?: boolean; rows?: TableRow[]; tracker?: boolean; displayRows?: TableRow[] } = {},
 ) {
+  const rows = options.displayRows ?? options.rows ?? displayRows;
   return formulaBarState({
     viewIdentity: "occ-1\u0000rev-1",
     table: table(options.native ?? true, options),
     columns,
-    displayRows: options.displayRows ?? options.rows ?? displayRows,
+    displayRows: rows,
+    rowIndexByEntity: new Map(rows.map((row, index) => [rowEntity(row), index])),
     focus,
     currentness: options.currentness ?? "current",
     ...(options.locked === undefined ? {} : { locked: options.locked }),
@@ -180,6 +182,7 @@ describe("formulaBarState", () => {
       table: table(),
       columns: [task, missing],
       displayRows,
+      rowIndexByEntity: new Map(displayRows.map((row, index) => [rowEntity(row), index])),
       focus: { entity: "e1", field: "absent" },
       currentness: "current",
     });

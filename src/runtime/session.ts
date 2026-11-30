@@ -61,11 +61,11 @@ import {
  */
 export function patchTable(table: TableProjection, changed: FieldProjection[], display = false): TableProjection | null {
   const columnIds = table.columns.map(column => column.id);
-  const order = new Map(columnIds.map((id, index) => [id, index]));
-  if (order.size !== columnIds.length) return null;
+  const columns = new Set(columnIds);
+  if (columns.size !== columnIds.length) return null;
   const updates = new Map<string, Map<string, FieldProjection>>();
   for (const field of changed) {
-    if (!order.has(field.target.field)) return null;
+    if (!columns.has(field.target.field)) return null;
     let row = updates.get(field.target.entity);
     if (!row) updates.set(field.target.entity, row = new Map());
     const previous = row.get(field.target.field);
@@ -74,19 +74,27 @@ export function patchTable(table: TableProjection, changed: FieldProjection[], d
   }
   const rows: TableProjection["rows"] = [];
   for (const row of table.rows) {
-    const present = new Map(row.fields.map(field => [field.target.field, field]));
     const blanks = row.blank_fields ?? [];
-    const ids = [...present.keys(), ...blanks];
-    const inOrder = (list: string[]) => list.every((id, index) => order.has(id) &&
-      (index === 0 || order.get(list[index - 1]!)! < order.get(id)!));
-    if (row.fields.some(field => (!display && Object.hasOwn(field, "display")) || field.blank === true || field.target.entity !== row.id) ||
-      !inOrder(row.fields.map(field => field.target.field)) || !inOrder(blanks) ||
-      ids.length !== columnIds.length || new Set(ids).size !== columnIds.length) return null;
+    if (row.fields.length + blanks.length !== columnIds.length) return null;
+    // Stored fields and blanks partition the columns in projection order.
+    let fieldIndex = 0, blankIndex = 0;
+    for (const id of columnIds) {
+      const field = row.fields[fieldIndex];
+      if (field?.target.field === id) {
+        if ((!display && Object.hasOwn(field, "display")) || field.blank === true || field.target.entity !== row.id) return null;
+        fieldIndex++;
+      } else if (blanks[blankIndex] === id) {
+        blankIndex++;
+      } else {
+        return null;
+      }
+    }
     const changes = updates.get(row.id);
     if (!changes) {
       rows.push(row);
       continue;
     }
+    const present = new Map(row.fields.map(field => [field.target.field, field]));
     for (const [id, field] of changes) {
       if (field.blank === true) present.delete(id);
       else {
@@ -198,7 +206,9 @@ interface CoherentRead {
 
 const COHERENT_READ_ATTEMPTS = 3;
 /** Work's largest table window (A-03). */
+const WHOLE_TABLE_QUERY_ROWS = 1_000;
 const WINDOW_ROWS = 256;
+const WINDOW_BATCH = 4;
 // The entity list of a totals query, kept under the 64 KiB wire request limit.
 export const COLUMN_TOTALS_ENTITY_BYTES = 60_000;
 
@@ -399,46 +409,76 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     expected: number,
     revision: string,
     key: string,
+    openingWindow?: TableWindowProjection,
   ): Promise<{ table: TableProjection; columnsRevision: string | null; display: boolean }> {
-    try {
-      const table = await afterUsable(expected, dispatch(kit, () => client.queryTable(key)));
-      if (!table.columns.some(column => column.field_type === "date" && column.date_format && column.date_format !== "iso")) {
-        const window = await afterUsable(expected, dispatch(kit, () => client.queryTableWindow(table.revision, key, {}, 0, 0)));
-        return { table, columnsRevision: window.revision === table.revision && window.collection.key === key
-          ? window.columns_revision : null, display: false };
-      }
-    } catch (error) {
-      if (!hasFailureCode(kit, error, "use_window_query")) throw error;
-    }
-    const rows: TableProjection["rows"] = [];
-    let first: TableWindowProjection | null = null;
-    let count = WINDOW_ROWS;
-    for (;;) {
-      let window: TableWindowProjection;
+    if (!openingWindow) {
       try {
-        window = await afterUsable(expected, dispatch(kit, () => client.queryTableWindow(revision, key, {}, rows.length, count, { display: true })));
-      } catch (error) {
-        if (count > 1 && hasFailureCode(kit, error, "query_too_large")) {
-          count = Math.max(1, Math.floor(count / 2));
-          continue;
+        const table = await afterUsable(expected, dispatch(kit, () => client.queryTable(key)));
+        if (!table.columns.some(column => column.field_type === "date" && column.date_format && column.date_format !== "iso")) {
+          const window = await afterUsable(expected, dispatch(kit, () => client.queryTableWindow(table.revision, key, {}, 0, 0)));
+          return { table, columnsRevision: window.revision === table.revision && window.collection.key === key
+            ? window.columns_revision : null, display: false };
         }
-        throw error;
+      } catch (error) {
+        if (!hasFailureCode(kit, error, "use_window_query")) throw error;
       }
-      // Every window must be the requested table and the whole of it.
+    }
+    // Keep the Worker fed while the page receives and decodes earlier windows.
+    const readWindow = (start: number, count: number) => afterUsable(expected,
+      dispatch(kit, () => client.queryTableWindow(revision, key, {}, start, count, { display: true })));
+    const overByteCap = (error: unknown, count: number) => count > 1 && hasFailureCode(kit, error, "query_too_large");
+    let count = WINDOW_ROWS;
+    async function readFirstWindow(): Promise<TableWindowProjection> {
+      for (;;) {
+        try {
+          return await readWindow(0, count);
+        } catch (error) {
+          if (!overByteCap(error, count)) throw error;
+          count = Math.floor(count / 2);
+        }
+      }
+    }
+    const first = openingWindow ?? await readFirstWindow();
+    function windowRows(window: TableWindowProjection, start: number, count: number): TableProjection["rows"] {
+      // Every window must describe the same unfiltered table.
       if (window.collection.key !== key || window.total_rows !== window.unfiltered_rows) {
         throw new SheetSessionError("incoherent-reply", "Core table windows did not describe the requested table.");
       }
-      first ??= window;
+      const expectedRows = Math.min(count, first.total_rows - start);
+      const partial = window.byte_limited && window.rows.length > 0 && window.rows.length < expectedRows;
       if (window.revision !== first.revision || window.columns_revision !== first.columns_revision ||
         window.collection.id !== first.collection.id || window.total_rows !== first.total_rows ||
-        window.start !== rows.length || rows.length + window.rows.length > window.total_rows ||
-        !sameTotals(window.column_totals, first.column_totals)) {
+        window.start !== start || (window.rows.length !== expectedRows && !partial) ||
+        (window !== first && !sameTotals(window.column_totals, first.column_totals))) {
         throw new SheetSessionError("incoherent-reply", "Core table windows did not describe one table.");
       }
-      rows.push(...window.rows);
-      if (rows.length >= window.total_rows) break;
-      if (window.rows.length === 0) {
-        throw new SheetSessionError("incoherent-reply", "Core returned an empty window inside the table.");
+      return window.rows;
+    }
+    async function readRange(start: number, count: number): Promise<TableProjection["rows"]> {
+      let window: TableWindowProjection;
+      try {
+        window = await readWindow(start, count);
+      } catch (error) {
+        if (!overByteCap(error, count)) throw error;
+        const half = Math.floor(count / 2);
+        const rows = await readRange(start, half);
+        return start + half < first.total_rows
+          ? rows.concat(await readRange(start + half, count - half))
+          : rows;
+      }
+      const rows = windowRows(window, start, count);
+      const remaining = Math.min(count, first.total_rows - start) - rows.length;
+      return remaining > 0 ? rows.concat(await readRange(start + rows.length, remaining)) : rows;
+    }
+    const rows = [...windowRows(first, 0, openingWindow ? openingWindow.rows.length : count)];
+    while (rows.length < first.total_rows) {
+      const batch: Promise<TableProjection["rows"]>[] = [];
+      for (let start = rows.length; start < first.total_rows && batch.length < WINDOW_BATCH; start += count) {
+        batch.push(readRange(start, count));
+      }
+      for (const result of await Promise.allSettled(batch)) {
+        if (result.status === "rejected") throw result.reason;
+        rows.push(...result.value);
       }
     }
     return { columnsRevision: first.columns_revision, display: true, table: {
@@ -462,10 +502,16 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     client: PublicClient,
     expected: number,
     collection: string | null,
+    opened?: OpenedWindowProjection,
   ): Promise<CoherentRead> {
     for (let attempt = 1; ; attempt += 1) {
       const occurrence = await afterUsable(expected, dispatch(kit, () => client.observeOccurrence()));
-      const bootstrap = await afterUsable(expected, dispatch(kit, () => client.bootstrap()));
+      // Working-size Open already projects the first display window and
+      // bootstrap at one revision. Large tables would request those rows again.
+      const opening = attempt === 1 && opened?.bootstrap.revision === occurrence.revision &&
+        opened.window.revision === occurrence.revision && opened.window.total_rows > WHOLE_TABLE_QUERY_ROWS &&
+        opened.window.collection.key === (collection ?? opened.bootstrap.default_collection) ? opened : undefined;
+      const bootstrap = opening?.bootstrap ?? await afterUsable(expected, dispatch(kit, () => client.bootstrap()));
       if (bootstrap.revision !== occurrence.revision) {
         if (attempt >= COHERENT_READ_ATTEMPTS) {
           throw new SheetSessionError("incoherent-reply", "Core did not return one coherent revision.");
@@ -473,7 +519,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
         continue;
       }
       const key = collection ?? bootstrap.default_collection;
-      const loaded = await queryWholeTable(kit, client, expected, occurrence.revision, key);
+      const loaded = await queryWholeTable(kit, client, expected, occurrence.revision, key, opening?.window);
       const table = loaded.table;
       if (table.revision !== occurrence.revision) {
         if (attempt >= COHERENT_READ_ATTEMPTS) {
@@ -621,8 +667,9 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     fromNewTable = false,
     importedMetadata?: InteropMetadata,
   ): Promise<WorkbookView> {
+    let opened: OpenedProjection | OpenedWindowProjection;
     try {
-      const opened = await afterNotReplaced(expected, dispatch(kit, dispatchOpen));
+      opened = await afterNotReplaced(expected, dispatch(kit, dispatchOpen));
       requestByteLimit = "profile" in opened && opened.profile === "working_size"
         ? MAX_PROJECT_TRANSFER_BYTES : MAX_WIRE_REQUEST_BYTES;
     } catch (error) {
@@ -651,7 +698,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     closed = false;
     let read: CoherentRead;
     try {
-      read = await loadCoherentView(kit, client, expected, null);
+      read = await loadCoherentView(kit, client, expected, null, "window" in opened ? opened : undefined);
     } catch (error) {
       throw new OpenedProjectionRecoveryError(error);
     }
