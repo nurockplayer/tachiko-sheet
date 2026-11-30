@@ -37,16 +37,19 @@ const options = { delimiter: ",", header: true };
 const selection = { column_types: [["text", "number", "number"]] as ("text" | "number")[][], extra_columns: [[]] };
 
 describe("working-size imported sessions with the vendored kit", () => {
-  it("exports a multi-sheet workbook with the original CSV worksheet name", async () => {
+  it("exports the renamed CSV worksheet and retains its name when the addition is undone", async () => {
     const client = await realClient();
     const runtime = createSheetRuntime(async () => ({ ...kit, createExperimentalDesignerClient: () => client }));
     try {
       const bytes = new TextEncoder().encode("Name,Qty,Total\nCoffee,2,20\n").buffer;
       const imported = await runtime.importSpreadsheet(bytes, "csv", options, selection);
-      const added = await runtime.addTable(imported.view, "Summary", [{ name: "Note", field_type: "text" }]);
+      const renamed = await runtime.renameTable(imported.view, imported.view.table.collection.key, "sales");
+      const added = await runtime.addTable(renamed.view, "Summary", [{ name: "Note", field_type: "text" }]);
       const metadata = added.publication.import_metadata!;
-      expect(metadata.sheets.map(sheet => sheet.name)).toEqual(["Imported table", "Summary"]);
+      expect(metadata.sheets.map(sheet => sheet.name)).toEqual(["sales", "Summary"]);
       await expect(runtime.exportSpreadsheet(added.view, metadata, "xlsx")).resolves.toHaveProperty("bytes");
+      const undone = await runtime.trackerHistory(added.view, "undo");
+      expect(undone.publication.import_metadata?.sheets.map(sheet => sheet.name)).toEqual(["sales"]);
     } finally { client.close(); }
   }, 30_000);
 

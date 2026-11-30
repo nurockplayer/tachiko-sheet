@@ -2,8 +2,8 @@ import kitManifest from "../../public/core-kit/artifact-manifest.json";
 import { tableColumns } from "./projection-access.js";
 import type { InteropMetadata, WorkbookView } from "../contracts.js";
 
-// The workbook title comes from the file name. Imported sheet and column
-// names come from Work. Keys and ids remain the only identities.
+// Display names for imported work come from Work's metadata and the file name.
+// Keys and ids remain the only identities.
 export interface SourceNames {
   title: string | null;
   table(collectionId: string): string | null;
@@ -28,6 +28,7 @@ export function sourceNames(
 ): SourceNames {
   const sheets = new Map(metadata?.sheets.map((sheet) => [sheet.schema_id, sheet]));
   const columns = new Map(table ? tableColumns(table).map(column => [column.id, column]) : []);
+  const singleCsvLike = metadata?.sheets.length === 1 && /\.csv$/i.test(fileName ?? "");
   const resolveColumn = (collectionId: string, fieldId: string, displayName: string, displayNameExplicit: boolean) => {
     // Work owns stored name presence, including an explicit name equal to its
     // generated key. Never infer it from spelling. Preserve its exact text.
@@ -43,7 +44,9 @@ export function sourceNames(
   return {
     title: metadata ? label(fileName) : null,
     table(collectionId) {
-      return label(sheets.get(collectionId)?.name);
+      const sheet = sheets.get(collectionId);
+      if (!sheet) return null;
+      return singleCsvLike ? label(fileName?.replace(/\.csv$/i, "")) : label(sheet.name);
     },
     column(collectionId, fieldId) {
       const current = table?.collection.id === collectionId ? columns.get(fieldId) : undefined;
