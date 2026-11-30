@@ -15,6 +15,7 @@ import type {
   FieldBatchProjection,
   OccurrenceProjection,
   OpenedProjection,
+  OpenedWindowProjection,
   PublicationProjection,
   TableProjection,
 } from "../../public/core-kit/experimental-client.js";
@@ -340,7 +341,7 @@ class FakeClient {
     return this.newTable(name, columns);
   }
 
-  async openProjectWorkingSize(bytes: ArrayBuffer) {
+  async openProjectWorkingSize(bytes: ArrayBuffer): Promise<OpenedProjection | OpenedWindowProjection> {
     return this.openProject(bytes);
   }
 
@@ -2621,9 +2622,15 @@ describe("whole-table reads above Work's 1,000-row query", () => {
     return { runtime, client, view, all, windowOf };
   }
 
-  it("assembles the table from pinned windows in Work's order with Work's profile flags", async () => {
+  it("assembles overlapping pinned windows in Work's order with Work's profile flags", async () => {
     const { runtime, client, view, all, windowOf } = await largeTable(600);
-    client.hooks.queryTableWindow = async (revision, _collection, start, count) => ({ ...windowOf(revision, start, count), native_table_profile: true });
+    let finishSecond!: () => void;
+    const second = new Promise<void>(resolve => { finishSecond = resolve; });
+    client.hooks.queryTableWindow = async (revision, _collection, start, count) => {
+      if (start === 256) await second;
+      if (start === 512) queueMicrotask(finishSecond);
+      return { ...windowOf(revision, start, count), native_table_profile: true };
+    };
 
     const read = await runtime.read();
 
@@ -2635,6 +2642,24 @@ describe("whole-table reads above Work's 1,000-row query", () => {
     ]);
     expect(read.table.native_table_profile).toBe(true);
     expect(read.table.tracker_profile).toBeUndefined();
+  });
+
+  it("starts a large Open after the first display window already returned by Work", async () => {
+    const { runtime, client, all, windowOf } = await largeTable(1100);
+    vi.spyOn(client, "openProjectWorkingSize").mockImplementation(async bytes => {
+      const { bootstrap } = await client.openProject(bytes);
+      return { profile: "working_size", bootstrap, window: windowOf(bootstrap.revision, 0, 100) };
+    });
+    client.calls.queryTable.length = 0;
+    client.calls.bootstrap = 0;
+    client.hooks.queryTableWindow = async (revision, _collection, start, count) => windowOf(revision, start, count);
+
+    const read = await runtime.openFiles(FILES);
+
+    expect(read.table.rows.map(row => row.key)).toEqual(all.map(row => row.key));
+    expect(client.calls.bootstrap).toBe(0);
+    expect(client.calls.queryTable).toEqual([]);
+    expect(client.calls.queryTableWindow.map(({ start }) => start)).toEqual([100, 356, 612, 868]);
   });
 
   it("carries Work's whole-table column totals from the windows", async () => {
@@ -2667,6 +2692,34 @@ describe("whole-table reads above Work's 1,000-row query", () => {
     expect(read.table.rows).toHaveLength(all.length);
     expect(client.calls.queryTableWindow.map((call) => [call.start, call.count])).toEqual([[0, 256], [0, 128], [128, 128], [256, 128]]);
     expect(read.revision).toBe(view.revision);
+  });
+
+  it("splits a later oversized window without skipping or duplicating neighboring rows", async () => {
+    const { runtime, client, all, windowOf } = await largeTable(600);
+    client.hooks.queryTableWindow = async (revision, _collection, start, count) => {
+      if (start === 256 && count > 128) throw new FakeDesignerRuntimeError("query_too_large", revision);
+      return windowOf(revision, start, count);
+    };
+
+    const read = await runtime.read();
+
+    expect(read.table.rows.map((row) => row.key)).toEqual(all.map((row) => row.key));
+    expect(client.calls.queryTableWindow.map(({ start, count }) => [start, count])).toEqual([
+      [0, 256], [256, 256], [512, 256], [256, 128], [384, 128],
+    ]);
+  });
+
+  it("assembles byte-limited first and later windows without skipping or duplicating rows", async () => {
+    const { runtime, client, all, windowOf } = await largeTable(1100);
+    client.hooks.queryTableWindow = async (revision, _collection, start, count) =>
+      start === 0 || start === 128
+        ? { ...windowOf(revision, start, 128), byte_limited: true }
+        : windowOf(revision, start, count);
+
+    const read = await runtime.read();
+
+    expect(read.table.rows.map(row => row.key)).toEqual(all.map(row => row.key));
+    expect(client.calls.queryTableWindow.map(({ start, count }) => [start, count])).toContainEqual([256, 128]);
   });
 
   it("never shows a table whose windows overrun the declared total", async () => {

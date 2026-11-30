@@ -1,5 +1,5 @@
 import type { Currentness, FieldTarget, WorkbookView } from "../contracts.js";
-import { fieldForColumn, rowEntity, type TableColumn, type TableRow } from "./projection-access.js";
+import { fieldForColumn, type TableColumn, type TableRow } from "./projection-access.js";
 import { a1ColumnLetter, a1RowNumber } from "./a1-geometry.js";
 import { DRAFT_ROW } from "./row-entry-model.js";
 import { rowSource } from "./row-source.js";
@@ -38,6 +38,7 @@ export function formulaBarState(input: {
   table: WorkbookView["table"] | null;
   columns: readonly TableColumn[];
   displayRows: readonly TableRow[];
+  rowIndexByEntity: ReadonlyMap<string, number>;
   headerRow?: number;
   focus: { entity: string; field: string } | null;
   currentness: Currentness;
@@ -55,14 +56,15 @@ export function formulaBarState(input: {
     note: null,
   };
   if (!input.table || !input.focus) return empty;
-  const column = input.columns.find((candidate) => candidate.id === input.focus!.field);
+  const columnIndex = input.columns.findIndex((candidate) => candidate.id === input.focus!.field);
+  const column = input.columns[columnIndex];
   if (!column) return empty;
   if (input.focus.entity === DRAFT_ROW) {
     return { ...empty, label: `${column.display_name} · New row`, reason: FORMULA_BAR_DRAFT_ROW };
   }
   // A filter or sort can hide the focused row. Its instance still exists in
   // the projection, so the bar keeps editing it and says whose formula it is.
-  const index = input.displayRows.findIndex((row) => rowEntity(row) === input.focus!.entity);
+  const index = input.rowIndexByEntity.get(input.focus.entity) ?? -1;
   const displayed = index >= 0 ? input.displayRows[index] : undefined;
   const row = displayed ?? rowSource(input.table).byEntity(input.focus!.entity);
   if (!row) return empty;
@@ -79,7 +81,7 @@ export function formulaBarState(input: {
     identity: empty.identity,
     label: `${column.display_name} · ${rowName}`,
     address: displayed
-      ? `${a1ColumnLetter(input.columns.findIndex((candidate) => candidate.id === column.id))}${displayedRowNumber}`
+      ? `${a1ColumnLetter(columnIndex)}${displayedRowNumber}`
       : "",
     target,
     source: field?.formula?.source ?? "",
