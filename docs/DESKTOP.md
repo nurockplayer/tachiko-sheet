@@ -54,7 +54,8 @@ Sheet UI / application (unchanged)
 ## Third-party notices
 
 Each installer carries `THIRD_PARTY_LICENSES.md`: the locked normal dependency
-closure of the three desktop targets, plus the page's production JavaScript
+closure of the three desktop targets, excluding build-time procedural macros,
+plus the page's production JavaScript
 packages. License and notice text comes byte-for-byte from `cargo vendor` and
 each package's LICENSE file. The footer links the app's notices beside Work's
 kit notices. Regenerate after changing `src-tauri/Cargo.lock`,
