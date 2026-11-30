@@ -74,7 +74,7 @@ export function fillDownPlan(rows: readonly TableRow[], columns: readonly TableC
           let series = seriesByLane.get(lane);
           if (!series) {
             const values = [];
-            const originals = [];
+            const originals: string[] = [];
             for (let offset = 0; offset < sourceLength; offset += 1) {
               const seedRow = rows[horizontal ? rowIndex : sourceStart + offset]!;
               const seedColumn = columns[horizontal ? sourceStart + offset : columnIndex]!;
