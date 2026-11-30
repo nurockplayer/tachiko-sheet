@@ -1747,7 +1747,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       preparedDownloadRef.current = null;
       setInterop((current) => current ? { ...current, downloadStatus: "idle", downloadError: null } : current);
       setOutcome("idle");
-      return true;
+      return result !== "cancelled";
     } catch (error) {
       preparedDownloadRef.current = null;
       setOutcome("idle");

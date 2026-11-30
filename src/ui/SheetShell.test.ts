@@ -581,6 +581,34 @@ describe("headerless worksheets use the existing grid", () => {
     expect(ui.container.querySelector('[data-testid="save-status"]')?.textContent).not.toBe("Saved on this device");
   });
 
+  it("closes a multi-sheet CSV from Save only after the workbook download goes through", async () => {
+    const view = makeView();
+    view.collections.push({ ...view.collections[0]!, id: "col-2", key: "sheet_2", display_name: "Sheet 2" });
+    const onClose = vi.fn(async () => {});
+    const onDownload = vi.fn(async () => true).mockResolvedValueOnce(false);
+    const ui = await mount(view, {
+      importOrigin: "csv", boundCopyName: null, dirty: true, onClose, onDownload, onPrepareDownload: async () => true,
+    });
+    const closeDialog = () => ui.container.querySelector('[role="dialog"][aria-label="Unsaved work"]');
+    const consent = () => ui.container.querySelector('[role="dialog"][aria-label="Confirm download"]');
+    const click = (scope: ParentNode, text: string) => act(async () => {
+      Array.from(scope.querySelectorAll("button")).find(button => button.textContent?.trim() === text)!.click();
+    });
+    await click(ui.container, "Close project");
+    await click(closeDialog()!, "Save");
+    expect(closeDialog()).toBeNull();
+    await click(consent()!, "Cancel");
+    expect(onDownload).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    await click(closeDialog()!, "Save");
+    await click(consent()!, "Download and close");
+    expect(onClose).not.toHaveBeenCalled();
+    await click(closeDialog()!, "Save");
+    await click(consent()!, "Download and close");
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(closeDialog()).toBeNull();
+  });
+
   it.each([["csv", 1, null], ["csv", 2, "Saved CSV copy"], ["xlsx", 2, null]] as const)("preserves Save behavior for %s with %i sheet(s) and bound copy %s", async (importOrigin, count, boundCopyName) => {
     const view = makeView();
     if (count === 2) view.collections.push({ ...view.collections[0]!, id: "col-2", key: "sheet_2", display_name: "Sheet 2" });

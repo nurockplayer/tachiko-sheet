@@ -186,6 +186,9 @@ it("allows imported exports and Save after an unknown cell edit and Refresh", as
     expect(current().currentness).toBe("unknown");
     await act(async () => current().onRefresh());
     for (const format of ["csv", "xlsx"] as const) {
+      shell.saveFile.mockResolvedValueOnce("cancelled");
+      await act(async () => { expect(await current().onPrepareDownload!(format)).toBe(true); });
+      await act(async () => { expect(await current().onDownload!(format)).toBe(false); });
       await act(async () => { expect(await current().onPrepareDownload!(format)).toBe(true); });
       await act(async () => { expect(await current().onDownload!(format)).toBe(true); });
       expect(runtime.exportSpreadsheet).toHaveBeenCalledWith({ occurrence: "o1", revision: "r1" }, metadata, format);

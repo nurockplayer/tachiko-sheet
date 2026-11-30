@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InteropMetadata } from "../contracts.js";
-import { copyColumnNames, sourceNames } from "./source-names.js";
+import { copyColumnNames, csvSheetName, sourceNames } from "./source-names.js";
 
 const sheet = (schema_id: string, name: string, has_header: boolean, columns: string[]) => ({
   schema_id, name, has_header, columns: columns.map((column, index) => ({ field_id: `${schema_id}-f${index}`, name: column, width: null })), rows: [],
@@ -8,6 +8,16 @@ const sheet = (schema_id: string, name: string, has_header: boolean, columns: st
 const metadata = (...sheets: ReturnType<typeof sheet>[]) => ({ version: 1, sheets } as unknown as InteropMetadata);
 
 describe("source names", () => {
+  it.each([
+    ["shift-jis.csv", "shift-jis"],
+    ["' Sales:[East]? '.CSV", "Sales__East__"],
+    ["History.csv", "History (2)"],
+    [`${"a".repeat(30)}😀.csv`, "a".repeat(30)],
+    ["'.csv", null],
+  ])("proposes an XLSX-compatible worksheet name for %s", (fileName, expected) => {
+    expect(csvSheetName(fileName)).toBe(expected);
+  });
+
   it("shows the published worksheet name for a CSV, even when it differs from the filename", () => {
     const names = sourceNames(metadata(sheet("s1", "Renamed", true, ["item", " quantity ", ""])), "january-sales.csv");
     expect(names.title).toBe("january-sales.csv");

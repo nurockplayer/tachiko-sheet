@@ -21,10 +21,6 @@ function label(value: string | null | undefined): string | null {
   return trimmed ? trimmed : null;
 }
 
-export function csvSheetName(fileName: string): string | null {
-  return /\.csv$/i.test(fileName) ? label(fileName.slice(0, -4)) : null;
-}
-
 export function sourceNames(
   metadata: InteropMetadata | null, fileName: string | null,
   table: WorkbookView["table"] | null = null,
@@ -63,6 +59,16 @@ const NAME_EDGES = new RegExp(`^[${NAME_SPACE}]+|[${NAME_SPACE}]+$`, "gu");
 const MAX_NAME_BYTES = 4_096;
 // Scalars Work refuses inside a display name (control characters, line separators).
 const FORBIDDEN_NAME_SCALAR = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
+
+export function csvSheetName(fileName: string): string | null {
+  if (!/\.csv$/i.test(fileName)) return null;
+  // Follow Work's XLSX name constraints when proposing the initial name.
+  const stem = fileName.slice(0, -4).replace(new RegExp(FORBIDDEN_NAME_SCALAR.source, "gu"), "_");
+  const trimEdges = /^[\s']+|[\s']+$/g;
+  const name = stem.replace(/[\[\]:*?/\\\ufffe\uffff]/gu, "_").replace(trimEdges, "")
+    .slice(0, 31).replace(/[\uD800-\uDBFF]$/u, "").replace(trimEdges, "");
+  return name.toUpperCase().toLowerCase() === "history" ? `${name} (2)` : name || null;
+}
 
 /**
  * Names a duplicate's columns after the names this table shows, keyed by

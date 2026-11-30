@@ -3148,7 +3148,7 @@ export function SheetShell(props: SheetShellProps) {
   const importErrorMessage = interop?.importInspection
     ? (importError && message && message.length > 0 ? importConfirmationMessage(message, interop.importInspection.source.ledger) : importError)
     : importError;
-  const closeSaveError = closeSaveAttempted && (saveStatus === "failed" || localError !== null)
+  const closeSaveError = closeSaveAttempted && (saveStatus === "failed" || localError !== null || (saveCsvAsWorkbook && interop?.downloadError))
     ? errorMessage ?? "The copy could not be saved on this device." : null;
   const closeSaveErrorIsInline = closeOpen && !copyOpen && !savedClose && closeSaveError !== null;
   const copyErrorIsInline = copyOpen && localError === null && (
@@ -5204,9 +5204,21 @@ export function SheetShell(props: SheetShellProps) {
   function cancelDownload(): void {
     setDownloadFormat(null);
     window.requestAnimationFrame(() => {
-      if (downloadTriggerRef.current?.isConnected) downloadTriggerRef.current.focus();
+      if (closeOpen) keepEditingButtonRef.current?.focus();
+      else if (downloadTriggerRef.current?.isConnected) downloadTriggerRef.current.focus();
       else desktopRefreshRef.current?.focus();
     });
+  }
+
+  async function confirmDownload(format: "csv" | "xlsx" | "ro"): Promise<void> {
+    downloadPendingFocusRef.current?.focus();
+    try {
+      if (await onDownload(format) && closeOpen) await closeWork();
+    } catch (error) {
+      setLocalError(explain(error, "The download was not created."));
+    } finally {
+      cancelDownload();
+    }
   }
 
   async function refresh(): Promise<void> {
@@ -5278,7 +5290,7 @@ export function SheetShell(props: SheetShellProps) {
         setLocalError(rowDraftActive ? "Add or discard the new row first." : "Finish or clear the unfinished changes before saving.");
         return;
       }
-      if (forClose) setCloseOpen(false);
+      setCloseSaveAttempted(forClose);
       await prepareDownload("xlsx", document.activeElement instanceof HTMLElement ? document.activeElement : null);
       return;
     }
@@ -8323,10 +8335,10 @@ export function SheetShell(props: SheetShellProps) {
         </div>
         <div className="ts-dialog-actions">
           <button type="button" className="ts-button" disabled={busy} onClick={cancelDownload}>Cancel</button>
-          <button type="button" className="ts-button ts-button--primary" disabled={busy} onClick={() => { downloadPendingFocusRef.current?.focus(); void onDownload(downloadFormat).then(() => cancelDownload(), () => cancelDownload()); }}>Download</button>
+          <button type="button" className="ts-button ts-button--primary" disabled={busy} onClick={() => void confirmDownload(downloadFormat)}>{closeOpen ? "Download and close" : "Download"}</button>
         </div>
       </Modal> : null}
-      {closeOpen && !copyOpen && !savedClose ? (() => {
+      {closeOpen && !copyOpen && !savedClose && !downloadFormat ? (() => {
         const closeSaveReason = closeSaveUnavailableReason({ saveStatus, currentness, busy: controlsLocked, workFileSaveUnavailableReason: view?.openedFromWorkFile ? workFileSaveUnavailableReason : null }, cellDraftActive || formulaDraftActive || rowDraftActive || anyNotesDraft || hasInvalidReportDraft);
         return (
         <Modal variant="close" label="Unsaved work" onCancel={keepEditing}>
