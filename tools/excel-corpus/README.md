@@ -4,7 +4,7 @@ This is the rerunnable acceptance corpus for the Excel migration roadmap in [She
 
 ## Run
 
-From the repository root, install the project dependencies with `pnpm install`, then run:
+Install the project dependencies with `pnpm install` from the repository root. The runner requires Rust and uv. If Cargo is missing from PATH, the script prepends `~/.cargo/bin`.
 
 ```sh
 bash tools/excel-corpus/run.sh
@@ -13,11 +13,19 @@ bash tools/excel-corpus/run.sh --only 01,10,26 --skip-large
 
 The runner builds the native frame harness, generates all 30 inputs in the ignored `tools/excel-corpus/out/`, exercises Sheet's native open/edit/Save/reopen path, and writes `out/scoreboard.md` and detailed `out/results.md`. The four reused Tachiko Work XLSX fixtures are downloaded from pinned commit `d59b62380432080f833e2a87068c33b2255452d9`; no sibling clone is required. Python scripts run through `uv` with pinned `openpyxl` and `xlsxwriter` dependencies. No generated workbook is committed and this tool is not wired into CI.
 
+The harness takes its Work runtime revision from `src-tauri/Cargo.toml`, the same manifest the desktop app builds from. The corpus's Work fixture revision stays fixed so re-pins measure the same inputs.
+
+On a host with `tachi-run`, use the host runner to access Rust:
+
+```sh
+tachi-run --host --cpu -- nice -n 15 bash tools/excel-corpus/run.sh --only 01,10,26 --skip-large
+```
+
 `--only` accepts comma-separated two-digit corpus IDs. `--skip-large` omits the 20,000-row file 25. In a subset run, scoreboard denominators describe only the selected corpus files.
 
 ## Read the scoreboard
 
-`scoreboard.md` gives files opened, opened XLSX files saved back in place, exact formula cells retained in written XLSX files, retention counts for merges/column widths/number formats, and CSVs opened. `results.md` includes the per-file refusal text, Save action, reopen result, and property-level differences. A refusal is an observed result for that file; compare the same row between a baseline and a branch run.
+`scoreboard.md` gives files opened, files refused at open, opened XLSX files saved back in place, exact formula cells retained in written XLSX files, retention counts for merges/column widths/number formats, and CSVs opened. The formula denominator counts source formula cells only for XLSX inputs that produced an XLSX output. `results.md` includes the per-file refusal text, Save action, reopen result, and property-level differences. Compare the same row between a baseline and a branch run.
 
 ## Corpus files
 

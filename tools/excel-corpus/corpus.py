@@ -85,6 +85,8 @@ for name, source, desc in [
     ('09-work-cross-sheet.xlsx', 'tests/fixtures/interop/reference-two-sheet.xlsx', 'Cross-sheet fixture with simple formulas.'),
 ]:
     full = 'packages/browser-client/' + source
+    if selected and name[:2] not in selected:
+        continue
     target = record(name, desc, f'Work d59b6238 `{full}`')
     url = f'https://raw.githubusercontent.com/nurockplayer/tachiko-work/{PIN}/{full}'
     with urlopen(url) as response, target.open('wb') as output:

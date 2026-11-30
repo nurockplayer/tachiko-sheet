@@ -4,11 +4,13 @@ version = "1.0.0"
 edition = "2024"
 publish = false
 
+[lib]
+path = "../../native/src/lib.rs"
+
 [[example]]
 name = "frame_harness"
-path = "../../../src-tauri/examples/frame_harness.rs"
+path = "../../../../src-tauri/examples/frame_harness.rs"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tachiko-designer-runtime = { git = "https://github.com/nurockplayer/tachiko-work", rev = "d59b62380432080f833e2a87068c33b2255452d9" }

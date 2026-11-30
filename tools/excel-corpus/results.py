@@ -1,5 +1,6 @@
 import csv
 import json
+import sys
 from collections import Counter
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -317,7 +318,7 @@ for row in rows:
 (OUT / 'results.json').write_text(json.dumps(rows, ensure_ascii=False, indent=2) + '\n')
 (OUT / 'results.md').write_text(
     '# Workbook open, edit, XLSX write and reopen\n\n'
-    'Sheet `30b4d65`, Work `d59b6238`, native desktop runtime channel. Default import suggestions accepted. '
+    f'Sheet `{sys.argv[1]}`, Work `{sys.argv[2]}`, native desktop runtime channel. Default import suggestions accepted. '
     'XLSX attempts existing-file Save first. A Save refusal leaves the original untouched. Those files and CSV use Prepare XLSX to measure the separate Excel copy workflow. The headless runner writes returned bytes into the audit folder and reopens the resulting file through Sheet. '
     'Findings columns count inspection, import and write ledgers. Exact messages are in the per-file evidence below. '
     'Differences report openpyxl properties by workbook coordinate (removed/modified/added), so shifted cells can appear as both removed and added. '
@@ -328,15 +329,18 @@ for row in rows:
 )
 xlsx = [row for row in rows if row['format'] == 'xlsx']
 opened_xlsx = [row for row in xlsx if row['opened']]
+written_xlsx = [row for row in xlsx if row.get('saved')]
+refused_open = [row['file'] for row in rows if not row['opened']]
 csv_rows = [row for row in rows if row['format'] == 'csv']
-formula_cells = sum(row.get('sourceFeatures', {}).get('formulas', 0) for row in xlsx)
+formula_cells = sum(row.get('sourceFeatures', {}).get('formulas', 0) for row in written_xlsx)
 kept_formula_cells = sum(max(0, row.get('sourceFeatures', {}).get('formulas', 0)
     - row.get('diff', {}).get('formulas', {}).get('removed', 0)
-    - row.get('diff', {}).get('formulas', {}).get('modified', 0)) for row in xlsx if row.get('saved'))
+    - row.get('diff', {}).get('formulas', {}).get('modified', 0)) for row in written_xlsx)
 save_in_place = sum(bool(row.get('saved')) and row.get('savePath') != 'prepare XLSX' for row in opened_xlsx)
 lines = [
     '# Excel corpus scoreboard', '',
     f"- Files open: {sum(row['opened'] for row in rows)}/{len(rows)}",
+    f"- Refused at open: {len(refused_open)} ({', '.join(refused_open) or 'none'})",
     f"- Opened XLSX saved in place: {save_in_place}/{len(opened_xlsx)}",
     f"- Formula cells kept on written XLSX: {kept_formula_cells}/{formula_cells}",
 ]
