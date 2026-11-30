@@ -2,9 +2,8 @@ import kitManifest from "../../public/core-kit/artifact-manifest.json";
 import { tableColumns } from "./projection-access.js";
 import type { InteropMetadata, WorkbookView } from "../contracts.js";
 
-// Display names for imported work, taken from the producer's interop metadata
-// and the user's file name. Keys and ids remain the only identities; these
-// labels never feed commands, bindings or storage.
+// The workbook title comes from the file name. Imported sheet and column
+// names come from Work. Keys and ids remain the only identities.
 export interface SourceNames {
   title: string | null;
   table(collectionId: string): string | null;
@@ -22,6 +21,10 @@ function label(value: string | null | undefined): string | null {
   return trimmed ? trimmed : null;
 }
 
+export function csvSheetName(fileName: string): string | null {
+  return /\.csv$/i.test(fileName) ? label(fileName.slice(0, -4)) : null;
+}
+
 export function sourceNames(
   metadata: InteropMetadata | null, fileName: string | null,
   table: WorkbookView["table"] | null = null,
@@ -29,9 +32,6 @@ export function sourceNames(
 ): SourceNames {
   const sheets = new Map(metadata?.sheets.map((sheet) => [sheet.schema_id, sheet]));
   const columns = new Map(table ? tableColumns(table).map(column => [column.id, column]) : []);
-  // CSV has one sheet whose name is a producer placeholder; the file is the
-  // user's own name for it.
-  const singleCsvLike = metadata?.sheets.length === 1;
   const resolveColumn = (collectionId: string, fieldId: string, displayName: string, displayNameExplicit: boolean) => {
     // Work owns stored name presence, including an explicit name equal to its
     // generated key. Never infer it from spelling. Preserve its exact text.
@@ -47,9 +47,7 @@ export function sourceNames(
   return {
     title: metadata ? label(fileName) : null,
     table(collectionId) {
-      const sheet = sheets.get(collectionId);
-      if (!sheet) return null;
-      return singleCsvLike && /\.csv$/i.test(fileName ?? "") ? label(fileName?.replace(/\.csv$/i, "")) : label(sheet.name);
+      return label(sheets.get(collectionId)?.name);
     },
     column(collectionId, fieldId) {
       const current = table?.collection.id === collectionId ? columns.get(fieldId) : undefined;

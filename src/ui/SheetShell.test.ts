@@ -581,15 +581,15 @@ describe("headerless worksheets use the existing grid", () => {
     expect(ui.container.querySelector('[data-testid="save-status"]')?.textContent).not.toBe("Saved on this device");
   });
 
-  it.each([["csv", 1], ["xlsx", 2]] as const)("preserves Save behavior for %s with %i sheet(s)", async (importOrigin, count) => {
+  it.each([["csv", 1, null], ["csv", 2, "Saved CSV copy"], ["xlsx", 2, null]] as const)("preserves Save behavior for %s with %i sheet(s) and bound copy %s", async (importOrigin, count, boundCopyName) => {
     const view = makeView();
     if (count === 2) view.collections.push({ ...view.collections[0]!, id: "col-2", key: "sheet_2", display_name: "Sheet 2" });
     const onPrepareDownload = vi.fn(async () => true);
     const openedXlsxName = importOrigin === "xlsx" ? "book.xlsx" : null;
-    const ui = await mount(view, { importOrigin, openedXlsxName, boundCopyName: null, onPrepareDownload });
+    const ui = await mount(view, { importOrigin, openedXlsxName, boundCopyName, onPrepareDownload });
     await ui.key("s", { ctrlKey: true });
     expect(onPrepareDownload).not.toHaveBeenCalled();
-    if (openedXlsxName) {
+    if (openedXlsxName || boundCopyName) {
       expect(ui.onSave).toHaveBeenCalledOnce();
     } else {
       expect(ui.container.querySelector('[role="dialog"][aria-label="Save a copy"]')).not.toBeNull();

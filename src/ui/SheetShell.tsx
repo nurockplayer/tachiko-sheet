@@ -1332,7 +1332,7 @@ export function SheetShell(props: SheetShellProps) {
   const importedXlsx = importOrigin ? importOrigin === "xlsx" || importOrigin === "imported" :
     /\.xlsx$/i.test(importedSourceName ?? "") || (!importedSourceName && !!interop?.metadata);
   const importedSheetLifecycle = importedXlsx || importOrigin === "csv";
-  const saveCsvAsWorkbook = importOrigin === "csv" && (view?.collections.length ?? 0) > 1;
+  const saveCsvAsWorkbook = importOrigin === "csv" && !boundCopyName && (view?.collections.length ?? 0) > 1;
   const names = useMemo(() => sourceNames(interop?.metadata ?? null, importedSourceName, table), [interop?.metadata, importedSourceName, table]);
   const ledgerColumns = useMemo(() => interop?.ledgerColumns ? bindingCatalogNames(interop.ledgerColumns, interop.metadata, importedSourceName) : null, [interop?.ledgerColumns, interop?.metadata, importedSourceName]);
   // Resolve labels once for every consumer. IDs, keys and canonical projections

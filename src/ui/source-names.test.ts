@@ -8,10 +8,10 @@ const sheet = (schema_id: string, name: string, has_header: boolean, columns: st
 const metadata = (...sheets: ReturnType<typeof sheet>[]) => ({ version: 1, sheets } as unknown as InteropMetadata);
 
 describe("source names", () => {
-  it("names CSV work and its table after the file and columns after headers", () => {
-    const names = sourceNames(metadata(sheet("s1", "sheet_1", true, ["item", " quantity ", ""])), "january-sales.csv");
+  it("shows the published worksheet name for a CSV, even when it differs from the filename", () => {
+    const names = sourceNames(metadata(sheet("s1", "Renamed", true, ["item", " quantity ", ""])), "january-sales.csv");
     expect(names.title).toBe("january-sales.csv");
-    expect(names.table("s1")).toBe("january-sales");
+    expect(names.table("s1")).toBe("Renamed");
     expect(names.column("s1", "s1-f0")).toBe("item");
     expect(names.column("s1", "s1-f1")).toBe(" quantity ");
     expect(names.column("s1", "s1-f2")).toBeNull();

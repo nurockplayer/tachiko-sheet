@@ -1808,6 +1808,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     options: ImportOptions,
     selection: ImportSelection,
     writableXlsx = false,
+    csvSheetName: string | null = null,
   ): Promise<ImportedWorkbook> {
     const requestedAt = epoch;
     return enqueue(async () => {
@@ -1851,15 +1852,25 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       requestByteLimit = "profile" in imported.opened && imported.opened.profile === "working_size"
         ? MAX_PROJECT_TRANSFER_BYTES : MAX_WIRE_REQUEST_BYTES;
       let read: CoherentRead;
+      let metadata = imported.metadata;
       try {
         // Confirm the acknowledged import before exporting or replacing it.
         // A lost query reply does not make that import's outcome unknown.
         read = await loadCoherentView(kit, client, requestedAt, null);
-        if (!("profile" in imported.opened && imported.opened.profile === "working_size")) {
-          // Keep the full-fidelity import and its producer metadata. Reopen its
-          // opaque v3 snapshot through Work's supported working-size boundary
-          // so edits reach Work's value checks instead of the 64 KiB wire cap.
-          const revision = imported.opened.bootstrap.revision;
+        let revision = read.view.revision;
+        const nameCsvSheet = format === "csv" && csvSheetName !== null && csvSheetName !== read.view.table.collection.display_name;
+        if (nameCsvSheet) {
+          const rename = capability(client.renameTable, "table rename");
+          const publication = await afterNotReplaced(requestedAt, dispatch(kit, () =>
+            rename.call(client, revision, read.collection, csvSheetName)));
+          requireCurrentProjectionRevision(revision, publication.base_revision, "CSV sheet rename");
+          if (!publication.import_metadata) throw new Error("CSV sheet rename did not return the worksheet mapping.");
+          metadata = publication.import_metadata;
+          revision = publication.resulting_revision;
+        }
+        if (nameCsvSheet || !("profile" in imported.opened && imported.opened.profile === "working_size")) {
+          // A fresh working-size occurrence starts with an empty undo history
+          // and lets edits reach Work's value checks instead of the 64 KiB wire cap.
           const expected = { scope: read.view.occurrence, revision };
           let reopen: () => Promise<OpenedWindowProjection>;
           if (writableXlsx) {
@@ -1869,7 +1880,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
             const project = await afterNotReplaced(requestedAt, dispatch(kit, () => client.exportProjectV3(revision)));
             requireCurrentProjectionRevision(revision, project.revision, "imported project export");
             const open = capability(client.openImportedProjectWorkingSize, "working-size imported-project open");
-            reopen = () => open.call(client, project.bytes.slice(0), imported.metadata);
+            reopen = () => open.call(client, project.bytes.slice(0), metadata);
           }
           try {
             const opened = await afterNotReplaced(requestedAt, dispatch(kit, reopen));
@@ -1885,7 +1896,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       }
       active = { scope: read.view.occurrence, revision: read.view.revision, collection: read.collection };
       residentCollection = read.collection;
-      return { view: read.view, metadata: imported.metadata, ledger: imported.ledger };
+      return { view: read.view, metadata, ledger: imported.ledger };
     });
   }
 
