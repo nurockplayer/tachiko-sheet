@@ -13,6 +13,13 @@ import { fileURLToPath } from 'node:url';
 // tuple for an explicit rollback, never mix receipts between qualified kits.
 const qualifiedArtifacts = [
   {
+    // Work #1107 release re-pin. The producer export is recorded on #246.
+    sourceCommit: 'd59b62380432080f833e2a87068c33b2255452d9',
+    artifactManifestSha256: '80d7aa81e7780d68782defa02542b22af2e090bea7a8433242bc658c7d9c8eb6',
+    review: 'https://github.com/nurockplayer/tachiko-sheet/issues/246#issuecomment-7271454093',
+    handback: 'https://github.com/nurockplayer/tachiko-sheet/issues/246#issuecomment-7271454093',
+  },
+  {
     // Work #1095 release re-pin. The producer export is recorded on #246.
     sourceCommit: '246e4d587d417ffed742d7563c1acb5b2fff0cd8',
     artifactManifestSha256: 'cb12fca82abfd625b5c739860396184c960f5af0a4aeb9f6f7c45d58998f948e',
