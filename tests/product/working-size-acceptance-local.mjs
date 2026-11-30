@@ -148,10 +148,11 @@ try {
       const observer = new MutationObserver(() => {
         const opening = document.querySelector('[data-testid="opening-window"]');
         const tr = opening?.querySelector("tbody tr.ts-row");
-        if (!expected.every(([column, value]) => tr?.cells[column + 1]?.textContent.trim() === String(value))) return;
+        if (tr?.cells[2]?.getAttribute("aria-readonly") !== "false" ||
+          !expected.every(([column, value]) => tr?.cells[column + 1]?.textContent.trim() === String(value))) return;
         observer.disconnect();
         requestAnimationFrame(() => {
-          if (opening.isConnected && opening.inert && tr.getBoundingClientRect().height > 0) {
+          if (opening.isConnected && !opening.inert && tr.getBoundingClientRect().height > 0) {
             performance.mark(`g1:${label}:first-window`);
           }
         });
@@ -161,9 +162,10 @@ try {
     }, { label, expected: formulaValues(value) });
     const ms = await timed(label, async () => {
       await action();
-      await ready();
+      await page.waitForFunction(label => performance.getEntriesByName(`g1:${label}:first-window`).length > 0, label);
       await cellsAre(0, formulaValues(value), `g1:${label}:visible`);
     }, 3000);
+    await ready();
     const { sheetMs, firstWindowMs, firstWindowSheetMs } = await finish(ms);
     measure(`${label}_sheet`, sheetMs);
     measure(`${label}_first_window`, firstWindowMs);
@@ -246,7 +248,16 @@ try {
   await page.reload();
   await waitForColdHome(page);
   await open(bulk);
+  const firstOpeningCell = page.getByTestId("opening-window").locator('tbody tr[aria-rowindex="2"] td[aria-readonly="false"]').first();
+  await firstOpeningCell.press("F2");
+  const openingEditor = page.getByTestId("cell-editor");
+  await openingEditor.fill("Edited while opening");
+  await openingEditor.press("Enter");
   await ready();
+  await cellsAre(0, [[0, "Edited while opening"]]);
+  await button("Undo").click();
+  await ready();
+  await cellsAre(0, [[0, "r0c0"]]);
   await reveal(3999);
   await cellsAre(3999, [[24, "r3999c24"]]);
   await reveal(0);

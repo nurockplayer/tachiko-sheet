@@ -68,7 +68,7 @@ export interface WorkbookView {
   table: TableProjection;
 }
 export interface ViewWitness { occurrence: string; revision: string }
-/** A read-only first paint while the full opening projection is assembled. */
+/** Presents the first rows while the full opening projection is assembled. */
 export type PresentOpeningWindow = (view: WorkbookView, totalRows: number) => Promise<void>;
 export type CellStyleRows = { row: number; rowCount: number } | { entities: string[] };
 

@@ -87,7 +87,7 @@ export async function traceOpen(context, label) {
   return async totalMs => {
     const { marks } = await finish();
     const openingMarks = betweenMarks(marks, label);
-    const { durations, kinds } = workSpans(openingMarks);
+    const { durations, kinds } = workSpans(marks);
     const load = durations.filter((_, i) => kinds[i].startsWith("open_"));
     const windows = durations.filter((_, i) => kinds[i] === "query_table_window");
     assert.ok(load.length > 0 && windows.length > 0, `missing Work load or window timing on ${label}: ${kinds.join(", ")}`);
@@ -96,10 +96,10 @@ export async function traceOpen(context, label) {
     console.log(`SPLIT ${label} load=${loadMs.toFixed(2)} ms windows=${windowMs.toFixed(2)} ms (${windows.length})`);
     const firstWindow = openingMarks.find(mark => mark.name === `g1:${label}:first-window`);
     assert.ok(firstWindow, `missing visible opening window on ${label}`);
-    assert.ok(openingMarks.filter(mark => mark.name.startsWith("g1:wasm-start:") && mark.name.endsWith(":query_table_window"))
+    assert.ok(marks.filter(mark => mark.name.startsWith("g1:wasm-start:") && mark.name.endsWith(":query_table_window"))
       .every(mark => mark.ts > firstWindow.ts), `offscreen Work windows started before the first window on ${label}`);
     const firstWindowMs = (firstWindow.ts - openingMarks[0].ts) / 1000;
-    return { sheetMs: totalMs - loadMs - windowMs, firstWindowMs, firstWindowSheetMs: firstWindowMs - loadMs };
+    return { sheetMs: totalMs - loadMs, firstWindowMs, firstWindowSheetMs: firstWindowMs - loadMs };
   };
 }
 
