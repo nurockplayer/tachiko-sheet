@@ -17,6 +17,15 @@ describe("source names", () => {
     expect(names.column("s1", "s1-f2")).toBeNull();
   });
 
+  it.each([
+    ["sales[2026].csv", "sales_2026_"],
+    ["sales:\\/ ?*[].csv", "sales___ ____"],
+    ["12345678901234567890123456789012.csv", "1234567890123456789012345678901"],
+  ])("derives an XLSX-compatible worksheet label from %s", (fileName, expected) => {
+    const names = sourceNames(metadata(sheet("s1", "Imported table", true, ["item"])), fileName);
+    expect(names.table("s1")).toBe(expected);
+  });
+
   it("shows the Work name after the only CSV worksheet is renamed", () => {
     const names = sourceNames(metadata(sheet("s1", "Orders", true, ["item"])), "sales.csv");
     expect(names.table("s1")).toBe("Orders");

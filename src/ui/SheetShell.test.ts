@@ -609,6 +609,23 @@ describe("headerless worksheets use the existing grid", () => {
     expect(closeDialog()).toBeNull();
   });
 
+  it.each([1, 2])("offers a local copy on Close → Save for a CSV with a report and %i sheet(s)", async count => {
+    const view = makeView();
+    if (count === 2) view.collections.push({ ...view.collections[0]!, id: "col-2", key: "sheet_2", display_name: "Sheet 2" });
+    const onPrepareDownload = vi.fn(async () => true);
+    const ui = await mount(view, {
+      importOrigin: "csv", boundCopyName: null, dirty: true, onPrepareDownload,
+      report: { definitionId: "summary-1", type: "bar", title: "Sales", categoryLabel: "Product", valueLabel: "Revenue", legendVisible: false },
+    });
+    const click = (scope: ParentNode, text: string) => act(async () => {
+      Array.from(scope.querySelectorAll("button")).find(button => button.textContent?.trim() === text)!.click();
+    });
+    await click(ui.container, "Close project");
+    await click(ui.container.querySelector('[role="dialog"][aria-label="Unsaved work"]')!, "Save");
+    expect(ui.container.querySelector('[role="dialog"][aria-label="Save a copy"]')).not.toBeNull();
+    expect(onPrepareDownload).not.toHaveBeenCalled();
+  });
+
   it.each([["csv", 1, null], ["csv", 2, "Saved CSV copy"], ["xlsx", 2, null]] as const)("preserves Save behavior for %s with %i sheet(s) and bound copy %s", async (importOrigin, count, boundCopyName) => {
     const view = makeView();
     if (count === 2) view.collections.push({ ...view.collections[0]!, id: "col-2", key: "sheet_2", display_name: "Sheet 2" });

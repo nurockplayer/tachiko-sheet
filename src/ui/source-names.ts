@@ -46,9 +46,12 @@ export function sourceNames(
     table(collectionId) {
       const sheet = sheets.get(collectionId);
       if (!sheet) return null;
-      return singleCsvLike && sheet.name === "Imported table"
-        ? label(fileName?.replace(/\.csv$/i, ""))
-        : label(sheet.name);
+      if (!singleCsvLike || sheet.name !== "Imported table") return label(sheet.name);
+      const stem = fileName!.replace(/\.csv$/i, "").trim();
+      const worksheetName = stem.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\ufffe\uffff:\\/?*[\]]/gu, "_")
+        .replace(/_(?=x[0-9a-f]{4}_)/gi, "-")
+        .slice(0, 31).replace(/[\ud800-\udbff]$/u, "").replace(/^[\s']+|[\s']+$/g, "");
+      return /^history$/i.test(worksheetName) ? `${worksheetName}_` : worksheetName || sheet.name;
     },
     column(collectionId, fieldId) {
       const current = table?.collection.id === collectionId ? columns.get(fieldId) : undefined;

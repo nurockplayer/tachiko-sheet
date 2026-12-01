@@ -3559,6 +3559,69 @@ sys.stdout.buffer.write(target.getvalue())
     assert.equal((await tabs.first().textContent()).trim(), "Orders", "Add sheet replaced the user's sheet name with the file name");
     assert.equal(await tabs.count(), 2);
   } },
+  { id: "X8c", name: "Close and Save keeps a CSV workbook's report", tier: "A", budgetMs: 60_000, waitMs: 10_000, run: async (page) => {
+    await home(page);
+    await (await homeImportInput(page)).setInputFiles({
+      name: "Orders.csv", mimeType: "text/csv", buffer: Buffer.from("SKU,Qty\nPEN,2\nNOTE,3\n"),
+    });
+    const preview = page.getByRole("dialog", { name: "Review import preview", exact: true });
+    await preview.locator(".ts-import-column select").nth(1).selectOption("number");
+    await preview.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(page);
+    await page.getByRole("button", { name: "Add sheet", exact: true }).click(); await settle(page);
+    await page.locator(".ts-table-tab").nth(1).click(); await settle(page);
+    for (const [name, type] of [["Category", "text"], ["Price", "number"]]) {
+      await page.getByRole("button", { name: "+ column", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Add column", exact: true });
+      await dialog.getByLabel("Column name").fill(name);
+      await dialog.getByLabel("Column type").selectOption(type);
+      await dialog.getByRole("button", { name: "Add column", exact: true }).click(); await settle(page);
+    }
+    await addRow(page, ["PEN", "Writing", "10"], 1);
+    await addRow(page, ["NOTE", "Paper", "20"], 2);
+
+    await page.getByRole("tab", { name: "Cross-table summary", exact: true }).click();
+    await page.getByRole("button", { name: "Choose tables and fields", exact: true }).click();
+    for (const [label, option] of [["Orders table", "Orders"], ["Order lookup key", "SKU"], ["Order quantity", "Qty"],
+      ["Products table", "Sheet 2"], ["Product key", "A"], ["Product category", "Category"], ["Product price", "Price"]]) {
+      await page.getByLabel(label, { exact: true }).selectOption({ label: option });
+    }
+    await page.getByRole("button", { name: "Create cross-table summary", exact: true }).click();
+    await page.getByRole("button", { name: "Create bar report", exact: true }).click();
+    const title = page.getByLabel("Title", { exact: true });
+    await title.fill("Order totals by category");
+    await page.getByRole("button", { name: "Close project", exact: true }).click();
+    await page.getByRole("dialog", { name: "Unsaved work", exact: true }).getByRole("button", { name: "Save", exact: true }).click();
+    const copy = page.getByRole("dialog", { name: "Save a copy", exact: true });
+    await copy.getByLabel("Copy name").fill("CSV with report");
+    await copy.getByRole("button", { name: "Create copy", exact: true }).click();
+    await waitForColdHome(page);
+    await page.getByRole("button", { name: "Open saved CSV with report", exact: true }).click();
+    await ready(page);
+    await page.getByRole("tab", { name: "Report", exact: true }).click();
+    assert.equal(await title.inputValue(), "Order totals by category", "Close → Save lost the report title");
+    await expect(page.getByRole("button", { name: "Export current PNG", exact: true })).toBeEnabled();
+  } },
+  { id: "X8d", name: "CSV filename with brackets can be saved as an XLSX workbook", tier: "A", budgetMs: 60_000, waitMs: 10_000, run: async (page) => {
+    await home(page);
+    await (await homeImportInput(page)).setInputFiles({
+      name: "sales[2026].csv", mimeType: "text/csv", buffer: Buffer.from("Item,Qty\nPen,2\nPaper,3\n"),
+    });
+    const preview = page.getByRole("dialog", { name: "Review import preview", exact: true });
+    await preview.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(page);
+    await page.getByRole("button", { name: "Add sheet", exact: true }).click(); await settle(page);
+    assert.equal(await page.locator(".ts-table-tab").count(), 2);
+    await page.keyboard.press("Control+s");
+    const consent = page.getByRole("dialog", { name: "Confirm download", exact: true });
+    await consent.waitFor();
+    const [saved] = await Promise.all([
+      page.waitForEvent("download"),
+      consent.getByRole("button", { name: "Download", exact: true }).click(),
+    ]);
+    assert.match(saved.suggestedFilename(), /\.xlsx$/i);
+    assert.equal(await saved.failure(), null);
+  } },
 ];
 
 function withTimeout(promise, ms) {
@@ -3572,9 +3635,9 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
-  console.error(`HARNESS: the case list is not 01-53 plus 21a, 22a-22c, 40a, N1-N4, N16, N24 and X8 (got ${cases.length}).`);
+  console.error(`HARNESS: the case list is not 01-53 plus 21a, 22a-22c, 40a, N1-N4, N16, N24 and X8–X8d (got ${cases.length}).`);
   await browser.close();
   process.exit(1);
 }
