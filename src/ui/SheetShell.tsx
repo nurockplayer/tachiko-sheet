@@ -193,8 +193,8 @@ interface CellEditorProps {
   onSelect(event: React.SyntheticEvent<HTMLInputElement | HTMLTextAreaElement>): void;
 }
 
-export function cellEditorFormulaSource(editor: { entity: string; kind: string; value: string }): string | null {
-  return editor.entity !== DRAFT_ROW && (editor.kind === "number" || editor.kind === "auto") ? inCellFormulaSource(editor.value) : null;
+export function cellEditorFormulaSource(editor: Pick<EditorState, "entity" | "value">): string | null {
+  return editor.entity === DRAFT_ROW ? null : inCellFormulaSource(editor.value);
 }
 
 export function formulaOptionsUi(ui: CellOptionsUi & { key: string } | null, key: string, cellKey: string): CellOptionsUi {

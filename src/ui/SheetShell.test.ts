@@ -3069,11 +3069,10 @@ describe("formula completion boundaries", () => {
     expect(ui).toEqual({ open: true, index: -1, navigated: false });
     expect(formulaTabKeepsField(true, ui)).toBe(true);
   });
-  it("only offers formulas where commit accepts them", () => {
-    expect(cellEditorFormulaSource({ entity: "row", kind: "number", value: "=SU" })).toBe("SU");
-    expect(cellEditorFormulaSource({ entity: "row", kind: "auto", value: "=SU" })).toBe("SU");
-    expect(cellEditorFormulaSource({ entity: "row", kind: "text", value: "=SU" })).toBeNull();
-    expect(cellEditorFormulaSource({ entity: DRAFT_ROW, kind: "number", value: "=SU" })).toBeNull();
+  it("recognizes formula input in existing rows", () => {
+    expect(cellEditorFormulaSource({ entity: "row", value: "=SU" })).toBe("SU");
+    expect(cellEditorFormulaSource({ entity: "row", value: "2026-12-01" })).toBeNull();
+    expect(cellEditorFormulaSource({ entity: DRAFT_ROW, value: "=SU" })).toBeNull();
   });
 });
 
