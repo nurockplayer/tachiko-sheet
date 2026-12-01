@@ -3622,6 +3622,34 @@ sys.stdout.buffer.write(target.getvalue())
     assert.match(saved.suggestedFilename(), /\.xlsx$/i);
     assert.equal(await saved.failure(), null);
   } },
+  { id: "X9", name: "Text and date formulas keep Excel's result types", tier: "A", budgetMs: 60_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "Pricing", [
+      { name: "Qty", type: "number" }, { name: "Name", type: "text" },
+      { name: "Label", type: "text" }, { name: "Shown", type: "text" }, { name: "Due", type: "date" },
+    ]);
+    await addRow(page, ["5", "Acme"], 1);
+    await addRow(page, ["2", "Bolt"], 2);
+    let table = await projection(page);
+    // An everyday text IF: one branch is a Text cell, the other a literal.
+    await replaceCell(page, cellIdFor(table, 0, 2), '=IF(A2>=4,B2,"Retail")');
+    await waitForCellText(page, cellIdFor(table, 0, 2), "Acme");
+    await replaceCell(page, cellIdFor(table, 1, 2), '=IF(A3>=4,B3,"Retail")');
+    await waitForCellText(page, cellIdFor(table, 1, 2), "Retail");
+    await replaceCell(page, cellIdFor(table, 0, 3), '=TEXT(A2,"0.00")');
+    await waitForCellText(page, cellIdFor(table, 0, 3), "5.00");
+    await replaceCell(page, cellIdFor(table, 0, 4), "=DATE(2026,12,1)");
+    table = await projection(page);
+    for (const [row, column, kind, value] of [[0, 2, "text", "Acme"], [1, 2, "text", "Retail"], [0, 3, "text", "5.00"], [0, 4, "date", "2026-12-01"]]) {
+      const stored = fieldAt(table, row, column)?.stored;
+      assert.equal(stored?.kind, kind, `row ${row + 1} column ${column + 1} did not keep a ${kind} result`);
+      assert.equal(String(stored?.value), value, `row ${row + 1} column ${column + 1} shows the wrong result`);
+    }
+    // Recalculation follows the referenced Text cell and the threshold.
+    await replaceCell(page, cellIdFor(table, 1, 0), "7");
+    await waitForCellText(page, cellIdFor(table, 1, 2), "Bolt");
+    await replaceCell(page, cellIdFor(table, 0, 1), "Acme Ltd");
+    await waitForCellText(page, cellIdFor(table, 0, 2), "Acme Ltd");
+  } },
 ];
 
 function withTimeout(promise, ms) {
@@ -3635,9 +3663,9 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
-  console.error(`HARNESS: the case list is not 01-53 plus 21a, 22a-22c, 40a, N1-N4, N16, N24 and X8–X8d (got ${cases.length}).`);
+  console.error(`HARNESS: the case list is not 01-53 plus 21a, 22a-22c, 40a, N1-N4, N16, N24, X8–X8d and X9 (got ${cases.length}).`);
   await browser.close();
   process.exit(1);
 }
