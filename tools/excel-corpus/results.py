@@ -203,6 +203,7 @@ def compare(row, entry):
     if row['file'].startswith(('11-', '12-', '24-')):
         row['layoutValues'] = {f: {k: v for k, v in cells.items() if v is not None} for f, cells in
                                [('input', before['cells']), ('saved', after['cells'])]}
+    row['exactFormulas'] = sum(after['formulas'].get(key) == formula for key, formula in before['formulas'].items())
     row['diff'] = {}
     row['kept'] = []
     for label in before.keys() - {'sheets'}:
@@ -272,7 +273,18 @@ def result_row(row):
     close = 'Y, edit present' if reopened and reopened['editFound'] else 'Y, edit missing' if reopened else '—'
     found = [len(row.get(phase, {}).get('ledger', [])) for phase in ('inspection', 'import', 'saved')]
     save = ('Prepare XLSX' if row['savePath'] == 'prepare XLSX' else 'Save') if row.get('saved') else '—'
-    return '| ' + ' | '.join(map(md, (f'[`{file}`](#file-{file[:2]})', 'Y' if row['opened'] else 'N', failure, save, close, loss, '/'.join(map(str, found)), row['severity']))) + ' |\n'
+    blank = row.get('blankEdit', {})
+    if blank.get('found'):
+        blank_result = f"Save and reopen: {blank['address']} found"
+    elif blank.get('refusal'):
+        reason = blank['refusal']
+        code = reason['failure'].get('diagnostics', [{}])[0].get('code', reason['failure']['code'])
+        blank_result = f"{blank['address']}: {reason['shown']} (`{code}`)"
+    elif blank.get('noBlank'):
+        blank_result = 'No blank editable data cell'
+    else:
+        blank_result = '—'
+    return '| ' + ' | '.join(map(md, (f'[`{file}`](#file-{file[:2]})', 'Y' if row['opened'] else 'N', failure, save, close, blank_result, loss, '/'.join(map(str, found)), row['severity']))) + ' |\n'
 
 
 def detail(row):
@@ -294,6 +306,9 @@ def detail(row):
     if row['format'] == 'xlsx' and row.get('savedFeatures'):
         source, output = row['sourceFeatures'], row['savedFeatures']
         lines.append(f"- XLSX sheets: `{display(source['sheets'])}` → `{display(output['sheets'])}`. Formula cells: {source.get('formulas', 0)} → {output.get('formulas', 0)}.")
+    if row['file'].startswith('24-') and 'layoutValues' in row:
+        saved = row['layoutValues']['saved']
+        lines.append(f"- Saved title at Travel!A1: {display(saved.get('Travel!A1'))}. Saved total at Travel!A6: {display(saved.get('Travel!A6'))}.")
     if row.get('kept'):
         lines.append('- Unchanged in compared XLSX features: ' + ', '.join(sorted(row['kept'])))
     if row.get('csv'):
@@ -323,8 +338,9 @@ for row in rows:
     'Findings columns count inspection, import and write ledgers. Exact messages are in the per-file evidence below. '
     'Differences report openpyxl properties by workbook coordinate (removed/modified/added), so shifted cells can appear as both removed and added. '
     'Severity: 5 blocked open/write/reopen, 4 data or substantive feature loss, 3 presentation or round-trip changes, 2 preview degradation, 0 no detected gap.\n\n'
-    '| File | Opens | Refusal (verbatim) | XLSX action | Reopens | What changes on Save/Prepare XLSX | Findings I/I/W | Severity |\n'
-    '|---|---|---|---|---|---|---|---:|\n' + ''.join(result_row(row) for row in rows) +
+    f"Exact formula cells retained: {sum(row.get('exactFormulas', 0) for row in rows)}.\n\n"
+    '| File | Opens | Refusal (verbatim) | XLSX action | Reopens | Blank data cell | What changes on Save/Prepare XLSX | Findings I/I/W | Severity |\n'
+    '|---|---|---|---|---|---|---|---|---:|\n' + ''.join(result_row(row) for row in rows) +
     '\n## Per-file evidence\n\n' + ''.join(detail(row) for row in rows)
 )
 xlsx = [row for row in rows if row['format'] == 'xlsx']
@@ -352,3 +368,5 @@ lines.append(f"- CSVs open: {sum(row['opened'] for row in csv_rows)}/{len(csv_ro
 lines.extend(['', 'Per-file refusal text and round-trip evidence: [results.md](results.md).'])
 (OUT / 'scoreboard.md').write_text('\n'.join(lines) + '\n')
 print('\n'.join(lines))
+if any(row.get('refusal', {}).get('stage') == 'blank-cell round trip' for row in rows):
+    raise SystemExit('Blank-cell round trip failed; see results.md')

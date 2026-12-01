@@ -136,7 +136,7 @@ function refusal(error, stage, findings) {
     shown = importConfirmationMessage(`The import was not applied. (Details: ${message})`, findings);
   }
   if (stage === "save") {
-    const detail = diagnostic ? [diagnostic.path, diagnostic.message].filter(Boolean).join(": ") : message;
+    const detail = diagnostic ? [diagnostic.path, findingMessage(diagnostic.message, diagnostic.code, diagnostic.path)].filter(Boolean).join(": ") : message;
     shown = `Could not save to the original XLSX. ${detail} Use Save a copy to keep your changes.`;
   }
   if (stage === "prepare XLSX" && error.failure?.code === "imported_spreadsheet_export_refused") {
@@ -147,6 +147,58 @@ function refusal(error, stage, findings) {
 
 function cellAt(table, edit) {
   return table.rows[edit.r]?.fields.find(cell => cell.target.field === table.columns[edit.c]?.id);
+}
+
+function blankDataEdit(table) {
+  for (const [r, row] of table.rows.entries()) {
+    for (const cell of row.fields) {
+      if (cell.formula || cell.calculated || (!cell.blank && cell.stored !== null)) continue;
+      const kind = cell.editable_scalar;
+      const c = table.columns.findIndex(column => column.id === cell.target.field);
+      const target = { r, c, target: cell.target, address: cell.address };
+      if (kind === "auto" || kind === "text") {
+        const after = "[audit blank edit]";
+        return { ...target, after, input: kind === "auto" ? { kind, input: after } : { kind, value: after } };
+      }
+      if (kind === "number") return { ...target, after: 963.625, input: { kind, input: "963.625" } };
+      if (kind === "date") return { ...target, after: "2026-12-03", input: { kind, value: "2026-12-03" } };
+      if (kind === "boolean") return { ...target, after: true, input: { kind, value: true } };
+    }
+  }
+}
+
+async function auditBlankDataEdit(runtime, view, savedFile) {
+  const collections = view.collections.map(collection => collection.key);
+  for (const [index, key] of collections.entries()) {
+    if (view.table.collection.key !== key) view = await runtime.selectCollection(view, key);
+    const edit = blankDataEdit(view.table);
+    if (!edit) continue;
+    const confirmed = await runtime.editConfirmed(view, edit.target, edit.input);
+    if (cellAt(confirmed.view.table, edit)?.stored?.value !== edit.after) {
+      throw new Error(`Blank-cell edit at ${edit.address} was not observed in the confirmed Sheet view`);
+    }
+    let saved;
+    try {
+      saved = await runtime.exportSpreadsheetOverwrite(confirmed.view);
+    } catch (error) {
+      if (error.failure?.code !== "xlsx_overwrite_refused") throw error;
+      return { address: edit.address, refusal: refusal(error, "save", []) };
+    }
+    const file = join(paths[1], `blank-${savedFile}`);
+    writeFileSync(file, new Uint8Array(saved.bytes));
+    const bytes = Uint8Array.from(readFileSync(file)).buffer;
+    const options = { delimiter: ",", header: true };
+    const source = await inspect(runtime, bytes, "xlsx", options, false);
+    const reopened = await runtime.importSpreadsheet(bytes, "xlsx", options, selectDefault(source), true);
+    const collection = reopened.view.collections[index].key;
+    const reopenedView = reopened.view.table.collection.key === collection
+      ? reopened.view : await runtime.selectCollection(reopened.view, collection);
+    if (cellAt(reopenedView.table, edit)?.stored?.value !== edit.after) {
+      throw new Error(`Blank-cell edit at ${edit.address} was missing after Save and reopen`);
+    }
+    return { address: edit.address, found: true };
+  }
+  return { noBlank: true };
 }
 
 async function formulaProbes(runtime) {
@@ -271,6 +323,12 @@ async function audit(entry) {
     const observed = cellAt(reopened.view.table, row.edit)?.stored;
     const found = reopened.view.table.rows.some(r => r.fields.some(cell => cell.stored?.value === row.edit.after));
     row.reopened = { opened: true, editedCell: observed, editFound: found, collections: reopened.view.collections.map(c => c.key), first: summarizeTable(reopened.view.table) };
+    if (format === "xlsx") {
+      stage = "blank-cell round trip";
+      const blankView = row.savePath === "overwrite" ? reopened.view
+        : (await runtime.importSpreadsheet(original, "xlsx", options, row.selection, true)).view;
+      row.blankEdit = await auditBlankDataEdit(runtime, blankView, savedFile);
+    }
   } catch (error) {
     row.refusal = refusal(error, stage, source?.ledger ?? []);
   } finally {

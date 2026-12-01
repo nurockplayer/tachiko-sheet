@@ -71,7 +71,7 @@ import { workFileOpenRefusal } from "./ui/work-file-copy.js";
 import { templateLabel, type TemplateId } from "./ui/templates.js";
 import { copyFailureReason } from "./ui/save-close.js";
 import { copyColumnNames, sourceNames } from "./ui/source-names.js";
-import { escapeSequenceMessage, findingColumnTables, isEscapeSequenceRefusal } from "./ui/interop-copy.js";
+import { escapeSequenceMessage, findingColumnTables, findingMessage, isEscapeSequenceRefusal } from "./ui/interop-copy.js";
 import { useHostFiles } from "./host/host-files.js";
 import { openedXlsxTargets, type XlsxSaveTarget } from "./host/opened-file.js";
 import { COPY_CHANGED_MESSAGE, validatePresentationAttachment, validateWorkFileCopy } from "./host/local-copies.js";
@@ -2098,10 +2098,10 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       return result === "saved" ? true : result;
     } catch (error) {
       setSaveStatus("failed");
-      const failure = (error as { failure?: { diagnostics?: Array<{ path: string; message: string }> } } | null)?.failure;
+      const failure = (error as { failure?: { diagnostics?: Array<{ code?: string; path: string; message: string }> } } | null)?.failure;
       const reason = failure?.diagnostics?.[0];
       const detail = reason
-        ? [reason.path, reason.message].filter(Boolean).join(": ")
+        ? [reason.path, findingMessage(reason.message, reason.code, reason.path)].filter(Boolean).join(": ")
         : error instanceof Error ? error.message : String(error);
       throw new Error(`Could not save to the original XLSX. ${detail} Use Save a copy to keep your changes.`);
     } finally {

@@ -61,6 +61,13 @@ const FINDING_WORDING: Readonly<Record<string, string>> = Object.freeze({
     "CSV includes only cell values from the selected sheet. Blank cells and empty text both become empty CSV cells. Formulas, formatting, and other sheets are not kept; keep the source work.",
 });
 
+const XLSX_SAVE_WORDING: Readonly<Record<string, string>> = {
+  xlsx_rich_text_flattened: "Saving would remove formatting within one or more cells.",
+  xlsx_source_summary_append: "New rows would fall outside the original total formula.",
+  xlsx_source_import_changed: "The original workbook cannot keep the changes made during import.",
+  xlsx_source_table_append: "New rows would fall outside the original Excel table.",
+};
+
 const CATEGORY_WORDING: Record<FidelityFinding["category"], string> = {
   native_equivalent: "Kept",
   preserved_readable: "Kept for reference",
@@ -100,6 +107,8 @@ export function escapeSequenceMessage(...texts: Array<string | undefined>): stri
 }
 
 export function findingMessage(message: string, code?: string, location?: string): string {
+  const saveWording = code && XLSX_SAVE_WORDING[code];
+  if (saveWording) return saveWording;
   // Exact producer wording is required for a translation. A new/changed
   // warning remains verbatim rather than inheriting an inaccurate promise.
   if (isEscapeSequenceRefusal(code, message, location)) return escapeSequenceMessage(message, location);
