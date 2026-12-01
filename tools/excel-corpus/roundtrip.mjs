@@ -8,7 +8,8 @@ import { createSheetRuntime } from "../../src/runtime/session.ts";
 import { detectCsvDelimiter, guessCsvEncoding, toUtf8Bytes, csvSampleLines } from "../../src/ui/csv-text.ts";
 import { importConfirmationMessage, importRefusalMessage, largeImport, suggestColumnType } from "../../src/ui/import-suggestions.ts";
 import { findingMessage } from "../../src/ui/interop-copy.ts";
-import { a1Geometry } from "../../src/ui/a1-geometry.ts";
+import { a1ColumnLetter, a1Geometry, a1RowNumber } from "../../src/ui/a1-geometry.ts";
+import { cellEditSlot } from "../../src/ui/cell-edit-slot.ts";
 import { a1References } from "../../src/ui/a1-formula.ts";
 import { formulaBarSource } from "../../src/ui/formula-bar.ts";
 
@@ -151,11 +152,11 @@ function cellAt(table, edit) {
 
 function blankDataEdit(table) {
   for (const [r, row] of table.rows.entries()) {
-    for (const cell of row.fields) {
-      if (cell.formula || cell.calculated || (!cell.blank && cell.stored !== null)) continue;
-      const kind = cell.editable_scalar;
-      const c = table.columns.findIndex(column => column.id === cell.target.field);
-      const target = { r, c, target: cell.target, address: cell.address };
+    for (const [c, column] of table.columns.entries()) {
+      const slot = cellEditSlot(row, column);
+      if (!slot?.blank) continue;
+      const { kind } = slot;
+      const target = { r, c, target: slot.target, address: `${a1ColumnLetter(c)}${a1RowNumber(r)}` };
       if (kind === "auto" || kind === "text") {
         const after = "[audit blank edit]";
         return { ...target, after, input: kind === "auto" ? { kind, input: after } : { kind, value: after } };
