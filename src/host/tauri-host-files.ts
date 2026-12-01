@@ -89,6 +89,7 @@ function enqueueSave<T>(write: () => Promise<T>): Promise<T> {
 
 /** The desktop host writes picked XLSX files and asks where to save exports. */
 export const tauriHostFiles: HostFiles = {
+  confirmsFileSaves: true,
   pickWorkFile: () => takeFile({ pick: true }),
   pickSpreadsheet: () => takeFile({ spreadsheet: true }),
   takeOpenedFile: () => takeFile(),

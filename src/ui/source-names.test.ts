@@ -8,13 +8,27 @@ const sheet = (schema_id: string, name: string, has_header: boolean, columns: st
 const metadata = (...sheets: ReturnType<typeof sheet>[]) => ({ version: 1, sheets } as unknown as InteropMetadata);
 
 describe("source names", () => {
-  it("names CSV work and its table after the file and columns after headers", () => {
-    const names = sourceNames(metadata(sheet("s1", "sheet_1", true, ["item", " quantity ", ""])), "january-sales.csv");
+  it("shows the filename-derived worksheet label for a single-sheet CSV", () => {
+    const names = sourceNames(metadata(sheet("s1", "Imported table", true, ["item", " quantity ", ""])), "january-sales.csv");
     expect(names.title).toBe("january-sales.csv");
     expect(names.table("s1")).toBe("january-sales");
     expect(names.column("s1", "s1-f0")).toBe("item");
     expect(names.column("s1", "s1-f1")).toBe(" quantity ");
     expect(names.column("s1", "s1-f2")).toBeNull();
+  });
+
+  it.each([
+    ["sales[2026].csv", "sales_2026_"],
+    ["sales:\\/ ?*[].csv", "sales___ ____"],
+    ["12345678901234567890123456789012.csv", "1234567890123456789012345678901"],
+  ])("derives an XLSX-compatible worksheet label from %s", (fileName, expected) => {
+    const names = sourceNames(metadata(sheet("s1", "Imported table", true, ["item"])), fileName);
+    expect(names.table("s1")).toBe(expected);
+  });
+
+  it("shows the Work name after the only CSV worksheet is renamed", () => {
+    const names = sourceNames(metadata(sheet("s1", "Orders", true, ["item"])), "sales.csv");
+    expect(names.table("s1")).toBe("Orders");
   });
 
   it("uses worksheet names for XLSX and falls back when unknown or headerless", () => {

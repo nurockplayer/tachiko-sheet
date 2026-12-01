@@ -37,6 +37,22 @@ const options = { delimiter: ",", header: true };
 const selection = { column_types: [["text", "number", "number"]] as ("text" | "number")[][], extra_columns: [[]] };
 
 describe("working-size imported sessions with the vendored kit", () => {
+  it("exports the renamed CSV worksheet and retains its name when the addition is undone", async () => {
+    const client = await realClient();
+    const runtime = createSheetRuntime(async () => ({ ...kit, createExperimentalDesignerClient: () => client }));
+    try {
+      const bytes = new TextEncoder().encode("Name,Qty,Total\nCoffee,2,20\n").buffer;
+      const imported = await runtime.importSpreadsheet(bytes, "csv", options, selection);
+      const renamed = await runtime.renameTable(imported.view, imported.view.table.collection.key, "sales");
+      const added = await runtime.addTable(renamed.view, "Summary", [{ name: "Note", field_type: "text" }]);
+      const metadata = added.publication.import_metadata!;
+      expect(metadata.sheets.map(sheet => sheet.name)).toEqual(["sales", "Summary"]);
+      await expect(runtime.exportSpreadsheet(added.view, metadata, "xlsx")).resolves.toHaveProperty("bytes");
+      const undone = await runtime.trackerHistory(added.view, "undo");
+      expect(undone.publication.import_metadata?.sheets.map(sheet => sheet.name)).toEqual(["sales"]);
+    } finally { client.close(); }
+  }, 30_000);
+
   it.each([
     [".ro", "exportWorkFile", "openWorkFile"],
     ["v3", "exportOpaque", "openOpaque"],
@@ -81,7 +97,9 @@ describe("working-size imported sessions with the vendored kit", () => {
     try {
       const bytes = new TextEncoder().encode("Name,Qty,Total\nCoffee,2,20\n").buffer;
       const imported = await runtime.importSpreadsheet(bytes, "csv", options, selection);
-      let view = imported.view;
+      expect(imported.metadata.sheets[0]?.name).toBe("Imported table");
+      await expect(runtime.trackerHistory(imported.view, "undo")).rejects.toThrow(/no operation is available in this history direction/);
+      let view = await runtime.read();
       let metadata = imported.metadata;
       const renamed = await runtime.renameTable(view, view.table.collection.key, "Renamed");
       expect(renamed.publication.import_metadata).toBeDefined();
@@ -92,7 +110,7 @@ describe("working-size imported sessions with the vendored kit", () => {
       const undone = await runtime.trackerHistory(view, "undo");
       view = undone.view;
       metadata = undone.publication.import_metadata!;
-      expect(metadata).toBeDefined();
+      expect(metadata.sheets[0]?.name).toBe("Imported table");
       await expect(runtime.exportSpreadsheet(view, metadata, "xlsx")).resolves.toHaveProperty("bytes");
       const redone = await runtime.trackerHistory(view, "redo");
       expect(redone.publication.import_metadata).toBeDefined();

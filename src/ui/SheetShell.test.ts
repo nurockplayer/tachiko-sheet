@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FieldProjection } from "../../public/core-kit/experimental-client.js";
 import type { AppearancePreferenceController, AppearancePreferenceSnapshot } from "../application/appearance-preference.js";
 import type { KeyedGroupedSumResult, SheetShellProps, WorkbookView } from "../contracts.js";
+import { BROWSER_HOST_FILES, HostFilesContext, type HostFiles } from "../host/host-files.js";
 import { BriefFacts } from "./BriefFacts.js";
 import { TACHIKO_COMPACT_PORCELAIN_PROFILE } from "./interface-profile/profile.js";
 import {
@@ -199,7 +200,7 @@ describe("headerless worksheets use the existing grid", () => {
   let dispose: (() => Promise<void>) | undefined;
   afterEach(async () => { await dispose?.(); dispose = undefined; });
 
-  async function mount(initial?: WorkbookView, overrides: Partial<SheetShellProps> = {}) {
+  async function mount(initial?: WorkbookView, overrides: Partial<SheetShellProps> = {}, hostFiles: HostFiles = BROWSER_HOST_FILES) {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     const container = document.createElement("div");
     document.body.append(container);
@@ -211,8 +212,9 @@ describe("headerless worksheets use the existing grid", () => {
     const onEditCells = vi.fn<NonNullable<SheetShellProps["onEditCells"]>>(async () => ({ kind: "confirmed" }));
     const onSave = vi.fn(async () => true);
     const onCreateCopy = vi.fn(async () => ({ saved: true as const }));
-    const draw = () => root.render(createElement(SheetShell, makeProps({ view, onCommit, onEditCells, onWriteCellAt: onWrite,
-      onSave, onCreateCopy, boundCopyName: "Saved worksheet", importedSourceName: initial ? "headerless.csv" : null, ...overrides })));
+    const draw = () => root.render(createElement(HostFilesContext.Provider, { value: hostFiles },
+      createElement(SheetShell, makeProps({ view, onCommit, onEditCells, onWriteCellAt: onWrite,
+        onSave, onCreateCopy, boundCopyName: "Saved worksheet", importedSourceName: initial ? "headerless.csv" : null, ...overrides }))));
     const onWrite = vi.fn<NonNullable<SheetShellProps["onWriteCellAt"]>>(async (_witness, _collection, row, column, input) => {
       const columns = Array.from({ length: Math.max(view.table.columns.length, column + 1) }, (_, index) =>
         view.table.columns[index] ?? { id: `c-${index}`, key: `column-${index}`, display_name: `Column ${index + 1}`, field_type: "auto", required: false });
@@ -557,6 +559,89 @@ describe("headerless worksheets use the existing grid", () => {
     }
     expect(ui.container.querySelector<HTMLInputElement>('[data-testid="cell-editor"]')?.value).toBe("Apple draft");
     expect(ui.onWrite).not.toHaveBeenCalled();
+  });
+
+  it.each(["button", "shortcut"])("routes multi-sheet CSV Save by %s to workbook consent", async trigger => {
+    const view = makeView();
+    view.collections.push({ ...view.collections[0]!, id: "col-2", key: "sheet_2", display_name: "Sheet 2" });
+    const onPrepareDownload = vi.fn(async () => true);
+    const onDownload = vi.fn(async () => true);
+    const ui = await mount(view, { importOrigin: "csv", boundCopyName: null, dirty: true, onPrepareDownload, onDownload });
+    if (trigger === "button") {
+      const save = Array.from(ui.container.querySelectorAll("button")).find(button => button.textContent === "Save")!;
+      await act(async () => save.click());
+    } else {
+      await ui.key("s", { ctrlKey: true });
+    }
+    expect(onPrepareDownload).toHaveBeenCalledExactlyOnceWith("xlsx");
+    expect(ui.onSave).not.toHaveBeenCalled();
+    const consent = ui.container.querySelector('[role="dialog"][aria-label="Confirm download"]')!;
+    const cancel = Array.from(consent.querySelectorAll("button")).find(button => button.textContent === "Cancel")!;
+    await act(async () => cancel.click());
+    expect(onDownload).not.toHaveBeenCalled();
+    expect(ui.container.querySelector('[role="dialog"][aria-label="Confirm download"]')).toBeNull();
+    expect(ui.container.querySelector('[data-testid="save-status"]')?.textContent).not.toBe("Saved on this device");
+  });
+
+  it("closes a multi-sheet CSV from Save only after the desktop file save is confirmed", async () => {
+    const view = makeView();
+    view.collections.push({ ...view.collections[0]!, id: "col-2", key: "sheet_2", display_name: "Sheet 2" });
+    const onClose = vi.fn(async () => {});
+    const onDownload = vi.fn(async () => true).mockResolvedValueOnce(false);
+    const ui = await mount(view, {
+      importOrigin: "csv", boundCopyName: null, dirty: true, onClose, onDownload, onPrepareDownload: async () => true,
+    }, { confirmsFileSaves: true, saveFile: async () => "saved" });
+    const closeDialog = () => ui.container.querySelector('[role="dialog"][aria-label="Unsaved work"]');
+    const consent = () => ui.container.querySelector('[role="dialog"][aria-label="Confirm download"]');
+    const click = (scope: ParentNode, text: string) => act(async () => {
+      Array.from(scope.querySelectorAll("button")).find(button => button.textContent?.trim() === text)!.click();
+    });
+    await click(ui.container, "Close project");
+    await click(closeDialog()!, "Save");
+    expect(closeDialog()).toBeNull();
+    await click(consent()!, "Cancel");
+    expect(onDownload).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    await click(closeDialog()!, "Save");
+    await click(consent()!, "Download and close");
+    expect(onClose).not.toHaveBeenCalled();
+    await click(closeDialog()!, "Save");
+    await click(consent()!, "Download and close");
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(closeDialog()).toBeNull();
+  });
+
+  it.each([[1, true], [2, true], [2, false]] as const)("offers a browser local copy on Close → Save for a CSV with %i sheet(s), report=%s", async (count, hasReport) => {
+    const view = makeView();
+    if (count === 2) view.collections.push({ ...view.collections[0]!, id: "col-2", key: "sheet_2", display_name: "Sheet 2" });
+    const onPrepareDownload = vi.fn(async () => true);
+    const ui = await mount(view, {
+      importOrigin: "csv", boundCopyName: null, dirty: true, onPrepareDownload,
+      report: hasReport ? { definitionId: "summary-1", type: "bar", title: "Sales", categoryLabel: "Product", valueLabel: "Revenue", legendVisible: false } : null,
+    });
+    const click = (scope: ParentNode, text: string) => act(async () => {
+      Array.from(scope.querySelectorAll("button")).find(button => button.textContent?.trim() === text)!.click();
+    });
+    await click(ui.container, "Close project");
+    await click(ui.container.querySelector('[role="dialog"][aria-label="Unsaved work"]')!, "Save");
+    expect(ui.container.querySelector('[role="dialog"][aria-label="Save a copy"]')).not.toBeNull();
+    expect(onPrepareDownload).not.toHaveBeenCalled();
+  });
+
+  it.each([["csv", 1, null], ["csv", 2, "Saved CSV copy"], ["xlsx", 2, null]] as const)("preserves Save behavior for %s with %i sheet(s) and bound copy %s", async (importOrigin, count, boundCopyName) => {
+    const view = makeView();
+    if (count === 2) view.collections.push({ ...view.collections[0]!, id: "col-2", key: "sheet_2", display_name: "Sheet 2" });
+    const onPrepareDownload = vi.fn(async () => true);
+    const openedXlsxName = importOrigin === "xlsx" ? "book.xlsx" : null;
+    const ui = await mount(view, { importOrigin, openedXlsxName, boundCopyName, onPrepareDownload });
+    await ui.key("s", { ctrlKey: true });
+    expect(onPrepareDownload).not.toHaveBeenCalled();
+    if (openedXlsxName || boundCopyName) {
+      expect(ui.onSave).toHaveBeenCalledOnce();
+    } else {
+      expect(ui.container.querySelector('[role="dialog"][aria-label="Save a copy"]')).not.toBeNull();
+      expect(ui.onSave).not.toHaveBeenCalled();
+    }
   });
 
   it("opens Save a copy with the reason when the desktop Trash is unavailable", async () => {

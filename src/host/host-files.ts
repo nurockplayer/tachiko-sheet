@@ -17,6 +17,8 @@ export type SaveOutcome = "saved" | "cancelled" | "requested" | "requested-witho
  * the UI never inspects which host it is in.
  */
 export interface HostFiles {
+  /** True when saveFile reports a completed write or cancellation. */
+  confirmsFileSaves?: true;
   /**
    * Save `content` under a name the person can change. Rejects with a
    * readable message when nothing was saved because of a failure.

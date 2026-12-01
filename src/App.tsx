@@ -1747,7 +1747,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       preparedDownloadRef.current = null;
       setInterop((current) => current ? { ...current, downloadStatus: "idle", downloadError: null } : current);
       setOutcome("idle");
-      return true;
+      return result !== "cancelled";
     } catch (error) {
       preparedDownloadRef.current = null;
       setOutcome("idle");
@@ -2007,7 +2007,20 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
     }, "duplicate", name, true);
   }
 
-  function addTable(witness: ViewWitness, name: string, columns: NewTableColumn[]) {
+  async function addTable(witness: ViewWitness, name: string, columns: NewTableColumn[]) {
+    const source = importedSourceRef.current;
+    const table = viewRef.current?.table.collection;
+    if (source?.format === "csv" && source.metadata.sheets.length === 1 && table) {
+      const sheet = source.metadata.sheets[0]!;
+      const shownName = sourceNames(source.metadata, source.name).table(table.id);
+      if (shownName && shownName !== sheet.name) {
+        // Work publishes the rename and addition separately. Add last so
+        // one Undo removes the added sheet and preserves the visible CSV name.
+        const renamed = await renameTable(witness, table.key, shownName);
+        if (renamed.kind !== "confirmed") return renamed;
+        witness = witnessOf(viewRef.current!);
+      }
+    }
     return changeRows(witness, () => runtime.addTable(witness, name, columns), (importedSourceRef.current?.format === "xlsx" || interop?.metadata) ? null : "add", name, true);
   }
 

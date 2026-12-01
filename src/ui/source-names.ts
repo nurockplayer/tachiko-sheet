@@ -2,9 +2,8 @@ import kitManifest from "../../public/core-kit/artifact-manifest.json";
 import { tableColumns } from "./projection-access.js";
 import type { InteropMetadata, WorkbookView } from "../contracts.js";
 
-// Display names for imported work, taken from the producer's interop metadata
-// and the user's file name. Keys and ids remain the only identities; these
-// labels never feed commands, bindings or storage.
+// Display names for imported work come from Work's metadata and the file name.
+// Keys and ids remain the only identities.
 export interface SourceNames {
   title: string | null;
   table(collectionId: string): string | null;
@@ -29,9 +28,7 @@ export function sourceNames(
 ): SourceNames {
   const sheets = new Map(metadata?.sheets.map((sheet) => [sheet.schema_id, sheet]));
   const columns = new Map(table ? tableColumns(table).map(column => [column.id, column]) : []);
-  // CSV has one sheet whose name is a producer placeholder; the file is the
-  // user's own name for it.
-  const singleCsvLike = metadata?.sheets.length === 1;
+  const singleCsvLike = metadata?.sheets.length === 1 && /\.csv$/i.test(fileName ?? "");
   const resolveColumn = (collectionId: string, fieldId: string, displayName: string, displayNameExplicit: boolean) => {
     // Work owns stored name presence, including an explicit name equal to its
     // generated key. Never infer it from spelling. Preserve its exact text.
@@ -49,7 +46,12 @@ export function sourceNames(
     table(collectionId) {
       const sheet = sheets.get(collectionId);
       if (!sheet) return null;
-      return singleCsvLike && /\.csv$/i.test(fileName ?? "") ? label(fileName?.replace(/\.csv$/i, "")) : label(sheet.name);
+      if (!singleCsvLike || sheet.name !== "Imported table") return label(sheet.name);
+      const stem = fileName!.replace(/\.csv$/i, "").trim();
+      const worksheetName = stem.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029\ufffe\uffff:\\/?*[\]]/gu, "_")
+        .replace(/_(?=x[0-9a-f]{4}_)/gi, "-")
+        .slice(0, 31).replace(/[\ud800-\udbff]$/u, "").replace(/^[\s']+|[\s']+$/g, "");
+      return /^history$/i.test(worksheetName) ? `${worksheetName}_` : worksheetName || sheet.name;
     },
     column(collectionId, fieldId) {
       const current = table?.collection.id === collectionId ? columns.get(fieldId) : undefined;

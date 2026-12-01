@@ -125,6 +125,37 @@ it.each([
   }
 });
 
+it("adds a sheet to a CSV workbook without publishing a rename over Orders", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const witness = { occurrence: "o1", revision: "r1" };
+  const collection = { id: "s1", key: "sheet_1", display_name: "Orders", headerless: false, data_start_row: 2, entity_count: 0 };
+  const view: WorkbookView = { ...witness, title: "Imported", collections: [collection],
+    table: { cell_styling: { status: "supported" }, revision: "r1", collection, columns: [], rows: [] } };
+  const metadata = { version: 1 as const, sheets: [{ schema_id: "s1", name: "Orders", has_header: true, columns: [], rows: [] }] };
+  const bytes = new ArrayBuffer(1);
+  const importedSource = { name: "sales.csv", format: "csv", bytes, metadata, ledger: [] };
+  const added = { ...collection, id: "s2", key: "added", display_name: "Added" };
+  const next = { ...view, revision: "r2", collections: [collection, added] };
+  const latest = { ...metadata, sheets: [...metadata.sheets, { ...metadata.sheets[0]!, schema_id: "s2", name: "Added" }] };
+  const runtime = {
+    prepare: vi.fn(async () => {}), queryCapacity: vi.fn(async () => null), discoverKeyedGroupedSums: vi.fn(async () => []),
+    openOpaque: vi.fn(async () => view), renameTable: vi.fn(),
+    addTable: vi.fn(async () => ({ view: next, publication: { base_revision: "r1", resulting_revision: "r2",
+      entities: [], fields: [], affected_calculations: [], schemas: [], schema_fields: [], import_metadata: latest } })),
+  };
+  const copies = { list: vi.fn(async () => []), readAny: vi.fn(async () => ({ kind: "opaque", revision: "r1", bytes, importedSource })) };
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(createElement(App, { runtime, copies, appearancePreference: {} } as unknown as AppProps)));
+    await act(async () => shell.props!.onOpenSaved("Imported"));
+    await act(async () => { await shell.props!.onAddTable!(witness, "Added", []); });
+    expect(runtime.renameTable).not.toHaveBeenCalled();
+    expect(runtime.addTable).toHaveBeenCalledWith(witness, "Added", []);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 it("offers Save a copy on a reader-only host after imported XLSX addTable and saves its latest mapping", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const collection = { id: "s1", key: "s1", display_name: "Original", headerless: false, data_start_row: 2, entity_count: 0 };
@@ -186,6 +217,9 @@ it("allows imported exports and Save after an unknown cell edit and Refresh", as
     expect(current().currentness).toBe("unknown");
     await act(async () => current().onRefresh());
     for (const format of ["csv", "xlsx"] as const) {
+      shell.saveFile.mockResolvedValueOnce("cancelled");
+      await act(async () => { expect(await current().onPrepareDownload!(format)).toBe(true); });
+      await act(async () => { expect(await current().onDownload!(format)).toBe(false); });
       await act(async () => { expect(await current().onPrepareDownload!(format)).toBe(true); });
       await act(async () => { expect(await current().onDownload!(format)).toBe(true); });
       expect(runtime.exportSpreadsheet).toHaveBeenCalledWith({ occurrence: "o1", revision: "r1" }, metadata, format);

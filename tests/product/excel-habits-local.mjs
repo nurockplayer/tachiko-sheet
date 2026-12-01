@@ -3451,6 +3451,177 @@ sys.stdout.buffer.write(target.getvalue())
     await save.click();
     await copyDialog.waitFor();
   } },
+  // Excel-migration gap #8 (Sheet #281): an Excel user opens a CSV, adds a sheet and saves.
+  // Lead-written E2E. Selectors may be adapted to the real DOM; every assertion stays.
+  { id: "X8", name: "Add a sheet to an opened CSV and save", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
+    const csv = fileURLToPath(new URL("../fixtures/excel/shift-jis.csv", import.meta.url)); // copy of xl-audit corpus 26-shift-jis.csv (CP932)
+    const sourceBytes = await readFile(csv);
+    await home(page);
+    await (await homeImportInput(page)).setInputFiles(csv);
+    const preview = page.getByRole("dialog", { name: "Review import preview", exact: true });
+    await preview.waitFor();
+    for (const [index, type] of ["text", "number", "text"].entries()) await preview.locator(".ts-import-column select").nth(index).selectOption(type);
+    await preview.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(page);
+    const tabs = page.locator(".ts-table-tab");
+    const original = (await tabs.first().textContent()).trim();
+    assert.equal(original, "shift-jis", "an opened CSV's tab is not named after the file");
+
+    // 1. Add sheet is available on CSV-opened work (button and Shift+F11) and nothing says "not available".
+    const addSheet = page.getByRole("button", { name: "Add sheet", exact: true });
+    assert.equal(await addSheet.isEnabled(), true, "Add sheet is disabled on an opened CSV");
+    await addSheet.click(); await settle(page);
+    assert.equal(await tabs.count(), 2, "Add sheet did not add a worksheet to the opened CSV");
+    assert.equal(await page.getByText(/not available yet/i).count(), 0, "a 'not available yet' refusal is still shown");
+    await tabs.nth(1).focus();
+    await page.keyboard.press("Shift+F11"); await settle(page);
+    assert.equal(await tabs.count(), 3, "Shift+F11 did not add a worksheet to the opened CSV");
+    await page.getByRole("button", { name: "Undo", exact: true }).click(); await settle(page);
+    await tabs.nth(1).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Rename sheet…", exact: true }).click();
+    const rename = page.getByRole("dialog", { name: "Rename sheet", exact: true });
+    await rename.getByLabel("Sheet name").fill("Summary");
+    await rename.getByRole("button", { name: "Rename", exact: true }).click(); await settle(page);
+    await tabs.nth(1).click(); await settle(page);
+    // The added sheet is a headered table. Enter the two headings and one data row through its normal controls.
+    await page.locator(".ts-col-head").filter({ hasText: /^A$/ }).dblclick();
+    const renameColumn = page.getByRole("dialog", { name: "Rename column", exact: true });
+    await renameColumn.getByLabel("Column name").fill("項目");
+    await renameColumn.getByRole("button", { name: "Rename column", exact: true }).click(); await settle(page);
+    await page.getByRole("button", { name: "+ column", exact: true }).click();
+    const addColumn = page.getByRole("dialog", { name: "Add column", exact: true });
+    await addColumn.getByLabel("Column name").fill("金額");
+    await addColumn.getByLabel("Column type").selectOption("number");
+    await addColumn.getByRole("button", { name: "Add column", exact: true }).click(); await settle(page);
+    await addRow(page, ["合計", "21"], 1);
+    const summary = await projection(page);
+    const summaryText = cellIdFor(summary, 0, 0);
+    await waitForCellText(page, summaryText, "合計");
+    await waitForCellText(page, cellIdFor(summary, 0, 1), "21");
+
+    // 2. Save offers a workbook (.xlsx) because a CSV cannot hold two sheets. Cancel keeps everything open.
+    await page.keyboard.press("Control+s");
+    const consent = page.getByRole("dialog", { name: "Confirm download", exact: true });
+    await consent.waitFor();
+    await consent.getByRole("button", { name: "Cancel", exact: true }).click(); await settle(page);
+    assert.equal(await tabs.count(), 2, "cancelling Save dropped the added sheet");
+    await waitForCellText(page, summaryText, "合計");
+    await page.keyboard.press("Control+s");
+    await consent.waitFor();
+    const download = page.waitForEvent("download");
+    await consent.getByRole("button", { name: "Download", exact: true }).click();
+    const saved = await download;
+    assert.match(saved.suggestedFilename(), /\.xlsx$/i, `Save wrote ${saved.suggestedFilename()}, not a workbook`);
+    assert.deepEqual(await readFile(csv), sourceBytes, "the source CSV changed");
+
+    // 3. Reopen the saved workbook: both sheets, CP932 text intact, numbers numeric.
+    await page.getByRole("button", { name: "Close project", exact: true }).click();
+    await page.getByRole("button", { name: "Close without saving", exact: true }).click();
+    await home(page);
+    await (await homeImportInput(page)).setInputFiles({
+      name: saved.suggestedFilename(),
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      buffer: await readFile(await saved.path()),
+    });
+    const again = page.getByRole("dialog", { name: "Review import preview", exact: true });
+    await again.waitFor();
+    await again.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(page);
+    assert.deepEqual((await tabs.allTextContents()).map((name) => name.trim()), [original, "Summary"], "the saved workbook lost a sheet or its order");
+    await tabs.first().click(); await settle(page);
+    let table = await projection(page);
+    assert.equal(fieldAt(table, 0, 0)?.stored?.value, "株式会社青空", "CP932 text did not survive Save and reopen");
+    assert.equal(fieldAt(table, 1, 0)?.stored?.value, "東京倉庫");
+    assert.equal(Number(fieldAt(table, 0, 1)?.stored?.value), 12, "the CSV Qty did not survive as a number");
+    assert.equal(fieldAt(table, 0, 1)?.stored?.kind, "number");
+    await tabs.nth(1).click(); await settle(page);
+    table = await projection(page);
+    assert.equal(fieldAt(table, 0, 0)?.stored?.value, "合計", "the added sheet's text did not survive Save and reopen");
+    assert.equal(Number(fieldAt(table, 0, 1)?.stored?.value), 21, "the added sheet's number did not survive Save and reopen");
+    assert.equal(fieldAt(table, 0, 1)?.stored?.kind, "number");
+  } },
+  { id: "X8b", name: "Renamed CSV sheet keeps its name when a sheet is added", tier: "A", budgetMs: 60_000, waitMs: 10_000, run: async (page) => {
+    const csv = fileURLToPath(new URL("../fixtures/excel/shift-jis.csv", import.meta.url));
+    await home(page);
+    await (await homeImportInput(page)).setInputFiles(csv);
+    const preview = page.getByRole("dialog", { name: "Review import preview", exact: true });
+    await preview.waitFor();
+    await preview.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(page);
+    const tabs = page.locator(".ts-table-tab");
+    await tabs.first().click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Rename sheet…", exact: true }).click();
+    const rename = page.getByRole("dialog", { name: "Rename sheet", exact: true });
+    await rename.getByLabel("Sheet name").fill("Orders");
+    await rename.getByRole("button", { name: "Rename", exact: true }).click(); await settle(page);
+    assert.deepEqual((await tabs.allTextContents()).map((n) => n.trim()), ["Orders"], "renaming the CSV sheet did not show the new name");
+    await page.getByRole("button", { name: "Add sheet", exact: true }).click(); await settle(page);
+    assert.equal((await tabs.first().textContent()).trim(), "Orders", "Add sheet replaced the user's sheet name with the file name");
+    assert.equal(await tabs.count(), 2);
+  } },
+  { id: "X8c", name: "Close and Save keeps a CSV workbook's report", tier: "A", budgetMs: 60_000, waitMs: 10_000, run: async (page) => {
+    await home(page);
+    await (await homeImportInput(page)).setInputFiles({
+      name: "Orders.csv", mimeType: "text/csv", buffer: Buffer.from("SKU,Qty\nPEN,2\nNOTE,3\n"),
+    });
+    const preview = page.getByRole("dialog", { name: "Review import preview", exact: true });
+    await preview.locator(".ts-import-column select").nth(1).selectOption("number");
+    await preview.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(page);
+    await page.getByRole("button", { name: "Add sheet", exact: true }).click(); await settle(page);
+    await page.locator(".ts-table-tab").nth(1).click(); await settle(page);
+    for (const [name, type] of [["Category", "text"], ["Price", "number"]]) {
+      await page.getByRole("button", { name: "+ column", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Add column", exact: true });
+      await dialog.getByLabel("Column name").fill(name);
+      await dialog.getByLabel("Column type").selectOption(type);
+      await dialog.getByRole("button", { name: "Add column", exact: true }).click(); await settle(page);
+    }
+    await addRow(page, ["PEN", "Writing", "10"], 1);
+    await addRow(page, ["NOTE", "Paper", "20"], 2);
+
+    await page.getByRole("tab", { name: "Cross-table summary", exact: true }).click();
+    await page.getByRole("button", { name: "Choose tables and fields", exact: true }).click();
+    for (const [label, option] of [["Orders table", "Orders"], ["Order lookup key", "SKU"], ["Order quantity", "Qty"],
+      ["Products table", "Sheet 2"], ["Product key", "A"], ["Product category", "Category"], ["Product price", "Price"]]) {
+      await page.getByLabel(label, { exact: true }).selectOption({ label: option });
+    }
+    await page.getByRole("button", { name: "Create cross-table summary", exact: true }).click();
+    await page.getByRole("button", { name: "Create bar report", exact: true }).click();
+    const title = page.getByLabel("Title", { exact: true });
+    await title.fill("Order totals by category");
+    await page.getByRole("button", { name: "Close project", exact: true }).click();
+    await page.getByRole("dialog", { name: "Unsaved work", exact: true }).getByRole("button", { name: "Save", exact: true }).click();
+    const copy = page.getByRole("dialog", { name: "Save a copy", exact: true });
+    await copy.getByLabel("Copy name").fill("CSV with report");
+    await copy.getByRole("button", { name: "Create copy", exact: true }).click();
+    await waitForColdHome(page);
+    await page.getByRole("button", { name: "Open saved CSV with report", exact: true }).click();
+    await ready(page);
+    await page.getByRole("tab", { name: "Report", exact: true }).click();
+    assert.equal(await title.inputValue(), "Order totals by category", "Close → Save lost the report title");
+    await expect(page.getByRole("button", { name: "Export current PNG", exact: true })).toBeEnabled();
+  } },
+  { id: "X8d", name: "CSV filename with brackets can be saved as an XLSX workbook", tier: "A", budgetMs: 60_000, waitMs: 10_000, run: async (page) => {
+    await home(page);
+    await (await homeImportInput(page)).setInputFiles({
+      name: "sales[2026].csv", mimeType: "text/csv", buffer: Buffer.from("Item,Qty\nPen,2\nPaper,3\n"),
+    });
+    const preview = page.getByRole("dialog", { name: "Review import preview", exact: true });
+    await preview.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(page);
+    await page.getByRole("button", { name: "Add sheet", exact: true }).click(); await settle(page);
+    assert.equal(await page.locator(".ts-table-tab").count(), 2);
+    await page.keyboard.press("Control+s");
+    const consent = page.getByRole("dialog", { name: "Confirm download", exact: true });
+    await consent.waitFor();
+    const [saved] = await Promise.all([
+      page.waitForEvent("download"),
+      consent.getByRole("button", { name: "Download", exact: true }).click(),
+    ]);
+    assert.match(saved.suggestedFilename(), /\.xlsx$/i);
+    assert.equal(await saved.failure(), null);
+  } },
 ];
 
 function withTimeout(promise, ms) {
@@ -3464,9 +3635,9 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
-  console.error(`HARNESS: the case list is not 01-53 plus 21a, 22a-22c, 40a, N1-N4, N16 and N24 (got ${cases.length}).`);
+  console.error(`HARNESS: the case list is not 01-53 plus 21a, 22a-22c, 40a, N1-N4, N16, N24 and X8–X8d (got ${cases.length}).`);
   await browser.close();
   process.exit(1);
 }

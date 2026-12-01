@@ -1856,9 +1856,8 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
         // A lost query reply does not make that import's outcome unknown.
         read = await loadCoherentView(kit, client, requestedAt, null);
         if (!("profile" in imported.opened && imported.opened.profile === "working_size")) {
-          // Keep the full-fidelity import and its producer metadata. Reopen its
-          // opaque v3 snapshot through Work's supported working-size boundary
-          // so edits reach Work's value checks instead of the 64 KiB wire cap.
+          // Reopen the full-fidelity import so edits reach Work's value checks
+          // instead of the 64 KiB wire cap.
           const revision = imported.opened.bootstrap.revision;
           const expected = { scope: read.view.occurrence, revision };
           let reopen: () => Promise<OpenedWindowProjection>;
