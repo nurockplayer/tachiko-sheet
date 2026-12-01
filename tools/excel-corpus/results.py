@@ -237,7 +237,9 @@ def md(value):
 
 
 def severity(row):
-    if not row['opened'] or 'saved' not in row or row.get('saveRefusal') or not row.get('reopened', {}).get('editFound'):
+    if (not row['opened'] or 'saved' not in row or row.get('saveRefusal')
+            or not row.get('reopened', {}).get('editFound')
+            or row.get('refusal', {}).get('stage') == 'blank-cell round trip'):
         return 5
     diff = row.get('diff', {})
     if row.get('csvProbe', {}).get('differences') or row.get('missingScalars') or row.get('sheetDiff'):
@@ -273,18 +275,22 @@ def result_row(row):
     close = 'Y, edit present' if reopened and reopened['editFound'] else 'Y, edit missing' if reopened else '—'
     found = [len(row.get(phase, {}).get('ledger', [])) for phase in ('inspection', 'import', 'saved')]
     save = ('Prepare XLSX' if row['savePath'] == 'prepare XLSX' else 'Save') if row.get('saved') else '—'
+    return '| ' + ' | '.join(map(md, (f'[`{file}`](#file-{file[:2]})', 'Y' if row['opened'] else 'N', failure, save, close, blank_edit_result(row), loss, '/'.join(map(str, found)), row['severity']))) + ' |\n'
+
+
+def blank_edit_result(row):
     blank = row.get('blankEdit', {})
     if blank.get('found'):
-        blank_result = f"Save and reopen: {blank['address']} found"
-    elif blank.get('refusal'):
+        return f"Save and reopen: {blank['address']} found"
+    if blank.get('refusal'):
         reason = blank['refusal']
         code = reason['failure'].get('diagnostics', [{}])[0].get('code', reason['failure']['code'])
-        blank_result = f"{blank['address']}: {reason['shown']} (`{code}`)"
-    elif blank.get('noBlank'):
-        blank_result = 'No blank editable data cell'
-    else:
-        blank_result = '—'
-    return '| ' + ' | '.join(map(md, (f'[`{file}`](#file-{file[:2]})', 'Y' if row['opened'] else 'N', failure, save, close, blank_result, loss, '/'.join(map(str, found)), row['severity']))) + ' |\n'
+        return f"{blank['address']}: {reason['shown']} (`{code}`)"
+    if blank.get('noBlank'):
+        return 'n/a (no in-range blank)'
+    if row.get('refusal', {}).get('stage') == 'blank-cell round trip':
+        return 'Failed: ' + row['refusal']['shown']
+    return '—'
 
 
 def detail(row):
@@ -365,6 +371,8 @@ for label, source_key in [('Merges', 'merges'), ('Column widths', 'widths'), ('N
     kept = sum(bool(row.get('saved')) and source_key not in row.get('diff', {}) for row in eligible)
     lines.append(f"- {label} kept: {kept}/{len(eligible)}")
 lines.append(f"- CSVs open: {sum(row['opened'] for row in csv_rows)}/{len(csv_rows)}")
+lines.extend(['', '| XLSX file | Blank data cell |', '|---|---|'])
+lines.extend(f"| `{row['file']}` | {md(blank_edit_result(row))} |" for row in xlsx)
 lines.extend(['', 'Per-file refusal text and round-trip evidence: [results.md](results.md).'])
 (OUT / 'scoreboard.md').write_text('\n'.join(lines) + '\n')
 print('\n'.join(lines))
