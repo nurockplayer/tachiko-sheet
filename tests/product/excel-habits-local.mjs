@@ -3438,6 +3438,10 @@ sys.stdout.buffer.write(target.getvalue())
     await seed(refused);
     table = await open();
     await replaceCell(page, cellIdFor(table, 0, 0), "Must stay unsaved");
+    // A scalar edit can preserve the opaque part. A sheet addition requires
+    // regenerating the workbook, which cannot prove its preservation.
+    await page.getByRole("button", { name: "Add sheet", exact: true }).click();
+    await settle(page);
     await save.click();
     await page.getByRole("alert").filter({ hasText: /docProps\/custom\.xml.*Use Save a copy/ }).waitFor();
     assert.deepEqual(await originalPathBytes(), refused, "a refused overwrite changed the original");
@@ -3630,19 +3634,27 @@ sys.stdout.buffer.write(target.getvalue())
     await addRow(page, ["5", "Acme"], 1);
     await addRow(page, ["2", "Bolt"], 2);
     let table = await projection(page);
+    const enterFormula = async (row, column, source) => {
+      await page.getByTestId(cellIdFor(table, row, column)).click();
+      const bar = page.getByTestId("formula-bar-input");
+      await bar.fill(source);
+      await bar.press("Enter");
+      await settle(page);
+    };
     // An everyday text IF: one branch is a Text cell, the other a literal.
-    await replaceCell(page, cellIdFor(table, 0, 2), '=IF(A2>=4,B2,"Retail")');
+    await enterFormula(0, 2, '=IF(A2>=4,B2,"Retail")');
     await waitForCellText(page, cellIdFor(table, 0, 2), "Acme");
-    await replaceCell(page, cellIdFor(table, 1, 2), '=IF(A3>=4,B3,"Retail")');
+    await enterFormula(1, 2, '=IF(A3>=4,B3,"Retail")');
     await waitForCellText(page, cellIdFor(table, 1, 2), "Retail");
-    await replaceCell(page, cellIdFor(table, 0, 3), '=TEXT(A2,"0.00")');
+    await enterFormula(0, 3, '=TEXT(A2,"0.00")');
     await waitForCellText(page, cellIdFor(table, 0, 3), "5.00");
-    await replaceCell(page, cellIdFor(table, 0, 4), "=DATE(2026,12,1)");
+    await enterFormula(0, 4, "=DATE(2026,12,1)");
     table = await projection(page);
     for (const [row, column, kind, value] of [[0, 2, "text", "Acme"], [1, 2, "text", "Retail"], [0, 3, "text", "5.00"], [0, 4, "date", "2026-12-01"]]) {
-      const stored = fieldAt(table, row, column)?.stored;
-      assert.equal(stored?.kind, kind, `row ${row + 1} column ${column + 1} did not keep a ${kind} result`);
-      assert.equal(String(stored?.value), value, `row ${row + 1} column ${column + 1} shows the wrong result`);
+      const calculated = fieldAt(table, row, column)?.calculated;
+      assert.equal(calculated?.status, "value", `row ${row + 1} column ${column + 1} did not calculate`);
+      assert.equal(calculated.result?.kind, kind, `row ${row + 1} column ${column + 1} did not keep a ${kind} result`);
+      assert.equal(calculated.result?.value, value, `row ${row + 1} column ${column + 1} shows the wrong result`);
     }
     // Recalculation follows the referenced Text cell and the threshold.
     await replaceCell(page, cellIdFor(table, 1, 0), "7");

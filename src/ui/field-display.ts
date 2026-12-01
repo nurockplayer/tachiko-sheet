@@ -78,6 +78,7 @@ function baseDisplay(field: FieldProjection, format?: NumberFormat): FieldDispla
   const calculated = field.calculated;
   if (calculated) {
     if (calculated.status === "value") {
+      if (calculated.result) return storedDisplay(field, format, calculated.result);
       return {
         text: formatNumberFor(calculated.value, format),
         tone: field.formula ? "computed" : "plain",
@@ -103,8 +104,7 @@ function baseDisplay(field: FieldProjection, format?: NumberFormat): FieldDispla
   return storedDisplay(field, format);
 }
 
-function storedDisplay(field: FieldProjection, format?: NumberFormat): FieldDisplay {
-  const stored = field.stored;
+function storedDisplay(field: FieldProjection, format: NumberFormat | undefined, stored = field.stored): FieldDisplay {
   if (!stored) {
     return field.formula
       ? { text: EMPTY_TEXT, tone: "muted", title: "Calculated value without a current result" }
