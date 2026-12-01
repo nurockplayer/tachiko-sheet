@@ -5285,7 +5285,7 @@ export function SheetShell(props: SheetShellProps) {
       return;
     }
     if (cellDraftActive) { setLocalError("Finish or clear the unfinished changes before saving."); return; }
-    if (saveCsvAsWorkbook && !(forClose && report)) {
+    if (saveCsvAsWorkbook && (!forClose || (hostFiles.confirmsFileSaves && !report))) {
       if (rowDraftActive || anyNotesDraft || hasInvalidReportDraft) {
         setLocalError(rowDraftActive ? "Add or discard the new row first." : "Finish or clear the unfinished changes before saving.");
         return;
