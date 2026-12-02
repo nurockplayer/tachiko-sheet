@@ -1016,9 +1016,10 @@ export function SheetShell(props: SheetShellProps) {
     },
     [interop?.importInspection],
   );
-  const importTypes = interop?.importInspection
-    ? importColumnTypes(interop.importInspection.format, importChoice, importSuggestions)
-    : [];
+  const importTypes = useMemo(() => {
+    const inspection = interop?.importInspection;
+    return inspection ? importColumnTypes(inspection.format, importChoice, importSuggestions, inspection.source.sheets) : [];
+  }, [interop?.importInspection, importChoice, importSuggestions]);
   useEffect(() => {
     const carried = carriedImportTypesRef.current;
     carriedImportTypesRef.current = null;

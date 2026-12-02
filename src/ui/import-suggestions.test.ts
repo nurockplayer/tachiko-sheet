@@ -120,14 +120,19 @@ describe("import confirmation errors", () => {
 
 describe("import type choices", () => {
   it("submits Auto only for untouched XLSX Text suggestions", () => {
-    const suggestions: ImportColumnType[][] = [["text", "text", "number", "boolean", "date"], ["text"]];
+    const suggestions: ImportColumnType[][] = [["text", "text", "number", "boolean", "date"], ["text", "text"]];
+    const typed = cell({ kind: "number", value: 1 });
+    const sheets = [
+      { rows: [[typed, typed, typed], [text("mixed"), text("mixed")]] },
+      { rows: [[text("identifier"), { ...typed, formula: "=1" }]] },
+    ];
     const changed = chooseImportType(null, suggestions, 0, 1, "number");
     const restored = chooseImportType(changed, suggestions, 0, 1, "text");
     const choice = chooseImportType(restored, suggestions, 0, 2, "text");
-    expect(chosenImportTypes(choice, suggestions)).toEqual([["text", "text", "text", "boolean", "date"], ["text"]]);
-    expect(importColumnTypes("xlsx", choice, suggestions)).toEqual([["auto", "text", "text", "boolean", "date"], ["auto"]]);
-    expect(importColumnTypes("csv", choice, suggestions)).toEqual([["text", "text", "text", "boolean", "date"], ["text"]]);
-    expect(importColumnTypes("xlsx", choice, [["text", "number"]])).toEqual([["auto", "number"]]);
+    expect(chosenImportTypes(choice, suggestions)).toEqual([["text", "text", "text", "boolean", "date"], ["text", "text"]]);
+    expect(importColumnTypes("xlsx", choice, suggestions, sheets)).toEqual([["auto", "text", "text", "boolean", "date"], ["text", "text"]]);
+    expect(importColumnTypes("csv", choice, suggestions, sheets)).toEqual([["text", "text", "text", "boolean", "date"], ["text", "text"]]);
+    expect(importColumnTypes("xlsx", choice, [["text", "number"]], sheets)).toEqual([["auto", "number"]]);
   });
 
   it("uses the current suggestions until the person chooses, and never an earlier inspection's choice", () => {
