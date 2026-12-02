@@ -264,6 +264,22 @@ export async function runClearCellsCases(page, { close, checks }) {
   await close(page);
 
   // Open a sparse canonical work file through the real working-size path.
+  // Transfer full projections in bounded pieces to avoid serializing the
+  // entire fixture in Chromium and Playwright at once.
+  const largeProjection = async () => {
+    const { rowCount, ...table } = await page.evaluate(() => {
+      const { rows, ...metadata } = window.__exportEvidence.table;
+      return { ...metadata, rowCount: rows.length };
+    });
+    const rows = [];
+    for (let start = 0; start < rowCount; start += 256) {
+      rows.push(...await page.evaluate(start => window.__exportEvidence.table.rows.slice(start, start + 256), start));
+    }
+    return { ...table, rows };
+  };
+  const largeCommands = () => page.evaluate(() =>
+    window.__exportEvidence.requests.filter(item => ["edit_cells", "edit_scalar"].includes(item.request?.type))
+      .map(item => item.request.edits?.length ?? 1));
   const folder = await mkdtemp(path.join(tmpdir(), "sheet-clear-limit-"));
   try {
   for (const [rowCount, columnCount] of [[4000, 25], [9091, 11]]) {
@@ -286,7 +302,7 @@ export async function runClearCellsCases(page, { close, checks }) {
   const windowRequests = await page.evaluate(() => window.__capacityEvidence.requests.query_table_window ?? 0) - windowsBefore;
   console.log(`PASS: ${rowCount}x${columnCount} canonical open ready in ${Math.round(performance.now() - started)} ms; ${windowRequests} window requests`);
   await capacitySnapshot(page, `${rowCount}x${columnCount} ready`);
-  const largeBefore = await projection(), largeCount = (await commands()).length;
+  const largeBefore = await largeProjection(), largeCount = (await largeCommands()).length;
   assert.equal(largeBefore.native_table_profile, true);
   assert.equal(largeBefore.rows.length, rowCount);
   const first = page.getByTestId(`cell:${largeBefore.rows[0].id}:${largeBefore.columns[0].id}`);
@@ -300,10 +316,11 @@ export async function runClearCellsCases(page, { close, checks }) {
     console.log("R5: dispatching one clear for exactly 100,000 populated cells");
     await page.keyboard.press("Backspace");
     await status("Cleared 100000 cells.").waitFor({ timeout: 120000 }); await largeReady();
-    assert.equal((await commands()).length, largeCount + 1, "one atomic mutation at the inclusive limit");
-    assert.equal((await commands()).at(-1).edits.length, 100000);
+    const observed = await largeCommands();
+    assert.equal(observed.length, largeCount + 1, "one atomic mutation at the inclusive limit");
+    assert.equal(observed.at(-1), 100000);
     assert.equal(await publications(), publishedBefore + 1, "exactly one publication");
-    const cleared = await projection();
+    const cleared = await largeProjection();
     const assertCleared = table => {
       assert.equal(table.rows.length, rowCount);
       for (const row of table.rows) {
@@ -313,10 +330,10 @@ export async function runClearCellsCases(page, { close, checks }) {
     };
     assertCleared(cleared);
     await page.getByRole("button", { name: "Undo", exact: true }).click(); await largeReady();
-    assert.deepEqual((await projection()).rows, largeBefore.rows, "one Undo restores all 100,000 original values");
+    assert.deepEqual((await largeProjection()).rows, largeBefore.rows, "one Undo restores all 100,000 original values");
     await noUndo();
     await page.getByRole("button", { name: "Redo", exact: true }).click(); await largeReady();
-    assertCleared(await projection());
+    assertCleared(await largeProjection());
     assert.equal(await page.getByRole("button", { name: "Redo", exact: true }).isDisabled(), true);
     await page.getByRole("button", { name: "Save a copy", exact: true }).click();
     const save = page.getByRole("dialog", { name: "Save a copy", exact: true });
@@ -326,14 +343,14 @@ export async function runClearCellsCases(page, { close, checks }) {
     await close(page);
     await page.getByRole("button", { name: "Open saved Clear inclusive limit", exact: true }).click();
     await largeReady();
-    const reopened = await projection();
+    const reopened = await largeProjection();
     assertCleared(reopened);
     assert.deepEqual(reopened.rows, cleared.rows, "Save/reopen preserves the exact cleared values and presence");
     await noUndo();
     checks.push("#373 exactly 100,000 nonempty cells clear atomically; one Undo/Redo and Save/reopen preserve every value/presence");
   } else {
   await page.keyboard.press("Backspace"); await status("The selected range exceeds the 100,000-cell limit.").waitFor();
-  assert.equal((await commands()).length, largeCount); assert.deepEqual(await projection(), largeBefore); await noUndo();
+  assert.equal((await largeCommands()).length, largeCount); assert.deepEqual(await largeProjection(), largeBefore); await noUndo();
   checks.push("#229 9091x11 range exceeds 100,000: local refusal, no chunks/requests/publication/history");
   }
   await close(page);
