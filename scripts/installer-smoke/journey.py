@@ -156,16 +156,35 @@ def smoke(program, directory, apps):
     quit_app(app, discard=True)
     print("Relaunch and reopen shows the saved edit: PASS", flush=True)
 
-    refused = directory / "refused.xlsx"
-    # Work imports this unsupported part but refuses to overwrite its source.
-    with ZipFile(N24) as seed, ZipFile(refused, "w") as target:
+    custom_workbook = directory / "custom-part.xlsx"
+    custom_part = "docProps/custom.xml"
+    custom_bytes = b"<Properties/>"
+    with ZipFile(N24) as seed, ZipFile(custom_workbook, "w") as target:
         for name in seed.namelist():
             target.writestr(name, seed.read(name))
-        target.writestr("docProps/custom.xml", "<Properties/>")
+        target.writestr(custom_part, custom_bytes)
+    refused = directory / "structural-refusal.xlsx"
+    shutil.copyfile(custom_workbook, refused)
     refused_bytes = refused.read_bytes()
+
+    app = start(program, custom_workbook)
+    apps.append(app)
+    edit_cell(app, open_xlsx(app, BEFORE), EDITED)
+    ui.hotkey(MOD, "s")
+    wait_text(app, "Saved on this device")
+    assert custom_workbook.read_bytes() != refused_bytes, "Save did not change the original path"
+    assert a2(custom_workbook) == EDITED, "Save did not write the new A2 at the original path"
+    with ZipFile(custom_workbook) as saved:
+        assert saved.read(custom_part) == custom_bytes, "Save changed the unknown custom part"
+    quit_app(app)
+    print("Plain edit saved in place and preserved the unknown part: PASS", flush=True)
+
+    # Adding a sheet requires regenerating the workbook with its unknown part.
     app = start(program, refused)
     apps.append(app)
-    edit_cell(app, open_xlsx(app, BEFORE), "Rejected")
+    ui.click(*open_xlsx(app, BEFORE))
+    ui.hotkey("shift", "f11")
+    wait_text(app, "Sheet 2")
     ui.hotkey(MOD, "s")
     wait_text(app, "Could not save to the original XLSX")
     # OCR can misread the final l in the source part's .xml suffix.
