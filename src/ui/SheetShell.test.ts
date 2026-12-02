@@ -1439,6 +1439,29 @@ describe("keyboard history queue", () => {
     expect(ui.container.querySelector('[class*="ts-cell--copied"]')).toBeNull();
   });
 
+  it("moves directly between Paste values and Clear contents with the arrow keys", async () => {
+    const ui = await mount();
+    await act(async () => {
+      ui.cell().dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    });
+    const menu = ui.container.querySelector('[role="menu"][aria-label="Cell actions"]')!;
+    const item = (label: string) => [...menu.querySelectorAll<HTMLButtonElement>("button")]
+      .find(button => button.querySelector(".ts-cell-menu-label")?.textContent === label)!;
+    const pasteValues = item("Paste values");
+    const clearContents = item("Clear contents");
+    pasteValues.focus();
+
+    await act(async () => {
+      pasteValues.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement?.querySelector(".ts-cell-menu-label")?.textContent).toBe("Clear contents");
+
+    await act(async () => {
+      clearContents.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement?.querySelector(".ts-cell-menu-label")?.textContent).toBe("Paste values");
+  });
+
   it("closes menus and disclosures before shortcut help", async () => {
     const ui = await mount({ onDeleteTable: async () => ({ kind: "confirmed" }) });
     const tab = ui.container.querySelector<HTMLElement>('[aria-label="Sheets"] [role="tab"]')!;
