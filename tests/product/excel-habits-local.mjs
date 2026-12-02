@@ -72,7 +72,10 @@ function evidence() {
 }
 
 const ready = (page) => page.locator('[data-testid="project-ready"][aria-busy="false"]').waitFor();
-const projection = (page) => page.evaluate(() => window.__readObservedTable(window.__habits));
+const projection = async (page) => {
+  await ready(page);
+  return page.evaluate(() => window.__readObservedTable(window.__habits));
+};
 const activeId = (page) => page.evaluate(() => document.activeElement?.dataset?.testid ?? null);
 const executeCount = (page) => page.evaluate(() => window.__tachikoAcceptance.executeRequestCount());
 const clipboard = (page) => page.evaluate(() => navigator.clipboard.readText());

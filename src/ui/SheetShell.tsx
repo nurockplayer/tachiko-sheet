@@ -3504,8 +3504,11 @@ export function SheetShell(props: SheetShellProps) {
       setLocalError("Add or discard the new row first.");
       return;
     }
-    // Work owns the formula text; in-cell editing can never rewrite it.
-    if (formulaCellAt({ entity, field: fieldId })) {
+    const position = { entity, field: fieldId };
+    const slot = currentEditorSlot(position, seed !== undefined);
+    // Typing can replace a Text or Date formula. Opening its definition for
+    // editing still uses the formula bar.
+    if (formulaCellAt(position) && (seed === undefined || (slot?.kind !== "text" && slot?.kind !== "date"))) {
       announceClipboard(FORMULA_BAR_GUIDANCE, false, true);
       return;
     }
@@ -3519,8 +3522,7 @@ export function SheetShell(props: SheetShellProps) {
       });
       return;
     }
-    const slot = currentEditorSlot({ entity, field: fieldId });
-    if (!slot || storedCellEditorLocked({ entity, field: fieldId })) return;
+    if (!slot || storedCellEditorLocked(position)) return;
     if (editor && editor.entity !== DRAFT_ROW && editor.value !== editor.original && (editor.entity !== entity || editor.field !== slot.target.field)) {
       setLocalError("Apply or cancel the value you are editing before you edit another cell.");
       focusCell(editor.entity, editor.field);
@@ -4205,7 +4207,7 @@ export function SheetShell(props: SheetShellProps) {
       setEditor(null);
       return true;
     }
-    const slot = currentEditorSlot(editor);
+    const slot = currentEditorSlot(editor, true);
     if (!slot) {
       setEditor(null);
       return false;
@@ -4864,10 +4866,6 @@ export function SheetShell(props: SheetShellProps) {
       !event.altKey
     ) {
       event.preventDefault();
-      if (formulaCell) {
-        announceClipboard(FORMULA_BAR_GUIDANCE, false, true);
-        return;
-      }
       if (draft) beginDraftEdit(columns.find(column => column.id === position.field)!, event.key);
       else beginEdit(entity, position.field, event.key);
     }
@@ -5648,7 +5646,7 @@ export function SheetShell(props: SheetShellProps) {
     });
   }
 
-  function currentEditorSlot(state: GridPosition): CellEditSlot | null {
+  function currentEditorSlot(state: GridPosition, overwriteFormula = false): CellEditSlot | null {
     if (!table) return null;
     const unallocated = tableSpaceAddress(state);
     if (unallocated) {
@@ -5661,6 +5659,11 @@ export function SheetShell(props: SheetShellProps) {
     if (worksheet && (row.id.startsWith("worksheet-row:") || column.id.startsWith("worksheet-column:"))) {
       return { target: { entity: state.entity, field: state.field }, kind: column.field_type as EditableKind,
         original: "", blank: true, formula: false, required: column.required };
+    }
+    if (overwriteFormula && (column.field_type === "text" || column.field_type === "date")) {
+      const field = fieldForColumn(row, column.id);
+      if (field?.formula) return { target: field.target, kind: column.field_type, original: `=${field.formula.source}`,
+        blank: false, formula: true, required: column.required };
     }
     return cellEditSlot(row, column);
   }
@@ -7069,10 +7072,11 @@ export function SheetShell(props: SheetShellProps) {
     // A formula field instance is read-only in the grid; the bar edits it.
     const formulaCell = field?.formula != null;
     const editable = !storedCellEditorLocked(position) && (draft ? !cellDraftActive && currentness === "current"
-      : !formulaCell && (unallocated !== null || Boolean(row && (
+      : formulaCell ? column.field_type === "text" || column.field_type === "date"
+      : unallocated !== null || Boolean(row && (
         (worksheet && (row.id.startsWith("worksheet-row:") || column.id.startsWith("worksheet-column:"))) ||
         (field ? field.editable_scalar : blankCellEditable(row, column))
-      ))));
+      )));
     const classes = ["ts-cell", `ts-cell--${display.tone}`];
     if (frozenColumnClass(column.id)) classes.push("ts-frozen-first-column");
     if (display.calculationFailed) classes.push("ts-cell--calc-failed");
