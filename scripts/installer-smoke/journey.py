@@ -171,11 +171,16 @@ def smoke(program, directory, apps):
     apps.append(app)
     edit_cell(app, open_xlsx(app, BEFORE), EDITED)
     ui.hotkey(MOD, "s")
-    wait_text(app, "Saved on this device")
+    deadline = time.monotonic() + 60
+    while custom_workbook.read_bytes() == refused_bytes and time.monotonic() < deadline:
+        if app.poll() is not None:
+            raise RuntimeError(f"App exited with code {app.returncode} before saving the original XLSX")
+        time.sleep(0.5)
     assert custom_workbook.read_bytes() != refused_bytes, "Save did not change the original path"
     assert a2(custom_workbook) == EDITED, "Save did not write the new A2 at the original path"
     with ZipFile(custom_workbook) as saved:
         assert saved.read(custom_part) == custom_bytes, "Save changed the unknown custom part"
+    wait_text(app, "Saved on this device")
     quit_app(app)
     print("Plain edit saved in place and preserved the unknown part: PASS", flush=True)
 
