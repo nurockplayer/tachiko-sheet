@@ -519,11 +519,25 @@ describe("headerless worksheets use the existing grid", () => {
   });
 
   it("commits apostrophe-prefixed cell input as literal text", async () => {
-    const ui = await mount(makeView());
+    const ui = await mount(makeView({ titleValue: "'hello" }));
     await ui.focus("A2");
     await ui.type("'=SUM(1,2)");
     await ui.key("Enter");
     expect(ui.onCommit).toHaveBeenCalledWith(expect.anything(), { entity: entityA, field: "c-title" }, { kind: "text", value: "=SUM(1,2)" });
+  });
+
+  it("keeps a stored leading apostrophe when editing the rest of the text", async () => {
+    const ui = await mount(makeView({ titleValue: "'hello" }));
+    await ui.focus("A2");
+    await ui.key("F2");
+    const input = ui.container.querySelector<HTMLTextAreaElement>('[data-testid="cell-editor"]')!;
+    expect(input.value).toBe("'hello");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "'hello!");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await ui.key("Enter");
+    expect(ui.onCommit).toHaveBeenCalledWith(expect.anything(), { entity: entityA, field: "c-title" }, { kind: "text", value: "'hello!" });
   });
 
   it.each(["F2", "double-click"])("keeps imported headerless formulas intact on %s", async gesture => {

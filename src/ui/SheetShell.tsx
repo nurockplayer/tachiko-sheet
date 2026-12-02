@@ -164,6 +164,7 @@ interface EditorState {
   kind: EditableKind;
   value: string;
   original: string;
+  preserveLeadingApostrophe?: boolean;
   /** A reopened editor is a new editing session even when it holds the same text. */
   instance: number;
 }
@@ -3541,6 +3542,7 @@ export function SheetShell(props: SheetShellProps) {
       kind: slot.kind,
       value: seed === undefined ? original : seed,
       original,
+      preserveLeadingApostrophe: seed === undefined && original.startsWith("'"),
       instance: ++editorInstanceRef.current,
     });
   }
@@ -4220,7 +4222,9 @@ export function SheetShell(props: SheetShellProps) {
       return true;
     }
     const formulaSource = cellEditorFormulaSource(editor);
-    const literalText = editor.value.startsWith("'") ? scalarEditOf("text", editor.value.slice(1)) : null;
+    const literalText = editor.value.startsWith("'")
+      ? scalarEditOf("text", editor.preserveLeadingApostrophe ? editor.value : editor.value.slice(1))
+      : null;
     const references = formulaSource === null ? null : a1References(formulaSource);
     const blankWorksheetFormula = worksheet && slot.blank && editor.value.trimStart().startsWith("=");
     // Work can allocate an Auto formula atomically. A1 translation still
@@ -6928,7 +6932,8 @@ export function SheetShell(props: SheetShellProps) {
       setClipboardMessage(null);
       if (draft) changeRowDraft(column.id, value);
       setLocalError(null);
-      const next = editorRef.current ? { ...editorRef.current, value } : null;
+      const live = editorRef.current;
+      const next = live ? { ...live, value, preserveLeadingApostrophe: live.preserveLeadingApostrophe && value.startsWith("'") } : null;
       editorRef.current = next;
       setEditor(next);
       if (allCellOptions.length > 0 || value.startsWith("=")) setCellOptionsUi({ key, open: true, index: -1 });
