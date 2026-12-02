@@ -53,7 +53,7 @@ def screen_words():
     return words
 
 
-def wait_text(app, *phrases, absent=()):
+def wait_text(app, *phrases, absent=(), cell=None):
     wanted = [tokens(phrase) for phrase in phrases]
     hidden = [tokens(phrase) for phrase in absent]
     deadline = time.monotonic() + 60
@@ -63,12 +63,16 @@ def wait_text(app, *phrases, absent=()):
         words = screen_words()
         text = [word for word, _, _ in words]
         matches = [words[i] for i in range(len(words)) if any(text[i:i + len(marker)] == marker for marker in wanted)]
+        if cell is not None:
+            x, y = cell
+            matches = [word for word in matches if abs(word[1] - x) <= 24 and abs(word[2] - y) <= 8]
         hidden_present = any(text[i:i + len(marker)] == marker for i in range(len(words)) for marker in hidden)
         if matches and not hidden_present:
             # The cell is below its possible echo in the formula bar.
             return max(matches, key=lambda item: item[2])[1:]
         if time.monotonic() >= deadline:
-            raise RuntimeError(f"Expected one of {phrases!r} on screen. Last OCR: {' '.join(text)[:1200]}")
+            location = f" near grid cell at {cell}" if cell is not None else " on screen"
+            raise RuntimeError(f"Expected one of {phrases!r}{location}. Last OCR: {' '.join(text)[:1200]}")
         time.sleep(0.5)
 
 
@@ -101,12 +105,12 @@ def open_xlsx(app, value):
     return wait_text(app, value, absent=IMPORT_REVIEW)
 
 
-def edit_cell(app, cell, value):
+def edit_cell(app, cell, value, *, verify_grid=False):
     ui.doubleClick(*cell, interval=0.1)
     ui.hotkey(MOD, "a")
     ui.write(value, interval=0.07)
     ui.press("enter")
-    wait_text(app, value)
+    wait_text(app, value, cell=cell if verify_grid else None)
 
 
 def a2(path):
@@ -173,7 +177,9 @@ def smoke(program, directory, apps):
 
     app = start(program, custom_workbook)
     apps.append(app)
-    edit_cell(app, open_xlsx(app, BEFORE), EDITED)
+    cell = open_xlsx(app, BEFORE)
+    edit_cell(app, cell, EDITED, verify_grid=True)
+    print(f"Before Save: grid A2 shows {EDITED!r}", flush=True)
     ui.hotkey(MOD, "s")
     deadline = time.monotonic() + 60
     last_a2 = None
@@ -204,7 +210,8 @@ def smoke(program, directory, apps):
                 f"last snapshot differs from seed: {changed}, read error: {read_error}"
             )
         time.sleep(0.5)
-    wait_text(app, "Saved on this device")
+    print(f"After Save: original XLSX A2 is {last_a2!r}", flush=True)
+    wait_text(app, "Unchanged", "Saved on this device")
     quit_app(app)
     print("Plain edit saved in place and preserved the unknown part: PASS", flush=True)
 
@@ -218,7 +225,14 @@ def smoke(program, directory, apps):
     wait_text(app, "Could not save to the original XLSX")
     # OCR can misread the final l in the source part's .xml suffix.
     wait_text(app, "custom.xml", "docProps custom")
-    quit_app(app, discard=True)
+    if MAC:
+        ui.click(*wait_text(app, "Close project"))
+        wait_text(app, "Unsaved work")
+        ui.click(*wait_text(app, "Close without saving"))
+        wait_text(app, "Tachiko Sheet", absent=("Unsaved work", "Close project"))
+        quit_app(app)
+    else:
+        quit_app(app, discard=True)
     assert refused.read_bytes() == refused_bytes, "Refused Save changed the original bytes"
     print("Save refusal preserved every original byte: PASS", flush=True)
 
