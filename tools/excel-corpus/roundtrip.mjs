@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { createNativeKitLoader } from "../../src/host/native-runtime.ts";
 import { createSheetRuntime } from "../../src/runtime/session.ts";
 import { detectCsvDelimiter, guessCsvEncoding, toUtf8Bytes, csvSampleLines } from "../../src/ui/csv-text.ts";
-import { importColumnTypes, importConfirmationMessage, importRefusalMessage, largeImport, suggestColumnType } from "../../src/ui/import-suggestions.ts";
+import { importConfirmationMessage, importRefusalMessage } from "../../src/ui/import-suggestions.ts";
+import { selectDefault } from "./select-default.ts";
 import { findingMessage } from "../../src/ui/interop-copy.ts";
 import { a1ColumnLetter, a1Geometry, a1RowNumber } from "../../src/ui/a1-geometry.ts";
 import { cellEditSlot } from "../../src/ui/cell-edit-slot.ts";
@@ -92,13 +93,6 @@ function summarizeTable(table) {
   }
   return { key: table.collection.key, rowCount: table.rows.length, columns: table.columns.map(c => c.key), formulaCount, formulas,
     sample: table.rows.slice(0, 2).map(row => row.fields.map(cell => ({ value: cell.stored, display: cell.display }))) };
-}
-
-function selectDefault(source, format) {
-  const large = largeImport(source.sheets);
-  const suggestions = source.sheets.map(s => s.columns.map((_, i) => suggestColumnType(s.rows, i, large)));
-  return { column_types: importColumnTypes(format, null, suggestions),
-    extra_columns: source.sheets.map(() => []) };
 }
 
 async function inspect(runtime, bytes, format, options, delimiterFallback) {
