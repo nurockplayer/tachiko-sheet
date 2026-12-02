@@ -212,8 +212,8 @@ describe("headerless worksheets use the existing grid", () => {
     const onEditCells = vi.fn<NonNullable<SheetShellProps["onEditCells"]>>(async () => ({ kind: "confirmed" }));
     const onSave = vi.fn(async () => true);
     const onCreateCopy = vi.fn(async () => ({ saved: true as const }));
-    const draw = (currentView: WorkbookView | null = view) => root.render(createElement(HostFilesContext.Provider, { value: hostFiles },
-      createElement(SheetShell, makeProps({ view: currentView, onCommit, onEditCells, onWriteCellAt: onWrite,
+    const draw = () => root.render(createElement(HostFilesContext.Provider, { value: hostFiles },
+      createElement(SheetShell, makeProps({ view, onCommit, onEditCells, onWriteCellAt: onWrite,
         onSave, onCreateCopy, boundCopyName: "Saved worksheet", importedSourceName: initial ? "headerless.csv" : null, ...overrides }))));
     const onWrite = vi.fn<NonNullable<SheetShellProps["onWriteCellAt"]>>(async (_witness, _collection, row, column, input) => {
       const columns = Array.from({ length: Math.max(view.table.columns.length, column + 1) }, (_, index) =>
@@ -243,7 +243,7 @@ describe("headerless worksheets use the existing grid", () => {
         editor.dispatchEvent(new Event("input", { bubbles: true }));
       });
     };
-    return { container, cell, focus, key, type, onWrite, onCommit, onEditCells, onSave, onCreateCopy, currentView: () => view, showHome: () => draw(null) };
+    return { container, cell, focus, key, type, onWrite, onCommit, onEditCells, onSave, onCreateCopy, currentView: () => view };
   }
 
   it.each([["A1", "Hello", 0, 0], ["B4", "Apple", 3, 1]] as const)("writes unused %s through positional allocation", async (address, text, row, column) => {
@@ -680,27 +680,6 @@ describe("headerless worksheets use the existing grid", () => {
       expect(ui.container.querySelector('[role="dialog"][aria-label="Save a copy"]')).not.toBeNull();
       expect(ui.onSave).not.toHaveBeenCalled();
     }
-  });
-
-  it("focuses Home after discarding an XLSX project whose Save was refused", async () => {
-    const refusal = "Could not save to the original XLSX";
-    const ui = await mount(makeView(), {
-      dirty: true,
-      openedXlsxName: "book.xlsx",
-      onSave: async () => { throw new Error(refusal); },
-      onClose: async () => ui.showHome(),
-    });
-
-    await ui.key("s", { metaKey: true });
-    expect(ui.container.querySelector('[role="alert"]')?.textContent).toContain(refusal);
-    const close = Array.from(ui.container.querySelectorAll("button")).find(button => button.textContent?.trim() === "Close project")!;
-    await act(async () => close.click());
-    const dialog = ui.container.querySelector('[role="dialog"][aria-label="Unsaved work"]')!;
-    const discard = Array.from(dialog.querySelectorAll("button")).find(button => button.textContent?.trim() === "Close without saving")!;
-    await act(async () => { discard.focus(); discard.click(); });
-
-    expect(discard.isConnected).toBe(false);
-    expect(document.activeElement).toBe(ui.container.querySelector("main.ts-home h1"));
   });
 
   it("opens Save a copy with the reason when the desktop Trash is unavailable", async () => {

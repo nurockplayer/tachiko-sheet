@@ -1217,7 +1217,6 @@ export function SheetShell(props: SheetShellProps) {
   const saveCopyButtonRef = useRef<HTMLButtonElement | null>(null);
   const closeSaveButtonRef = useRef<HTMLButtonElement | null>(null);
   const keepEditingButtonRef = useRef<HTMLButtonElement | null>(null);
-  const homeHeadingRef = useRef<HTMLHeadingElement>(null);
   const recoveryCloseTriggerRef = useRef<HTMLButtonElement | null>(null);
   const recoveryRefreshRef = useRef<HTMLButtonElement | null>(null);
   const desktopRefreshRef = useRef<HTMLButtonElement | null>(null);
@@ -5571,14 +5570,6 @@ export function SheetShell(props: SheetShellProps) {
     }
   }
 
-  const showingWorkbook = Boolean(view);
-  const wasShowingWorkbook = useRef(showingWorkbook);
-  useLayoutEffect(() => {
-    // Give Home focus once the workbook and its focused controls unmount.
-    if (wasShowingWorkbook.current && !showingWorkbook) homeHeadingRef.current?.focus();
-    wasShowingWorkbook.current = showingWorkbook;
-  }, [showingWorkbook]);
-
   async function requestClose(): Promise<void> {
     if (busy || commitPending) return;
     invalidateCloseSaveIntent();
@@ -6203,7 +6194,7 @@ export function SheetShell(props: SheetShellProps) {
     return (
       <main className={`ts-home${hasSavedCopies ? " ts-home--has-copies" : ""}${recoveryLocked ? " ts-home--recovery" : ""}${startupLocked ? " ts-home--startup-unavailable" : ""}`}>
         <header className="ts-home-head">
-          <div className="ts-home-brand"><img src="/tachiko-sheet-mark.svg" alt="" aria-hidden="true" /><h1 ref={homeHeadingRef} className="ts-brand" tabIndex={-1}>Tachiko Sheet</h1></div>
+          <div className="ts-home-brand"><img src="/tachiko-sheet-mark.svg" alt="" aria-hidden="true" /><h1 className="ts-brand" tabIndex={-1}>Tachiko Sheet</h1></div>
             {onNewTable && !recoveryLocked && !startupLocked ? <button type="button" className="ts-button ts-home-new-command" aria-label="New table" disabled={fileActionsLocked} onClick={(event) => { newTableTriggerRef.current = event.currentTarget; setNewTableOpen(true); }}><span className="ts-home-new-label">New table</span><span className="ts-home-new-symbol" aria-hidden="true">+</span></button> : null}
           {renderAppearanceSelector("home")}
         </header>
