@@ -59,6 +59,24 @@ describe("rowViewOrder", () => {
     expect(rowViewOrder(rows, [dateColumn], { sort: { field: "due", direction: "desc" } }).map(row => row.id)).toEqual(["later", "earlier", "blank"]);
   });
 
+  it("sorts Date formulas and stored dates together by date under day-first display", () => {
+    const due: TableColumn = { id: "due", key: "due", display_name: "Due", field_type: "date", required: false };
+    const formula = (id: string, source: string, value: string, serial: number, display: string): TableRow => ({
+      id, key: id, fields: [{
+        ...field(id, "due", null), formula: { source }, display,
+        calculated: { status: "value", value: serial, result: { kind: "date", value } },
+      }],
+    });
+    const late = formula("late", "DATE(2026,12,1)", "2026-12-01", 46357, "1/12/2026");
+    const early = formula("early", "DATE(2025,1,5)", "2025-01-05", 45662, "5/1/2025");
+    const stored = { id: "stored", key: "stored", fields: [
+      { ...field("stored", "due", { kind: "date", value: "2026-02-03" }), display: "3/2/2026" },
+    ] };
+    const rows = [late, stored, early];
+    expect(rowViewOrder(rows, [due], { sort: { field: "due", direction: "asc" } })).toEqual([early, stored, late]);
+    expect(rowViewOrder(rows, [due], { sort: { field: "due", direction: "desc" } })).toEqual([late, stored, early]);
+  });
+
   it("sorts Text like a spreadsheet and keeps blank or empty text last both ways", () => {
     const decimal = row("decimal", { name: "item 10", price: 10 });
     const single = row("single", { name: "item 2", price: 20 });

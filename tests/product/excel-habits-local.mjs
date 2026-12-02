@@ -852,15 +852,16 @@ const cases = [
     await page.waitForFunction(() => !document.querySelector(".ts-cell--formula-ref"), null, { timeout: 10_000 });
     assert.deepEqual(await outlined(), [], "Escape did not clear the formula's outlines");
 
-    // Text that looks like a formula where no formula can live outlines nothing:
-    // a text column, and the new row's draft.
+    // Text columns can hold formulas. An escaped Text literal and the new-row
+    // draft should never outline references.
     await newTable(page, "Not formulas", [{ name: "Label", type: "text" }, { name: "Amount", type: "number" }]);
     await addRow(page, ["one", "1"], 1);
     const plain = await projection(page);
     await page.getByTestId(cellIdFor(plain, 0, 0)).press("F2");
     await page.getByTestId("cell-editor").waitFor();
-    await page.keyboard.type("=B2");
-    assert.deepEqual(await outlined(), [], "=B2 in a text column outlined a cell reference");
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("'=B2");
+    assert.deepEqual(await outlined(), [], "an escaped Text literal outlined a cell reference");
     await page.keyboard.press("Escape");
     const draftCells = page.locator(".ts-entry-row td[data-entry-field]");
     await draftCells.nth(1).dblclick();
@@ -3692,6 +3693,61 @@ sys.stdout.buffer.write(target.getvalue())
     table = await projection(page);
     assert.equal(fieldAt(table, 0, 2)?.calculated?.result?.value, "2026-12-01", "Undo did not bring the DATE formula back");
   } },
+  { id: "X10", name: "Sorting a Date column orders Date formulas by their date, not their text", tier: "A", budgetMs: 60_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "Due dates", [{ name: "Note", type: "text" }, { name: "Due", type: "date" }]);
+    await addRow(page, ["a", "2026-01-01"], 1);
+    await addRow(page, ["b", "2026-02-03"], 2);
+    await addRow(page, ["c", "2026-01-01"], 3);
+    let table = await projection(page);
+    await replaceCell(page, cellIdFor(table, 0, 1), "=DATE(2026,12,1)");
+    await replaceCell(page, cellIdFor(table, 2, 1), "=DATE(2025,1,5)");
+    await settle(page);
+    table = await projection(page);
+    assert.equal(fieldAt(table, 0, 1)?.calculated?.result?.value, "2026-12-01", "row a does not hold the DATE formula result");
+    assert.equal(fieldAt(table, 2, 1)?.calculated?.result?.value, "2025-01-05", "row c does not hold the DATE formula result");
+    // Day-first display: the text order (1/12/2026, 3/2/2026, 5/1/2025) differs from the date order.
+    await page.getByTestId(cellIdFor(table, 0, 1)).focus();
+    await page.getByLabel("Date format", { exact: true }).selectOption("dmy");
+    await settle(page);
+    const order = () => page.locator("tbody tr.ts-row").evaluateAll((rows) => rows.map((row) => row.querySelector("td")?.textContent?.trim() ?? ""));
+    await columnAction(page, "Due", "Sort A → Z");
+    assert.deepEqual(await order(), ["c", "b", "a"], "Sort A → Z did not order 2025-01-05, 2026-02-03, 2026-12-01");
+    await columnAction(page, "Due", "Sort Z → A");
+    assert.deepEqual(await order(), ["a", "b", "c"], "Sort Z → A did not order 2026-12-01, 2026-02-03, 2025-01-05");
+  } },
+  { id: "X10b", name: "Clicking a cell while typing a Text or Date formula inserts its reference", tier: "A", budgetMs: 60_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "Typed refs", [
+      { name: "Qty", type: "number" }, { name: "Label", type: "text" }, { name: "Due", type: "date" },
+    ]);
+    await addRow(page, ["5"], 1);
+    let table = await projection(page);
+    const qty = cellIdFor(table, 0, 0);
+    const label = cellIdFor(table, 0, 1);
+    const due = cellIdFor(table, 0, 2);
+    const editor = page.getByTestId("cell-editor");
+    // Text formula: same gesture as case 19 does for a Number formula.
+    await page.getByTestId(label).dblclick();
+    await editor.waitFor();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("=IF(");
+    await page.getByTestId(qty).click();
+    assert.equal(await editor.inputValue(), "=IF(A2", "clicking Qty while typing a Text formula did not insert A2");
+    await page.keyboard.type('>=4,"Bulk","Retail")');
+    await page.keyboard.press("Enter");
+    await waitForCellText(page, label, "Bulk");
+    // Date formula.
+    await page.getByTestId(due).dblclick();
+    await editor.waitFor();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("=DATE(2026,12,");
+    await page.getByTestId(qty).click();
+    assert.equal(await editor.inputValue(), "=DATE(2026,12,A2", "clicking Qty while typing a Date formula did not insert A2");
+    await page.keyboard.type(")");
+    await page.keyboard.press("Enter");
+    await settle(page);
+    table = await projection(page);
+    assert.equal(fieldAt(table, 0, 2)?.calculated?.result?.value, "2026-12-05", "the Date formula built by clicking did not calculate 2026-12-05");
+  } },
 ];
 
 function withTimeout(promise, ms) {
@@ -3705,9 +3761,9 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
-  console.error(`HARNESS: the case list is not 01-53 plus 21a, 22a-22c, 40a, N1-N4, N16, N24, X8–X8d, X9 and X9b (got ${cases.length}).`);
+  console.error(`HARNESS: the case list is not 01-53 plus 21a, 22a-22c, 40a, N1-N4, N16, N24, X8–X8d, X9, X9b, X10 and X10b (got ${cases.length}).`);
   await browser.close();
   process.exit(1);
 }

@@ -198,6 +198,12 @@ export function cellEditorFormulaSource(editor: Pick<EditorState, "entity" | "va
   return editor.entity === DRAFT_ROW ? null : inCellFormulaSource(editor.value);
 }
 
+export function cellEditorAcceptsFormulaReferences(editor: Pick<EditorState, "entity" | "kind" | "value">): boolean {
+  return editor.entity !== DRAFT_ROW &&
+    (editor.kind === "number" || editor.kind === "text" || editor.kind === "date") &&
+    editor.value.trimStart().startsWith("=");
+}
+
 export function formulaOptionsUi(ui: CellOptionsUi & { key: string } | null, key: string, cellKey: string): CellOptionsUi {
   return ui?.key === key ? ui : { open: true, index: !ui || ui.key === cellKey ? -1 : 0, navigated: false };
 }
@@ -1601,11 +1607,9 @@ export function SheetShell(props: SheetShellProps) {
     }
   }, [pasteRebind, copiedArea, collectionIdentity, view?.revision]);
   // The cells the open formula draft names, outlined as Excel does while typing.
-  // Only a number cell's editor can hold a formula, and the new row's draft is
-  // an ordinary row entry: text there is never a formula, whatever it looks like.
   const referencedRanges = useMemo(() => a1ReferencedRanges(
     editor
-      ? editor.entity !== DRAFT_ROW && editor.kind === "number" ? editor.value : ""
+      ? cellEditorAcceptsFormulaReferences(editor) ? editor.value : ""
       : formulaDraft?.value ?? "",
   ), [editor, formulaDraft?.value]);
   useEffect(() => { setCellSelection(null); setClipboardMessage(null); setFilterDraft(null); }, [collectionIdentity]);
@@ -3640,7 +3644,7 @@ export function SheetShell(props: SheetShellProps) {
    */
   function formulaCaretInCellEditor(): boolean {
     const input = editorInputRef.current;
-    return Boolean(editor && editor.entity !== DRAFT_ROW && editor.kind === "number" && editor.value.trimStart().startsWith("=") &&
+    return Boolean(editor && cellEditorAcceptsFormulaReferences(editor) &&
       input && !input.disabled && input.ownerDocument.activeElement === input);
   }
 

@@ -281,7 +281,9 @@ function sortableRow(row: TableRow, index: number, column: TableColumn): Sortabl
       : field?.stored?.kind === "number" ? field.stored.value : null;
     return { row, index, blank: blank || number === null || !Number.isFinite(number), number, text: display.text };
   }
-  const text = column.field_type === "date" && field?.stored?.kind === "date" ? field.stored.value : display.text;
+  const calculated = field?.calculated;
+  const result = calculated?.status === "value" ? calculated.result : field?.stored;
+  const text = column.field_type === "date" && result?.kind === "date" ? result.value : display.text;
   return { row, index, blank: blank || display.text === "", number: null, text };
 }
 
