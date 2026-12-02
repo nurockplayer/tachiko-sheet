@@ -2,6 +2,7 @@
 
 import csv
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -104,8 +105,63 @@ def wait_text(app, *phrases, absent=(), grid_a2=False, cell=None):
 def start(program, document):
     print(f"Open {document.name} with {program}", flush=True)
     if MAC:
-        return subprocess.Popen(["open", "-n", "-W", "-a", program, document])
+        close_log = document.with_suffix(document.suffix + ".close.log")
+        return subprocess.Popen([
+            "open", "-n", "-W", "-a", program,
+            "--env", f"TACHIKO_CLOSE_DIAGNOSTICS={close_log}", document,
+        ])
     return subprocess.Popen([program, document])
+
+
+def macos_front_app():
+    front = subprocess.check_output(["lsappinfo", "front"], text=True, timeout=5).strip()
+    return subprocess.check_output(
+        ["lsappinfo", "info", "-only", "bundleID", front], text=True, timeout=5,
+    ).strip()
+
+
+def diagnose_macos_quit(app):
+    bundle_id = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())["identifier"]
+
+    def log_screen(stage):
+        screen = " ".join(word for word, _, _ in screen_words())
+        prompts = (
+            "close tachiko sheet", "will be lost", "discard and close",
+            "unsaved work", "close without saving",
+        )
+        visible = [prompt for prompt in prompts if prompt in screen.lower()]
+        print(f"{stage} OCR: {screen}", flush=True)
+        print(f"{stage} close dialog/sheet (OCR): {', '.join(visible) or 'none detected'}", flush=True)
+
+    try:
+        print(f"Cmd+Q timed out. Frontmost app: {macos_front_app()}", flush=True)
+        log_screen("After Cmd+Q")
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"Could not inspect the screen after Cmd+Q: {error}", flush=True)
+    try:
+        result = subprocess.run(
+            ["osascript", "-e", f'tell application id "{bundle_id}" to quit'],
+            capture_output=True, text=True, timeout=10,
+        )
+        print(f"AppleScript quit exit {result.returncode}: {result.stderr.strip()}", flush=True)
+    except subprocess.TimeoutExpired:
+        print("AppleScript quit command timed out", flush=True)
+
+    try:
+        code = app.wait(timeout=10)
+        print(f"After AppleScript quit: app exited (open -W exit {code})", flush=True)
+    except subprocess.TimeoutExpired:
+        running = subprocess.run(
+            ["lsappinfo", "find", f"bundleid={bundle_id}"],
+            capture_output=True, text=True, timeout=5,
+        )
+        print(f"After AppleScript quit: open -W is still waiting; app lookup: {running.stdout.strip()!r}", flush=True)
+        log_screen("After AppleScript quit")
+
+    document = Path(app.args[-1])
+    close_log = document.with_suffix(document.suffix + ".close.log")
+    if close_log.exists():
+        print("Native close trace:\n" + "\n".join(close_log.read_text().splitlines()[-20:]), flush=True)
 
 
 def quit_app(app, *, discard=False):
@@ -115,7 +171,12 @@ def quit_app(app, *, discard=False):
         # it also has a Discard button for row drafts.
         wait_text(app, "they will be lost")
         ui.press("enter")
-    code = app.wait(timeout=30)
+    try:
+        code = app.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        if MAC:
+            diagnose_macos_quit(app)
+        raise
     if code != 0:
         raise RuntimeError(f"Quit returned exit code {code}")
 
@@ -246,20 +307,23 @@ def smoke(program, directory, apps):
     ui.click(*open_xlsx(app, BEFORE))
     ui.hotkey("shift", "f11")
     wait_text(app, "Sheet 2")
-    ui.hotkey(MOD, "s")
-    wait_text(app, "Could not save to the original XLSX")
-    # OCR can misread the final l in the source part's .xml suffix.
-    wait_text(app, "custom.xml", "docProps custom")
-    if MAC:
-        ui.click(*wait_text(app, "Close project"))
-        wait_text(app, "Unsaved work")
-        ui.click(*wait_text(app, "Close without saving"))
-        wait_text(app, "Tachiko Sheet", absent=("Unsaved work", "Close project"))
-        quit_app(app)
-    else:
-        quit_app(app, discard=True)
-    assert refused.read_bytes() == refused_bytes, "Refused Save changed the original bytes"
-    print("Save refusal preserved every original byte: PASS", flush=True)
+    try:
+        ui.hotkey(MOD, "s")
+        wait_text(app, "Could not save to the original XLSX")
+        # OCR can misread the final l in the source part's .xml suffix.
+        wait_text(app, "custom.xml", "docProps custom")
+        if MAC:
+            ui.click(*wait_text(app, "Close project"))
+            wait_text(app, "Unsaved work")
+            ui.click(*wait_text(app, "Close without saving"))
+            wait_text(app, "Saved copies", absent=("Unsaved work", "Close project"))
+            print(f"Before Cmd+Q from Saved copies. Frontmost app: {macos_front_app()}", flush=True)
+            quit_app(app)
+        else:
+            quit_app(app, discard=True)
+    finally:
+        assert refused.read_bytes() == refused_bytes, "Refused Save changed the original bytes"
+        print("Structural case preserved every original byte: PASS", flush=True)
 
 
 if __name__ == "__main__":
