@@ -2457,6 +2457,8 @@ const cases = [
     await page.keyboard.press("ArrowDown");
     assert.ok(await focused(item("Paste values")), "ArrowDown did not reach Paste values");
     await page.keyboard.press("ArrowDown");
+    assert.ok(await focused(item("Paste Special…")), "ArrowDown did not move the menu focus to Paste Special…");
+    await page.keyboard.press("ArrowDown");
     assert.ok(await focused(item("Clear contents")), "ArrowDown did not skip the separator above Clear contents");
     await page.keyboard.press("ArrowDown");
     assert.ok(await focused(item("Delete row")), "ArrowDown did not skip the disabled Fill down row");
