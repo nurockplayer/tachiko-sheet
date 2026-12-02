@@ -70,7 +70,13 @@ export function cellDisplay(row: TableRow, column: TableColumn, field?: FieldPro
 /** Copy authoritative values, independently of display markers, tooltips or warnings. */
 export function fieldClipboardText(field: FieldProjection | null | undefined): string {
   if (!field || field.blank === true) return "";
-  if (field.calculated) return field.calculated.status === "value" ? String(field.calculated.value) : "";
+  const calculated = field.calculated;
+  if (calculated) {
+    if (calculated.status !== "value") return "";
+    const result = calculated.result;
+    if (result?.kind === "text" || result?.kind === "date") return result.value;
+    return String(calculated.value);
+  }
   return seedTextOf(field);
 }
 

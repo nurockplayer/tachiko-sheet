@@ -57,6 +57,20 @@ describe("field display", () => {
     expect(cellDisplay({ ...row, fields: [{ ...field, display: undefined }] }, column).text).toBe("2026-11-07");
   });
 
+  it("copies the tagged Text and Date formula values", () => {
+    const field: FieldProjection = {
+      target: { entity: "e1", field: "result" }, address: "e1.result",
+      stored: null, formula: { source: '"Acme"' },
+      calculated: { status: "value", value: 0, result: { kind: "text", value: "Acme" } },
+      diagnostics: [], editable_scalar: null,
+    };
+    expect(fieldClipboardText(field)).toBe("Acme");
+    expect(fieldClipboardText({
+      ...field, formula: { source: "DATE(2026,12,1)" },
+      calculated: { status: "value", value: 46357, result: { kind: "date", value: "2026-12-01" } },
+    })).toBe("2026-12-01");
+  });
+
   it("uses the column number format for cell display", () => {
     const field: FieldProjection = {
       target: { entity: "e1", field: "amount" }, address: "e1.amount",
