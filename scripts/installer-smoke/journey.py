@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 import pyautogui as ui
 from PIL import ImageGrab
@@ -111,14 +111,18 @@ def edit_cell(app, cell, value):
 
 def a2(path):
     with ZipFile(path) as workbook:
-        sheet = ET.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
-        cell = sheet.find(".//s:c[@r='A2']", NS)
-        if cell is None:
-            raise AssertionError("The on-disk workbook has no A2")
-        if cell.get("t") == "s":
-            strings = ET.fromstring(workbook.read("xl/sharedStrings.xml"))
-            cell = strings.findall("s:si", NS)[int(cell.findtext("s:v", namespaces=NS))]
-        return "".join(cell.itertext()).strip()
+        return read_a2(workbook)
+
+
+def read_a2(workbook):
+    sheet = ET.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+    cell = sheet.find(".//s:c[@r='A2']", NS)
+    if cell is None:
+        return None
+    if cell.get("t") == "s":
+        strings = ET.fromstring(workbook.read("xl/sharedStrings.xml"))
+        cell = strings.findall("s:si", NS)[int(cell.findtext("s:v", namespaces=NS))]
+    return "".join(cell.itertext()).strip()
 
 
 def smoke(program, directory, apps):
@@ -172,14 +176,34 @@ def smoke(program, directory, apps):
     edit_cell(app, open_xlsx(app, BEFORE), EDITED)
     ui.hotkey(MOD, "s")
     deadline = time.monotonic() + 60
-    while custom_workbook.read_bytes() == refused_bytes and time.monotonic() < deadline:
-        if app.poll() is not None:
-            raise RuntimeError(f"App exited with code {app.returncode} before saving the original XLSX")
+    last_a2 = None
+    entries = []
+    read_error = None
+    ever_changed = False
+    while True:
+        snapshot = custom_workbook.read_bytes()
+        changed = snapshot != refused_bytes
+        ever_changed = ever_changed or changed
+        try:
+            with ZipFile(io.BytesIO(snapshot)) as saved:
+                entries = saved.namelist()
+                last_a2 = read_a2(saved)
+                if last_a2 == EDITED:
+                    assert changed, "Save did not change the original path"
+                    assert custom_part in entries and saved.read(custom_part) == custom_bytes, "Save changed the unknown custom part"
+                    break
+            read_error = None
+        except (BadZipFile, ET.ParseError, KeyError) as error:
+            read_error = repr(error)
+        exit_code = app.poll()
+        if exit_code is not None or time.monotonic() >= deadline:
+            reason = "Timed out" if exit_code is None else f"App exited with code {exit_code}"
+            raise AssertionError(
+                f"{reason} waiting for {EDITED!r} in A2 at the original path. "
+                f"Last A2: {last_a2!r}, ZIP entries: {entries!r}, bytes changed: {ever_changed}, "
+                f"last snapshot differs from seed: {changed}, read error: {read_error}"
+            )
         time.sleep(0.5)
-    assert custom_workbook.read_bytes() != refused_bytes, "Save did not change the original path"
-    assert a2(custom_workbook) == EDITED, "Save did not write the new A2 at the original path"
-    with ZipFile(custom_workbook) as saved:
-        assert saved.read(custom_part) == custom_bytes, "Save changed the unknown custom part"
     wait_text(app, "Saved on this device")
     quit_app(app)
     print("Plain edit saved in place and preserved the unknown part: PASS", flush=True)
