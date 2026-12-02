@@ -53,22 +53,28 @@ def screen_words():
     return words
 
 
-def grid_a2_matches(words, value):
-    # In the fixture, row 2 is the data row immediately above draft row 3.
-    # Their aligned gutter labels locate the grid below the formula bar.
-    row_2 = [(x, y) for word, x, y in words if word == "2"]
-    row_3 = [(x, y) for word, x, y in words if word == "3"]
-    gutter = [
-        (x, y) for x, y in row_2
-        if any(abs(x3 - x) <= 4 and 18 <= y3 - y <= 60 for x3, y3 in row_3)
-    ]
-    return [
-        (word, x, y) for word, x, y in words
-        if word == value and any(24 <= x - gx <= 100 and abs(y - gy) <= 8 for gx, gy in gutter)
-    ]
+def grid_a2_matches(words, text, value):
+    draft_y = min(
+        (y for i, (_, _, y) in enumerate(words)
+         if text[i] == "discard" or text[i:i + 2] == ["add", "row"]),
+        default=None,
+    )
+    if draft_y is None:
+        return []
+
+    # The column headings sit below the formula bar and can mark the top of
+    # the grid when OCR misses its small "fx" label.
+    grid_top = max(
+        (y for word, _, y in words
+         if y < draft_y and (word.lower() == "fx" or word in ("Name", "Column"))),
+        default=None,
+    )
+    if grid_top is None:
+        return []
+    return [(word, x, y) for word, x, y in words if word == value and grid_top + 8 < y < draft_y]
 
 
-def wait_text(app, *phrases, absent=(), grid_a2=False):
+def wait_text(app, *phrases, absent=(), grid_a2=False, cell=None):
     wanted = [tokens(phrase) for phrase in phrases]
     hidden = [tokens(phrase) for phrase in absent]
     deadline = time.monotonic() + 60
@@ -78,15 +84,20 @@ def wait_text(app, *phrases, absent=(), grid_a2=False):
         words = screen_words()
         text = [word.lower() for word, _, _ in words]
         if grid_a2:
-            matches = grid_a2_matches(words, phrases[0])
+            matches = grid_a2_matches(words, text, phrases[0])
+            if cell is not None:
+                x, y = cell
+                matches = [word for word in matches if abs(word[1] - x) <= 24 and abs(word[2] - y) <= 8]
         else:
             matches = [words[i] for i in range(len(words)) if any(text[i:i + len(marker)] == marker for marker in wanted)]
         hidden_present = any(text[i:i + len(marker)] == marker for i in range(len(words)) for marker in hidden)
         if matches and not hidden_present:
-            return max(matches, key=lambda item: item[2])[1:]
+            select = min if grid_a2 else max
+            return select(matches, key=lambda item: item[2])[1:]
         if time.monotonic() >= deadline:
             location = " in grid cell A2" if grid_a2 else " on screen"
-            raise RuntimeError(f"Expected one of {phrases!r}{location}. Last OCR: {' '.join(text)[:1200]}")
+            ocr = " ".join(word for word, _, _ in words)
+            raise RuntimeError(f"Expected one of {phrases!r}{location}. Last OCR: {ocr[:1200]}")
         time.sleep(0.5)
 
 
@@ -124,7 +135,7 @@ def edit_cell(app, cell, value, *, verify_grid=False):
     ui.hotkey(MOD, "a")
     ui.write(value, interval=0.07)
     ui.press("enter")
-    wait_text(app, value, grid_a2=verify_grid)
+    wait_text(app, value, grid_a2=verify_grid, cell=cell if verify_grid else None)
 
 
 def a2(path):
