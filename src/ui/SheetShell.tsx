@@ -4220,6 +4220,7 @@ export function SheetShell(props: SheetShellProps) {
       return true;
     }
     const formulaSource = cellEditorFormulaSource(editor);
+    const literalText = editor.value.startsWith("'") ? scalarEditOf("text", editor.value.slice(1)) : null;
     const references = formulaSource === null ? null : a1References(formulaSource);
     const blankWorksheetFormula = worksheet && slot.blank && editor.value.trimStart().startsWith("=");
     // Work can allocate an Auto formula atomically. A1 translation still
@@ -4235,9 +4236,9 @@ export function SheetShell(props: SheetShellProps) {
       worksheet && (formulaSource === null || blankWorksheetFormula) && (!storedRow || !storedColumn || slot.blank || editor.kind === "auto")
     ))) {
       if (formulaDraftActive) { setLocalError("Apply or cancel the formula you are editing before changing this cell."); return false; }
-      const input = editor.kind === "auto" ? formulaSource === null ? editor.value : `=${formulaSource}` : editor.kind === "boolean"
+      const input = literalText ?? (editor.kind === "auto" ? formulaSource === null ? editor.value : `=${formulaSource}` : editor.kind === "boolean"
         ? parseBooleanDraft(editor.value) === null ? null : { kind: "boolean" as const, value: parseBooleanDraft(editor.value)! }
-        : scalarEditOf(editor.kind, editor.value);
+        : scalarEditOf(editor.kind, editor.value));
       if (input === null) { setLocalError("Enter true or false for this boolean cell. The draft was kept."); return false; }
       setCommitPending(true);
       try {
@@ -4370,7 +4371,9 @@ export function SheetShell(props: SheetShellProps) {
       return true;
     }
     let edit: Parameters<SheetShellProps["onCommit"]>[2];
-    if (editor.kind === "boolean") {
+    if (literalText) {
+      edit = literalText;
+    } else if (editor.kind === "boolean") {
       const parsed = parseBooleanDraft(editor.value);
       if (parsed === null) {
         setLocalError("Enter true or false for this boolean cell. The draft was kept.");

@@ -257,8 +257,9 @@ try {
   // A normal Text cell may contain formula-leading text, which CSV refuses.
   await page.getByRole("tab",{name:"Table",exact:true}).click();
   const cell=page.locator('table[aria-label="Table"] tbody tr.ts-row').first().locator("td").first();
-  await cell.dblclick(); await page.getByTestId("cell-editor").fill("=SUM(1,2)");
+  await cell.dblclick(); await page.getByTestId("cell-editor").fill("'=SUM(1,2)");
   await page.getByTestId("cell-editor").press("Enter"); await ready(page);
+  await cell.getByText("=SUM(1,2)", { exact: true }).waitFor();
   const tableRows = page.getByRole("grid", { name: "Table", exact: true }).locator('tr:not(:has([data-unallocated-entity^="table-space-row:"]))');
   const before=await tableRows.allTextContents();
   const saveBefore=await page.getByTestId("save-status").textContent();

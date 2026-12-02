@@ -80,7 +80,7 @@ export function findingCategoryLabel(category: FidelityFinding["category"]): str
   return CATEGORY_WORDING[category];
 }
 
-const SUMMARY_ROW_EXCLUDED = "This row totals the column above it (SUM, AVERAGE or COUNT), so it is not imported as a data row. Tachiko shows column totals; export does not write this row. Choose keep_summary_rows to import it as data.";
+const SUMMARY_ROW_EXCLUDED = "This row becomes a live footer. Choose keep_summary_rows to import it as data instead.";
 
 const ESCAPE_SEQUENCE_CODE = "native_tables_xlsx_escape_sequence";
 
@@ -143,7 +143,7 @@ export function findingMessage(message: string, code?: string, location?: string
     }
   }
   if (code === "summary_row_excluded" && message === SUMMARY_ROW_EXCLUDED) {
-    return "This row totals the column above it (SUM, AVERAGE or COUNT), so it is not imported as a row. Tachiko shows column totals instead, and downloads leave this row out. To import it as an ordinary row, choose “Keep the Total row as data”.";
+    return "This row totals the column above it and becomes a live table footer. To import it as a data row, choose “Keep the Total row as data”.";
   }
   if (code === "unsupported_formula_kept_value") {
     const kept = /^Kept Excel's last calculated value of (=.+); it will not recalculate in Tachiko, and export writes the value\.(?: [^.]+\.)? Tachiko calculates numeric arithmetic, comparisons, binary MIN\/MAX, IF, AND, OR, NOT, ROUND, ISBLANK(?:, YEAR, MONTH, DAY, WEEKDAY, DAYS, SUM, AVERAGE or COUNT over one whole column, SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference, and exact VLOOKUP, XLOOKUP or INDEX\/MATCH over whole columns with numeric results \(IFNA supplies a missing-key fallback\)| and SUM, AVERAGE or COUNT over one whole column|, SUM, AVERAGE or COUNT over one whole column, and SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference)\.$/.exec(message);

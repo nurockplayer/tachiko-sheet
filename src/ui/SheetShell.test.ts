@@ -518,6 +518,14 @@ describe("headerless worksheets use the existing grid", () => {
     expect(document.activeElement).toBe(nextCell());
   });
 
+  it("commits apostrophe-prefixed cell input as literal text", async () => {
+    const ui = await mount(makeView());
+    await ui.focus("A2");
+    await ui.type("'=SUM(1,2)");
+    await ui.key("Enter");
+    expect(ui.onCommit).toHaveBeenCalledWith(expect.anything(), { entity: entityA, field: "c-title" }, { kind: "text", value: "=SUM(1,2)" });
+  });
+
   it.each(["F2", "double-click"])("keeps imported headerless formulas intact on %s", async gesture => {
     const ui = await mount(makeView());
     await ui.focus("C2");
