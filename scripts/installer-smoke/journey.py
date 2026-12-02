@@ -20,6 +20,9 @@ from PIL import ImageGrab
 
 ROOT = Path(__file__).resolve().parents[2]
 MAC = sys.platform == "darwin"
+if MAC:
+    import Quartz
+
 MOD = "command" if MAC else "ctrl"
 QUIT = ("alt", "f4") if sys.platform == "win32" else (MOD, "q")
 BEFORE = "Before"
@@ -134,10 +137,16 @@ def diagnose_macos_quit(app):
         print(f"{stage} close dialog/sheet (OCR): {', '.join(visible) or 'none detected'}", flush=True)
 
     try:
-        print(f"Cmd+Q timed out. Frontmost app: {macos_front_app()}", flush=True)
+        print(f"After failed Cmd+Q. Frontmost app: {macos_front_app()}", flush=True)
         log_screen("After Cmd+Q")
     except (OSError, subprocess.SubprocessError) as error:
         print(f"Could not inspect the screen after Cmd+Q: {error}", flush=True)
+
+    document = Path(app.args[-1])
+    close_log = document.with_suffix(document.suffix + ".close.log")
+    if close_log.exists():
+        print("Native close trace before AppleScript:\n" + "\n".join(close_log.read_text().splitlines()[-20:]), flush=True)
+
     try:
         result = subprocess.run(
             ["osascript", "-e", f'tell application id "{bundle_id}" to quit'],
@@ -158,22 +167,20 @@ def diagnose_macos_quit(app):
         print(f"After AppleScript quit: open -W is still waiting; app lookup: {running.stdout.strip()!r}", flush=True)
         log_screen("After AppleScript quit")
 
-    document = Path(app.args[-1])
-    close_log = document.with_suffix(document.suffix + ".close.log")
-    if close_log.exists():
-        print("Native close trace:\n" + "\n".join(close_log.read_text().splitlines()[-20:]), flush=True)
-
 
 def quit_app(app, *, discard=False):
+    if MAC:
+        flags = Quartz.CGEventSourceFlagsState(Quartz.kCGEventSourceStateCombinedSessionState)
+        print(f"Before Cmd+Q: modifier flags={flags:#x}, Shift={bool(flags & Quartz.kCGEventFlagMaskShift)}", flush=True)
     ui.hotkey(*QUIT)
-    if discard:
-        # The native dialog defaults to Discard and Close. The sheet behind
-        # it also has a Discard button for row drafts.
-        wait_text(app, "they will be lost")
-        ui.press("enter")
     try:
+        if discard:
+            # The native dialog defaults to Discard and Close. The sheet behind
+            # it also has a Discard button for row drafts.
+            wait_text(app, "they will be lost")
+            ui.press("enter")
         code = app.wait(timeout=30)
-    except subprocess.TimeoutExpired:
+    except (RuntimeError, subprocess.TimeoutExpired):
         if MAC:
             diagnose_macos_quit(app)
         raise
@@ -306,21 +313,15 @@ def smoke(program, directory, apps):
     apps.append(app)
     ui.click(*open_xlsx(app, BEFORE))
     ui.hotkey("shift", "f11")
+    if MAC:
+        ui.keyUp("shift")
     wait_text(app, "Sheet 2")
     try:
         ui.hotkey(MOD, "s")
         wait_text(app, "Could not save to the original XLSX")
         # OCR can misread the final l in the source part's .xml suffix.
         wait_text(app, "custom.xml", "docProps custom")
-        if MAC:
-            ui.click(*wait_text(app, "Close project"))
-            wait_text(app, "Unsaved work")
-            ui.click(*wait_text(app, "Close without saving"))
-            wait_text(app, "Saved copies", absent=("Unsaved work", "Close project"))
-            print(f"Before Cmd+Q from Saved copies. Frontmost app: {macos_front_app()}", flush=True)
-            quit_app(app)
-        else:
-            quit_app(app, discard=True)
+        quit_app(app, discard=True)
     finally:
         assert refused.read_bytes() == refused_bytes, "Refused Save changed the original bytes"
         print("Structural case preserved every original byte: PASS", flush=True)
