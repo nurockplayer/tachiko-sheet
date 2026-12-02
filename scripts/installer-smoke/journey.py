@@ -171,7 +171,13 @@ def diagnose_macos_quit(app):
 def quit_app(app, *, discard=False):
     if MAC:
         flags = Quartz.CGEventSourceFlagsState(Quartz.kCGEventSourceStateCombinedSessionState)
-        print(f"Before Cmd+Q: modifier flags={flags:#x}, Shift={bool(flags & Quartz.kCGEventFlagMaskShift)}", flush=True)
+        shift_down = bool(flags & Quartz.kCGEventFlagMaskShift)
+        fn_down = bool(flags & Quartz.kCGEventFlagMaskSecondaryFn)
+        print(f"Before Cmd+Q: modifier flags={flags:#x}, Shift={shift_down}, Fn={fn_down}", flush=True)
+        if shift_down:
+            raise RuntimeError("Shift is still set before Cmd+Q")
+        if fn_down:
+            raise RuntimeError("Fn (SecondaryFn) is still set before Cmd+Q")
     ui.hotkey(*QUIT)
     try:
         if discard:
@@ -315,6 +321,7 @@ def smoke(program, directory, apps):
     ui.hotkey("shift", "f11")
     if MAC:
         ui.keyUp("shift")
+        ui.keyUp("fn")
     wait_text(app, "Sheet 2")
     try:
         ui.hotkey(MOD, "s")
