@@ -49,11 +49,26 @@ def screen_words():
     for row in csv.DictReader(io.StringIO(result.stdout.decode("utf-8")), delimiter="\t"):
         x = (int(row["left"]) + int(row["width"]) // 2) // 2
         y = (int(row["top"]) + int(row["height"]) // 2) // 2
-        words.extend((token, x, y) for token in tokens(row["text"]))
+        words.extend((token, x, y) for token in re.findall(r"[A-Za-z0-9]+", row["text"]))
     return words
 
 
-def wait_text(app, *phrases, absent=(), cell=None):
+def grid_a2_matches(words, value):
+    # In the fixture, row 2 is the data row immediately above draft row 3.
+    # Their aligned gutter labels locate the grid below the formula bar.
+    row_2 = [(x, y) for word, x, y in words if word == "2"]
+    row_3 = [(x, y) for word, x, y in words if word == "3"]
+    gutter = [
+        (x, y) for x, y in row_2
+        if any(abs(x3 - x) <= 4 and 18 <= y3 - y <= 60 for x3, y3 in row_3)
+    ]
+    return [
+        (word, x, y) for word, x, y in words
+        if word == value and any(24 <= x - gx <= 100 and abs(y - gy) <= 8 for gx, gy in gutter)
+    ]
+
+
+def wait_text(app, *phrases, absent=(), grid_a2=False):
     wanted = [tokens(phrase) for phrase in phrases]
     hidden = [tokens(phrase) for phrase in absent]
     deadline = time.monotonic() + 60
@@ -61,17 +76,16 @@ def wait_text(app, *phrases, absent=(), cell=None):
         if app.poll() is not None:
             raise RuntimeError(f"App exited with code {app.returncode} while looking for {phrases!r}")
         words = screen_words()
-        text = [word for word, _, _ in words]
-        matches = [words[i] for i in range(len(words)) if any(text[i:i + len(marker)] == marker for marker in wanted)]
-        if cell is not None:
-            x, y = cell
-            matches = [word for word in matches if abs(word[1] - x) <= 24 and abs(word[2] - y) <= 8]
+        text = [word.lower() for word, _, _ in words]
+        if grid_a2:
+            matches = grid_a2_matches(words, phrases[0])
+        else:
+            matches = [words[i] for i in range(len(words)) if any(text[i:i + len(marker)] == marker for marker in wanted)]
         hidden_present = any(text[i:i + len(marker)] == marker for i in range(len(words)) for marker in hidden)
         if matches and not hidden_present:
-            # The cell is below its possible echo in the formula bar.
             return max(matches, key=lambda item: item[2])[1:]
         if time.monotonic() >= deadline:
-            location = f" near grid cell at {cell}" if cell is not None else " on screen"
+            location = " in grid cell A2" if grid_a2 else " on screen"
             raise RuntimeError(f"Expected one of {phrases!r}{location}. Last OCR: {' '.join(text)[:1200]}")
         time.sleep(0.5)
 
@@ -102,7 +116,7 @@ def open_xlsx(app, value):
     ui.hotkey("shift", "tab")
     ui.press("enter")
     wait_text(app, "Save a copy", absent=IMPORT_REVIEW)
-    return wait_text(app, value, absent=IMPORT_REVIEW)
+    return wait_text(app, value, absent=IMPORT_REVIEW, grid_a2=True)
 
 
 def edit_cell(app, cell, value, *, verify_grid=False):
@@ -110,7 +124,7 @@ def edit_cell(app, cell, value, *, verify_grid=False):
     ui.hotkey(MOD, "a")
     ui.write(value, interval=0.07)
     ui.press("enter")
-    wait_text(app, value, cell=cell if verify_grid else None)
+    wait_text(app, value, grid_a2=verify_grid)
 
 
 def a2(path):
