@@ -3655,6 +3655,40 @@ sys.stdout.buffer.write(target.getvalue())
     await replaceCell(page, cellIdFor(table, 0, 1), "Acme Ltd");
     await waitForCellText(page, cellIdFor(table, 0, 2), "Acme Ltd");
   } },
+  { id: "X9b", name: "Typing over a Text or Date formula replaces it; Undo brings the formula back", tier: "A", budgetMs: 60_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "Overwrite", [
+      { name: "Qty", type: "number" }, { name: "Label", type: "text" }, { name: "Due", type: "date" },
+    ]);
+    await addRow(page, ["5"], 1);
+    let table = await projection(page);
+    const label = cellIdFor(table, 0, 1);
+    const due = cellIdFor(table, 0, 2);
+    await replaceCell(page, label, '=IF(A2>=4,"Bulk","Retail")');
+    await waitForCellText(page, label, "Bulk");
+    await replaceCell(page, due, "=DATE(2026,12,1)");
+    // Excel habit: select the cell and just type; Enter commits a plain value over the formula.
+    await page.getByTestId(label).click();
+    await page.keyboard.type("Acme");
+    await page.keyboard.press("Enter");
+    await settle(page);
+    await waitForCellText(page, label, "Acme");
+    table = await projection(page);
+    assert.equal(fieldAt(table, 0, 1)?.stored?.kind, "text", "typing over the Text formula did not store plain text");
+    await page.keyboard.press("Control+z");
+    await waitForCellText(page, label, "Bulk");
+    await replaceCell(page, cellIdFor(table, 0, 0), "2");
+    await waitForCellText(page, label, "Retail");
+    await page.getByTestId(due).click();
+    await page.keyboard.type("2026-12-24");
+    await page.keyboard.press("Enter");
+    await settle(page);
+    table = await projection(page);
+    assert.equal(fieldAt(table, 0, 2)?.stored?.kind, "date", "typing over the Date formula did not store a date");
+    assert.equal(String(fieldAt(table, 0, 2)?.stored?.value), "2026-12-24", "typing over the Date formula stored the wrong date");
+    await page.keyboard.press("Control+z");
+    table = await projection(page);
+    assert.equal(fieldAt(table, 0, 2)?.calculated?.result?.value, "2026-12-01", "Undo did not bring the DATE formula back");
+  } },
 ];
 
 function withTimeout(promise, ms) {
@@ -3668,9 +3702,9 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
-  console.error(`HARNESS: the case list is not 01-53 plus 21a, 22a-22c, 40a, N1-N4, N16, N24, X8–X8d and X9 (got ${cases.length}).`);
+  console.error(`HARNESS: the case list is not 01-53 plus 21a, 22a-22c, 40a, N1-N4, N16, N24, X8–X8d, X9 and X9b (got ${cases.length}).`);
   await browser.close();
   process.exit(1);
 }
