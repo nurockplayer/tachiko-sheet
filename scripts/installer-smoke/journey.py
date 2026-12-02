@@ -27,7 +27,7 @@ MOD = "command" if MAC else "ctrl"
 QUIT = ("alt", "f4") if sys.platform == "win32" else (MOD, "q")
 BEFORE = "Before"
 EDITED = "Canary"
-IMPORT_REVIEW = ("Review import preview", "Check each column's type before importing")
+IMPORT_REVIEW = ("Review import preview", "Check each column's type before importing", "Review column types")
 N24 = ROOT / "tests/fixtures/excel/n24-original.xlsx"
 NS = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 

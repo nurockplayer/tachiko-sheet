@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FidelityFinding, SourceCell, SourceValue } from "../../public/core-kit/runtime/interop-protocol.js";
-import { largeImport, chooseImportType, chosenImportTypes, importConfirmationMessage, importRefusalMessage, sourcePreviewText, suggestColumnType } from "./import-suggestions.js";
+import { largeImport, chooseImportType, chosenImportTypes, importColumnTypes, importConfirmationMessage, importRefusalMessage, sourcePreviewText, suggestColumnType, type ImportColumnType } from "./import-suggestions.js";
 
 const cell = (value: SourceValue): SourceCell => ({ value, formula: null, style: {} as SourceCell["style"] });
 const text = (value: string) => cell({ kind: "text", value });
@@ -119,14 +119,30 @@ describe("import confirmation errors", () => {
 });
 
 describe("import type choices", () => {
+  it("submits Auto only for untouched XLSX Text suggestions", () => {
+    const suggestions: ImportColumnType[][] = [["text", "text", "number", "boolean", "date"], ["text", "text"]];
+    const typed = cell({ kind: "number", value: 1 });
+    const sheets = [
+      { rows: [[typed, typed, typed], [text("mixed"), text("mixed")]] },
+      { rows: [[text("identifier"), { ...typed, formula: "=1" }]] },
+    ];
+    const changed = chooseImportType(null, suggestions, 0, 1, "number");
+    const restored = chooseImportType(changed, suggestions, 0, 1, "text");
+    const choice = chooseImportType(restored, suggestions, 0, 2, "text");
+    expect(chosenImportTypes(choice, suggestions)).toEqual([["text", "text", "text", "boolean", "date"], ["text", "text"]]);
+    expect(importColumnTypes("xlsx", choice, suggestions, sheets)).toEqual([["auto", "text", "text", "boolean", "date"], ["text", "text"]]);
+    expect(importColumnTypes("csv", choice, suggestions, sheets)).toEqual([["text", "text", "text", "boolean", "date"], ["text", "text"]]);
+    expect(importColumnTypes("xlsx", choice, [["text", "number"]], sheets)).toEqual([["auto", "number"]]);
+  });
+
   it("uses the current suggestions until the person chooses, and never an earlier inspection's choice", () => {
-    const first = [["text", "number"]];
+    const first: ImportColumnType[][] = [["text", "number"]];
     expect(chosenImportTypes(null, first)).toBe(first);
     const chosen = chooseImportType(null, first, 0, 1, "text");
     expect(chosenImportTypes(chosen, first)).toEqual([["text", "text"]]);
     expect(first).toEqual([["text", "number"]]);
     // A new inspection (new suggestions) starts from its own suggestions.
-    const second = [["number", "number"]];
+    const second: ImportColumnType[][] = [["number", "number"]];
     expect(chosenImportTypes(chosen, second)).toBe(second);
     expect(chosenImportTypes(chooseImportType(chosen, second, 0, 0, "date"), second)).toEqual([["date", "number"]]);
   });

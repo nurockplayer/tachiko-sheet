@@ -1,4 +1,4 @@
-import type { FidelityFinding, SourceCell, SourceValue } from "../../public/core-kit/runtime/interop-protocol.js";
+import type { FidelityFinding, SourceCell, SourceValue, SourceWorkbook, SpreadsheetFormat } from "../../public/core-kit/runtime/interop-protocol.js";
 import { isCapacityFailure, type FailureProjection } from "../../public/core-kit/runtime/protocol.js";
 import { importCapacityMessage } from "./capacity-message.js";
 
@@ -119,24 +119,49 @@ export function importConfirmationMessage(message: string, ledger: readonly Fide
  * uses the current suggestions.
  */
 export interface ImportTypeChoice {
-  readonly basis: readonly (readonly string[])[];
-  readonly types: string[][];
+  readonly basis: ImportColumnType[][];
+  readonly types: ImportColumnType[][];
+  readonly explicit: ReadonlySet<string>;
 }
 
-export function chosenImportTypes(choice: ImportTypeChoice | null, suggestions: string[][]): string[][] {
+export function chosenImportTypes(choice: ImportTypeChoice | null, suggestions: ImportColumnType[][]): ImportColumnType[][] {
   return choice !== null && choice.basis === suggestions ? choice.types : suggestions;
+}
+
+export function importColumnTypes(
+  format: SpreadsheetFormat,
+  choice: ImportTypeChoice | null,
+  suggestions: ImportColumnType[][],
+  sheets: readonly { rows: SourceWorkbook["sheets"][number]["rows"] }[],
+): (ImportColumnType | "auto")[][] {
+  const types = chosenImportTypes(choice, suggestions);
+  if (format === "csv") return types;
+  const explicit = choice?.basis === suggestions ? choice.explicit : undefined;
+  return types.map((row, sheet) => row.map((type, column) => {
+    if (type !== "text" || explicit?.has(`${sheet}:${column}`)) return type;
+    // Work #1197 only considers Auto when Text would coerce a source scalar.
+    const canPreserveType = sheets[sheet]!.rows.some((sourceRow) => {
+      const cell = sourceRow[column];
+      const kind = cell?.value.kind;
+      return cell?.formula === null && (kind === "number" || kind === "date" || kind === "boolean");
+    });
+    return canPreserveType ? "auto" : type;
+  }));
 }
 
 export function chooseImportType(
   choice: ImportTypeChoice | null,
-  suggestions: string[][],
+  suggestions: ImportColumnType[][],
   sheet: number,
   column: number,
-  type: string,
+  type: ImportColumnType,
 ): ImportTypeChoice {
   const current = chosenImportTypes(choice, suggestions);
+  const explicit = new Set(choice?.basis === suggestions ? choice.explicit : undefined);
+  explicit.add(`${sheet}:${column}`);
   return {
     basis: suggestions,
     types: current.map((types, index) => index !== sheet ? types : types.map((value, index2) => index2 === column ? type : value)),
+    explicit,
   };
 }

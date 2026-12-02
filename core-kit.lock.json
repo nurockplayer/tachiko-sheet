@@ -3,16 +3,16 @@
   "qualificationStatus": "qualified producer pin; product acceptance separate",
   "defaultKit": "public/core-kit",
   "sourceRepository": "nurockplayer/tachiko-work",
-  "sourceCommit": "7fcb50cbe6e724401e3ff07c083a8cb0c84e1c11",
+  "sourceCommit": "4188afd09c09ea398e733c848cee89077d2b1515",
   "artifactManifest": "public/core-kit/artifact-manifest.json",
-  "artifactManifestSha256": "cf9fb418acaed44de54b27051b5f960d51a7c2385fc6efa3e2951e6a42a77f5a",
+  "artifactManifestSha256": "9ff034ba7cdabf7bc15537a120deb2f777ab43d13a1452d6b3e050036b00bd65",
   "entry": "experimental-client.js",
   "playwrightVersion": "1.62.1",
-  "qualificationHandback": "https://github.com/nurockplayer/tachiko-sheet/commit/caf7d4ceec9b0badc2ac7d0c4ef5ffe40689f2a4",
+  "qualificationHandback": "https://github.com/nurockplayer/tachiko-sheet/commit/b1188c22ad38a9709373b57b342cf01b9a4fd9ac",
   "qualificationArtifactReview": {
-    "sourceCommit": "7fcb50cbe6e724401e3ff07c083a8cb0c84e1c11",
-    "artifactManifestSha256": "cf9fb418acaed44de54b27051b5f960d51a7c2385fc6efa3e2951e6a42a77f5a",
-    "url": "https://github.com/nurockplayer/tachiko-sheet/commit/caf7d4ceec9b0badc2ac7d0c4ef5ffe40689f2a4"
+    "sourceCommit": "4188afd09c09ea398e733c848cee89077d2b1515",
+    "artifactManifestSha256": "9ff034ba7cdabf7bc15537a120deb2f777ab43d13a1452d6b3e050036b00bd65",
+    "url": "https://github.com/nurockplayer/tachiko-sheet/commit/b1188c22ad38a9709373b57b342cf01b9a4fd9ac"
   },
-  "notes": "Re-pin to Work 7fcb50cb (Work #1195, including #1193 and #1192). Two clean detached exports matched byte for byte. Product acceptance and independent PR review remain separate."
+  "notes": "Re-pin to Work 4188afd0 (Work #1197). Two clean detached exports matched byte for byte. Product acceptance and independent PR review remain separate."
 }

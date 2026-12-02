@@ -69,8 +69,9 @@ export type SourceWorkbook = {
     }>;
     ledger: FidelityFinding[];
 };
+/** For an untouched XLSX Text suggestion, `auto` asks Work to preserve source types when safe. */
 export type ImportSelection = {
-    column_types: ImportFieldType[][];
+    column_types: (ImportFieldType | "auto")[][];
     extra_columns: Array<Array<{
         name: string;
         field_type: ImportFieldType;
