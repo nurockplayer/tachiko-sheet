@@ -112,6 +112,15 @@ describe("multiple filters", () => {
     expect(rowViewOrder([dated, beta], [...columns, dateColumn], { filters: [{ field: "due", kind: "date", op: ">=", value: "2026-04-01" }] }).map(row => row.id)).toEqual(["alpha"]);
     expect(rowViewOrder([dated, beta], [...columns, dateColumn], { filters: [{ field: "due", kind: "date", op: "<>", value: "2026-04-10" }] })).toEqual([]);
   });
+  it("compares a Date formula using its tagged date value", () => {
+    const formula: TableRow = { ...beta, fields: [...beta.fields, {
+      ...field("beta", "due", null), formula: { source: "DATE(2026,12,1)" },
+      calculated: { status: "value", value: 46357, result: { kind: "date", value: "2026-12-01" } },
+    }] };
+    expect(rowViewOrder([dated, formula], [...columns, dateColumn], {
+      filters: [{ field: "due", kind: "date", op: ">=", value: "2026-12-01" }],
+    }).map(row => row.id)).toEqual(["beta"]);
+  });
   it("sorts distinct displayed choices with blank first and reports truncation", () => {
     expect(rowViewValueChoices([beta, blankName, alpha, alpha], columns[0]!, 2)).toEqual({ values: ["", "Alpha"], truncated: true });
   });

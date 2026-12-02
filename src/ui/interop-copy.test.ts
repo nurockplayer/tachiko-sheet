@@ -157,9 +157,9 @@ describe("native table download disclosures", () => {
 
   it("names the sheet a table downloads as, and keeps an unreadable message verbatim", () => {
     expect(findingMessage('Worksheet name "Invoices" mapped to "Invoices".', "native_tables_worksheet_name")).toBe("The table downloads as the sheet “Invoices”.");
-    // Work #621 / #622: exact producer wording only; anything else stays verbatim.
-    const summary = "This row totals the column above it (SUM, AVERAGE or COUNT), so it is not imported as a data row. Tachiko shows column totals; export does not write this row. Choose keep_summary_rows to import it as data.";
-    expect(findingMessage(summary, "summary_row_excluded")).toMatch(/^This row totals the column above it .*“Keep the Total row as data”\.$/);
+    // Work #1135: exact producer wording only; anything else stays verbatim.
+    const summary = "This row becomes a live footer. Choose keep_summary_rows to import it as data instead.";
+    expect(findingMessage(summary, "summary_row_excluded")).toMatch(/^This row totals the column above it and becomes a live table footer\..*“Keep the Total row as data”\.$/);
     expect(findingMessage(`${summary} More.`, "summary_row_excluded")).toBe(`${summary} More.`);
     expect(findingMessage('XLSX number format "[$NT$-404]#,##0" mapped to TWD currency', "number_format_currency_mapped")).toBe("The Excel format [$NT$-404]#,##0 shows as TWD currency.");
     const kept = "Kept Excel's last calculated value of =SUM(D4:D8); it will not recalculate in Tachiko, and export writes the value. Tachiko calculates numeric arithmetic, comparisons, binary MIN/MAX, IF, AND, OR, NOT, ROUND, ISBLANK and SUM, AVERAGE or COUNT over one whole column.";

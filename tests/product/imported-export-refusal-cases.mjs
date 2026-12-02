@@ -136,7 +136,7 @@ export async function runImportedExportRefusalCases(page, { close, prepare, down
   assert.equal(await alert.textContent(), "This table changed in ways the original workbook layout can't represent, so it can't be downloaded in that layout. Your work is unchanged.");
   const evidence = await page.evaluate(start => ({
     requests: window.__exportEvidence.requests.slice(start).filter(item => /export/.test(item.operation?.type)),
-    failure: window.__exportEvidence.replies.filter(item => item.status === "error").at(-1)?.error,
+    failure: window.__exportEvidence.lastError,
   }), requestCount);
   assert.equal(evidence.failure.code, "imported_spreadsheet_export_refused");
   assert.deepEqual(evidence.requests.map(item => item.operation.type), ["export"], "one metadata export; no silent native fallback");

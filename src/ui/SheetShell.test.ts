@@ -518,6 +518,44 @@ describe("headerless worksheets use the existing grid", () => {
     expect(document.activeElement).toBe(nextCell());
   });
 
+  it.each(["", "'hello"])("commits apostrophe-prefixed cell input as literal text when replacing %j", async titleValue => {
+    const ui = await mount(makeView({ titleValue }));
+    await ui.focus("A2");
+    await ui.type("'=SUM(1,2)");
+    await ui.key("Enter");
+    expect(ui.onCommit).toHaveBeenCalledWith(expect.anything(), { entity: entityA, field: "c-title" }, { kind: "text", value: "=SUM(1,2)" });
+  });
+
+  it("keeps a stored leading apostrophe when editing the rest of the text", async () => {
+    const ui = await mount(makeView({ titleValue: "'hello" }));
+    await ui.focus("A2");
+    await ui.key("F2");
+    const input = ui.container.querySelector<HTMLTextAreaElement>('[data-testid="cell-editor"]')!;
+    expect(input.value).toBe("'hello");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "'hello!");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await ui.key("Enter");
+    expect(ui.onCommit).toHaveBeenCalledWith(expect.anything(), { entity: entityA, field: "c-title" }, { kind: "text", value: "'hello!" });
+  });
+
+  it("keeps a stored leading apostrophe after inserting and deleting text before it", async () => {
+    const ui = await mount(makeView({ titleValue: "'hello" }));
+    await ui.focus("A2");
+    await ui.key("F2");
+    const input = ui.container.querySelector<HTMLTextAreaElement>('[data-testid="cell-editor"]')!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    for (const value of ["x'hello", "'hello", "'hello!"]) {
+      await act(async () => {
+        setValue.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    await ui.key("Enter");
+    expect(ui.onCommit).toHaveBeenCalledWith(expect.anything(), { entity: entityA, field: "c-title" }, { kind: "text", value: "'hello!" });
+  });
+
   it.each(["F2", "double-click"])("keeps imported headerless formulas intact on %s", async gesture => {
     const ui = await mount(makeView());
     await ui.focus("C2");
@@ -3069,11 +3107,10 @@ describe("formula completion boundaries", () => {
     expect(ui).toEqual({ open: true, index: -1, navigated: false });
     expect(formulaTabKeepsField(true, ui)).toBe(true);
   });
-  it("only offers formulas where commit accepts them", () => {
-    expect(cellEditorFormulaSource({ entity: "row", kind: "number", value: "=SU" })).toBe("SU");
-    expect(cellEditorFormulaSource({ entity: "row", kind: "auto", value: "=SU" })).toBe("SU");
-    expect(cellEditorFormulaSource({ entity: "row", kind: "text", value: "=SU" })).toBeNull();
-    expect(cellEditorFormulaSource({ entity: DRAFT_ROW, kind: "number", value: "=SU" })).toBeNull();
+  it("recognizes formula input in existing rows", () => {
+    expect(cellEditorFormulaSource({ entity: "row", value: "=SU" })).toBe("SU");
+    expect(cellEditorFormulaSource({ entity: "row", value: "2026-12-01" })).toBeNull();
+    expect(cellEditorFormulaSource({ entity: DRAFT_ROW, value: "=SU" })).toBeNull();
   });
 });
 

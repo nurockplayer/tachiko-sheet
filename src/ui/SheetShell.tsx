@@ -164,6 +164,7 @@ interface EditorState {
   kind: EditableKind;
   value: string;
   original: string;
+  readonly startedWithReplacement?: boolean;
   /** A reopened editor is a new editing session even when it holds the same text. */
   instance: number;
 }
@@ -193,8 +194,8 @@ interface CellEditorProps {
   onSelect(event: React.SyntheticEvent<HTMLInputElement | HTMLTextAreaElement>): void;
 }
 
-export function cellEditorFormulaSource(editor: { entity: string; kind: string; value: string }): string | null {
-  return editor.entity !== DRAFT_ROW && (editor.kind === "number" || editor.kind === "auto") ? inCellFormulaSource(editor.value) : null;
+export function cellEditorFormulaSource(editor: Pick<EditorState, "entity" | "value">): string | null {
+  return editor.entity === DRAFT_ROW ? null : inCellFormulaSource(editor.value);
 }
 
 export function formulaOptionsUi(ui: CellOptionsUi & { key: string } | null, key: string, cellKey: string): CellOptionsUi {
@@ -3504,8 +3505,11 @@ export function SheetShell(props: SheetShellProps) {
       setLocalError("Add or discard the new row first.");
       return;
     }
-    // Work owns the formula text; in-cell editing can never rewrite it.
-    if (formulaCellAt({ entity, field: fieldId })) {
+    const position = { entity, field: fieldId };
+    const slot = currentEditorSlot(position, seed !== undefined);
+    // Typing can replace a Text or Date formula. Opening its definition for
+    // editing still uses the formula bar.
+    if (formulaCellAt(position) && (seed === undefined || (slot?.kind !== "text" && slot?.kind !== "date"))) {
       announceClipboard(FORMULA_BAR_GUIDANCE, false, true);
       return;
     }
@@ -3519,8 +3523,7 @@ export function SheetShell(props: SheetShellProps) {
       });
       return;
     }
-    const slot = currentEditorSlot({ entity, field: fieldId });
-    if (!slot || storedCellEditorLocked({ entity, field: fieldId })) return;
+    if (!slot || storedCellEditorLocked(position)) return;
     if (editor && editor.entity !== DRAFT_ROW && editor.value !== editor.original && (editor.entity !== entity || editor.field !== slot.target.field)) {
       setLocalError("Apply or cancel the value you are editing before you edit another cell.");
       focusCell(editor.entity, editor.field);
@@ -3539,6 +3542,7 @@ export function SheetShell(props: SheetShellProps) {
       kind: slot.kind,
       value: seed === undefined ? original : seed,
       original,
+      startedWithReplacement: seed !== undefined,
       instance: ++editorInstanceRef.current,
     });
   }
@@ -4205,7 +4209,7 @@ export function SheetShell(props: SheetShellProps) {
       setEditor(null);
       return true;
     }
-    const slot = currentEditorSlot(editor);
+    const slot = currentEditorSlot(editor, true);
     if (!slot) {
       setEditor(null);
       return false;
@@ -4218,6 +4222,10 @@ export function SheetShell(props: SheetShellProps) {
       return true;
     }
     const formulaSource = cellEditorFormulaSource(editor);
+    const openedWithStoredApostrophe = !editor.startedWithReplacement && editor.original.startsWith("'");
+    const literalText = editor.value.startsWith("'")
+      ? scalarEditOf("text", openedWithStoredApostrophe ? editor.value : editor.value.slice(1))
+      : null;
     const references = formulaSource === null ? null : a1References(formulaSource);
     const blankWorksheetFormula = worksheet && slot.blank && editor.value.trimStart().startsWith("=");
     // Work can allocate an Auto formula atomically. A1 translation still
@@ -4233,9 +4241,9 @@ export function SheetShell(props: SheetShellProps) {
       worksheet && (formulaSource === null || blankWorksheetFormula) && (!storedRow || !storedColumn || slot.blank || editor.kind === "auto")
     ))) {
       if (formulaDraftActive) { setLocalError("Apply or cancel the formula you are editing before changing this cell."); return false; }
-      const input = editor.kind === "auto" ? formulaSource === null ? editor.value : `=${formulaSource}` : editor.kind === "boolean"
+      const input = literalText ?? (editor.kind === "auto" ? formulaSource === null ? editor.value : `=${formulaSource}` : editor.kind === "boolean"
         ? parseBooleanDraft(editor.value) === null ? null : { kind: "boolean" as const, value: parseBooleanDraft(editor.value)! }
-        : scalarEditOf(editor.kind, editor.value);
+        : scalarEditOf(editor.kind, editor.value));
       if (input === null) { setLocalError("Enter true or false for this boolean cell. The draft was kept."); return false; }
       setCommitPending(true);
       try {
@@ -4368,7 +4376,9 @@ export function SheetShell(props: SheetShellProps) {
       return true;
     }
     let edit: Parameters<SheetShellProps["onCommit"]>[2];
-    if (editor.kind === "boolean") {
+    if (literalText) {
+      edit = literalText;
+    } else if (editor.kind === "boolean") {
       const parsed = parseBooleanDraft(editor.value);
       if (parsed === null) {
         setLocalError("Enter true or false for this boolean cell. The draft was kept.");
@@ -4864,10 +4874,6 @@ export function SheetShell(props: SheetShellProps) {
       !event.altKey
     ) {
       event.preventDefault();
-      if (formulaCell) {
-        announceClipboard(FORMULA_BAR_GUIDANCE, false, true);
-        return;
-      }
       if (draft) beginDraftEdit(columns.find(column => column.id === position.field)!, event.key);
       else beginEdit(entity, position.field, event.key);
     }
@@ -5648,7 +5654,7 @@ export function SheetShell(props: SheetShellProps) {
     });
   }
 
-  function currentEditorSlot(state: GridPosition): CellEditSlot | null {
+  function currentEditorSlot(state: GridPosition, overwriteFormula = false): CellEditSlot | null {
     if (!table) return null;
     const unallocated = tableSpaceAddress(state);
     if (unallocated) {
@@ -5661,6 +5667,11 @@ export function SheetShell(props: SheetShellProps) {
     if (worksheet && (row.id.startsWith("worksheet-row:") || column.id.startsWith("worksheet-column:"))) {
       return { target: { entity: state.entity, field: state.field }, kind: column.field_type as EditableKind,
         original: "", blank: true, formula: false, required: column.required };
+    }
+    if (overwriteFormula && (column.field_type === "text" || column.field_type === "date")) {
+      const field = fieldForColumn(row, column.id);
+      if (field?.formula) return { target: field.target, kind: column.field_type, original: `=${field.formula.source}`,
+        blank: false, formula: true, required: column.required };
     }
     return cellEditSlot(row, column);
   }
@@ -6922,7 +6933,8 @@ export function SheetShell(props: SheetShellProps) {
       setClipboardMessage(null);
       if (draft) changeRowDraft(column.id, value);
       setLocalError(null);
-      const next = editorRef.current ? { ...editorRef.current, value } : null;
+      const live = editorRef.current;
+      const next = live ? { ...live, value } : null;
       editorRef.current = next;
       setEditor(next);
       if (allCellOptions.length > 0 || value.startsWith("=")) setCellOptionsUi({ key, open: true, index: -1 });
@@ -7069,10 +7081,11 @@ export function SheetShell(props: SheetShellProps) {
     // A formula field instance is read-only in the grid; the bar edits it.
     const formulaCell = field?.formula != null;
     const editable = !storedCellEditorLocked(position) && (draft ? !cellDraftActive && currentness === "current"
-      : !formulaCell && (unallocated !== null || Boolean(row && (
+      : formulaCell ? column.field_type === "text" || column.field_type === "date"
+      : unallocated !== null || Boolean(row && (
         (worksheet && (row.id.startsWith("worksheet-row:") || column.id.startsWith("worksheet-column:"))) ||
         (field ? field.editable_scalar : blankCellEditable(row, column))
-      ))));
+      )));
     const classes = ["ts-cell", `ts-cell--${display.tone}`];
     if (frozenColumnClass(column.id)) classes.push("ts-frozen-first-column");
     if (display.calculationFailed) classes.push("ts-cell--calc-failed");

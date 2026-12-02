@@ -101,7 +101,7 @@ formulas('06-travel-expenses', 'Expenses', ['Receipt', 'Date', 'Expense', 'Claim
 wb, ws, dst = book('10-department-budget', 'Budget', ['Cost centre', 'Budget', 'Spent', 'Used', 'Review'], [
     ['Facilities', 200000, 143294, .71647, date(2026, 6, 30)],
     ['IT', 540000, 485912, .899837, date(2026, 7, 31)],
-    ['Training', 80000, -1550, -.019375, date(2026, 8, 31)],
+    ['Training', 80000, -1550, -.019375, None],
 ], 'Department budget with accounting, percent, custom date, widths, and a styled heading.')
 for c in ws[1]:
     c.font = Font(bold=True, color='FFFFFF')
@@ -183,6 +183,7 @@ for number, feature in [(15, 'validation'), (16, 'conditional-format'), (17, 'ta
         ws.freeze_panes = 'B2'
         ws.auto_filter.ref = 'A1:D4'
     elif feature == 'hidden':
+        ws['B4'] = None
         ws.row_dimensions[3].hidden = True
         ws.column_dimensions['D'].hidden = True
     elif feature == 'notes-links':
@@ -224,7 +225,7 @@ with xlsxwriter.Workbook(record('24-title-and-total.xlsx', 'Department title abo
     ws.write('A1', 'November travel approvals')
     ws.write_row('A3', ['Trip', 'Amount', 'Approver'])
     ws.write_row('A4', ['Kyoto meeting', 35000, 'L. Chen'])
-    ws.write_row('A5', ['Sendai visit', 27000, 'R. Sato'])
+    ws.write_row('A5', ['Sendai visit', 27000])
     ws.write('A6', 'Total')
     ws.write_formula('B6', '=SUM(B4:B5)', None, 62000)
 

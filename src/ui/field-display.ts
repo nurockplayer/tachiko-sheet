@@ -70,7 +70,13 @@ export function cellDisplay(row: TableRow, column: TableColumn, field?: FieldPro
 /** Copy authoritative values, independently of display markers, tooltips or warnings. */
 export function fieldClipboardText(field: FieldProjection | null | undefined): string {
   if (!field || field.blank === true) return "";
-  if (field.calculated) return field.calculated.status === "value" ? String(field.calculated.value) : "";
+  const calculated = field.calculated;
+  if (calculated) {
+    if (calculated.status !== "value") return "";
+    const result = calculated.result;
+    if (result?.kind === "text" || result?.kind === "date") return result.value;
+    return String(calculated.value);
+  }
   return seedTextOf(field);
 }
 
@@ -78,6 +84,7 @@ function baseDisplay(field: FieldProjection, format?: NumberFormat): FieldDispla
   const calculated = field.calculated;
   if (calculated) {
     if (calculated.status === "value") {
+      if (calculated.result) return storedDisplay(field, format, calculated.result);
       return {
         text: formatNumberFor(calculated.value, format),
         tone: field.formula ? "computed" : "plain",
@@ -103,8 +110,7 @@ function baseDisplay(field: FieldProjection, format?: NumberFormat): FieldDispla
   return storedDisplay(field, format);
 }
 
-function storedDisplay(field: FieldProjection, format?: NumberFormat): FieldDisplay {
-  const stored = field.stored;
+function storedDisplay(field: FieldProjection, format: NumberFormat | undefined, stored = field.stored): FieldDisplay {
   if (!stored) {
     return field.formula
       ? { text: EMPTY_TEXT, tone: "muted", title: "Calculated value without a current result" }

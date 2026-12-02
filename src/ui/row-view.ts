@@ -254,11 +254,13 @@ function matchesFilter(row: TableRow, column: TableColumn, filter: RowViewFilter
   if (filter.kind === "values") return filter.values.includes(display);
   const field = fieldForColumn(row, column.id);
   if (isBlank(row, column, field === null)) return false;
-  const value = field?.calculated ? (field.calculated.status === "value" ? field.calculated.value : null)
-    : field?.stored?.kind === filter.kind ? field.stored.value : null;
-  if (filter.kind === "number" && (typeof value !== "number" || !Number.isFinite(value))) return false;
-  if (filter.kind === "date" && typeof value !== "string") return false;
-  if (value === null) return false;
+  const calculated = field?.calculated;
+  const result = calculated
+    ? calculated.status === "value" ? calculated.result ?? { kind: "number" as const, value: calculated.value } : null
+    : field?.stored;
+  if (result?.kind !== filter.kind) return false;
+  const value = result.value;
+  if (result.kind === "number" && !Number.isFinite(value)) return false;
   switch (filter.op) {
     case "=": return value === filter.value;
     case "<>": return value !== filter.value;

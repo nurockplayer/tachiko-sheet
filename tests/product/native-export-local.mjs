@@ -136,13 +136,15 @@ try {
   await observeCapacity(context);
   await installPublishedTablePatcher(context);
   await context.addInitScript(() => {
-    window.__exportEvidence = { requests: [], replies: [], table: null };
+    window.__exportEvidence = { requests: [], publications: 0, lastError: null, table: null };
     const Original = window.Worker;
     window.Worker = class extends Original {
       constructor(...args) {
         super(...args);
         this.addEventListener("message", event => {
-          window.__exportEvidence.replies.push(structuredClone(event.data));
+          // Keep only the reply evidence used by assertions. Cloning and
+          // retaining every table window duplicates the full capacity fixture.
+          if (event.data.status === "error") window.__exportEvidence.lastError = structuredClone(event.data.error);
           // The opening reply can supply the first rows. Later windows may overlap in flight.
           if (event.data.response?.type === "table") window.__exportEvidence.table = window.__trackObservedTable(window.__exportEvidence, structuredClone(event.data.response.payload));
           const response = event.data.response;
@@ -161,6 +163,7 @@ try {
             }
           }
           if (event.data.response?.type === "published") {
+            window.__exportEvidence.publications++;
             const table = window.__trackPublished(window.__exportEvidence, event.data.response.payload);
             if (table) window.__exportEvidence.table = table;
           }
@@ -257,8 +260,9 @@ try {
   // A normal Text cell may contain formula-leading text, which CSV refuses.
   await page.getByRole("tab",{name:"Table",exact:true}).click();
   const cell=page.locator('table[aria-label="Table"] tbody tr.ts-row').first().locator("td").first();
-  await cell.dblclick(); await page.getByTestId("cell-editor").fill("=SUM(1,2)");
+  await cell.dblclick(); await page.getByTestId("cell-editor").fill("'=SUM(1,2)");
   await page.getByTestId("cell-editor").press("Enter"); await ready(page);
+  await cell.getByText("=SUM(1,2)", { exact: true }).waitFor();
   const tableRows = page.getByRole("grid", { name: "Table", exact: true }).locator('tr:not(:has([data-unallocated-entity^="table-space-row:"]))');
   const before=await tableRows.allTextContents();
   const saveBefore=await page.getByTestId("save-status").textContent();
