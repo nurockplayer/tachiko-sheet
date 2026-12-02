@@ -164,7 +164,7 @@ interface EditorState {
   kind: EditableKind;
   value: string;
   original: string;
-  preserveLeadingApostrophe?: boolean;
+  readonly startedWithReplacement?: boolean;
   /** A reopened editor is a new editing session even when it holds the same text. */
   instance: number;
 }
@@ -3542,7 +3542,7 @@ export function SheetShell(props: SheetShellProps) {
       kind: slot.kind,
       value: seed === undefined ? original : seed,
       original,
-      preserveLeadingApostrophe: seed === undefined && original.startsWith("'"),
+      startedWithReplacement: seed !== undefined,
       instance: ++editorInstanceRef.current,
     });
   }
@@ -4222,8 +4222,9 @@ export function SheetShell(props: SheetShellProps) {
       return true;
     }
     const formulaSource = cellEditorFormulaSource(editor);
+    const openedWithStoredApostrophe = !editor.startedWithReplacement && editor.original.startsWith("'");
     const literalText = editor.value.startsWith("'")
-      ? scalarEditOf("text", editor.preserveLeadingApostrophe ? editor.value : editor.value.slice(1))
+      ? scalarEditOf("text", openedWithStoredApostrophe ? editor.value : editor.value.slice(1))
       : null;
     const references = formulaSource === null ? null : a1References(formulaSource);
     const blankWorksheetFormula = worksheet && slot.blank && editor.value.trimStart().startsWith("=");
@@ -6933,7 +6934,7 @@ export function SheetShell(props: SheetShellProps) {
       if (draft) changeRowDraft(column.id, value);
       setLocalError(null);
       const live = editorRef.current;
-      const next = live ? { ...live, value, preserveLeadingApostrophe: live.preserveLeadingApostrophe && value.startsWith("'") } : null;
+      const next = live ? { ...live, value } : null;
       editorRef.current = next;
       setEditor(next);
       if (allCellOptions.length > 0 || value.startsWith("=")) setCellOptionsUi({ key, open: true, index: -1 });

@@ -518,8 +518,8 @@ describe("headerless worksheets use the existing grid", () => {
     expect(document.activeElement).toBe(nextCell());
   });
 
-  it("commits apostrophe-prefixed cell input as literal text", async () => {
-    const ui = await mount(makeView({ titleValue: "'hello" }));
+  it.each(["", "'hello"])("commits apostrophe-prefixed cell input as literal text when replacing %j", async titleValue => {
+    const ui = await mount(makeView({ titleValue }));
     await ui.focus("A2");
     await ui.type("'=SUM(1,2)");
     await ui.key("Enter");
@@ -536,6 +536,22 @@ describe("headerless worksheets use the existing grid", () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "'hello!");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    await ui.key("Enter");
+    expect(ui.onCommit).toHaveBeenCalledWith(expect.anything(), { entity: entityA, field: "c-title" }, { kind: "text", value: "'hello!" });
+  });
+
+  it("keeps a stored leading apostrophe after inserting and deleting text before it", async () => {
+    const ui = await mount(makeView({ titleValue: "'hello" }));
+    await ui.focus("A2");
+    await ui.key("F2");
+    const input = ui.container.querySelector<HTMLTextAreaElement>('[data-testid="cell-editor"]')!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    for (const value of ["x'hello", "'hello", "'hello!"]) {
+      await act(async () => {
+        setValue.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
     await ui.key("Enter");
     expect(ui.onCommit).toHaveBeenCalledWith(expect.anything(), { entity: entityA, field: "c-title" }, { kind: "text", value: "'hello!" });
   });
