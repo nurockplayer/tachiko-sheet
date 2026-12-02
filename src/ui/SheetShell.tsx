@@ -115,7 +115,7 @@ import { suggestedCopyName } from "./copy-name.js";
 import { workFileOpenRefusal } from "./work-file-copy.js";
 import { closeSaveUnavailableReason, copyFailureReason, savedCloseIsConfirmed } from "./save-close.js";
 import { dropAppliedNotesDraft, isNotesDraftBound, keepNotesDraft as keptNotesDraft, markNotesConflicts, upsertNotesDraft, type NotesDraft } from "./notes-drafts.js";
-import { chooseImportType, chosenImportTypes, importConfirmationMessage, importRefusalMessage, largeImport, sourcePreviewText, suggestColumnType, type ImportTypeChoice } from "./import-suggestions.js";
+import { chooseImportType, chosenImportTypes, importColumnTypes, importConfirmationMessage, importRefusalMessage, largeImport, sourcePreviewText, suggestColumnType, type ImportColumnType, type ImportTypeChoice } from "./import-suggestions.js";
 import { GRID_WINDOW_THRESHOLD, gridPinnedRows, gridWindowAround, gridWindowRange, gridWindowScrollHeight, gridWindowSegments, measuredRowPitch, scrollTopToReveal, type GridWindowRange } from "./grid-window.js";
 import { autoFitWidth, clampColumnWidth, columnWidthToPx, columnWidthToUnits, COLUMN_WIDTH_MAX, COLUMN_WIDTH_MIN, rowViewBlockRows, rowViewDisplaySignature, rowViewChoicesAllChecked, rowViewConditionError, rowViewFilterKeyAction, rowViewKeepingRows, rowViewOrder, rowViewPasteRefusal, rowViewRecordForOccurrence, rowViewSettingsForColumns, rowViewSettingsForFilter, rowViewWithWidth, rowViewValueChoices, type RowViewComparison, type RowViewFilter, type RowViewRecord, type RowViewSettings } from "./row-view.js";
 import { ResultsPane, SalesTip } from "./ResultsPane.js";
@@ -1007,8 +1007,8 @@ export function SheetShell(props: SheetShellProps) {
   const [importChoice, setImportChoice] = useState<ImportTypeChoice | null>(null);
   // Re-reading the same workbook (the Total-row choice) keeps the column types
   // the person already chose; a different file starts from its suggestions.
-  const carriedImportTypesRef = useRef<{ file: File | null; types: string[][] } | null>(null);
-  const importSuggestions = useMemo<string[][]>(
+  const carriedImportTypesRef = useRef<{ file: File | null; choice: ImportTypeChoice } | null>(null);
+  const importSuggestions = useMemo(
     () => {
       const sheets = interop?.importInspection?.source.sheets ?? [];
       const large = largeImport(sheets);
@@ -1020,9 +1020,9 @@ export function SheetShell(props: SheetShellProps) {
   useEffect(() => {
     const carried = carriedImportTypesRef.current;
     carriedImportTypesRef.current = null;
-    if (!carried || carried.file !== spreadsheetFileRef.current || carried.types.length !== importSuggestions.length ||
-        !carried.types.every((types, sheet) => types.length === importSuggestions[sheet]!.length)) return;
-    setImportChoice({ basis: importSuggestions, types: carried.types });
+    if (!carried || carried.file !== spreadsheetFileRef.current || carried.choice.types.length !== importSuggestions.length ||
+        !carried.choice.types.every((types, sheet) => types.length === importSuggestions[sheet]!.length)) return;
+    setImportChoice({ ...carried.choice, basis: importSuggestions });
   }, [importSuggestions]);
   const [j4Catalog, setJ4Catalog] = useState<KeyedGroupedSumBindingCatalog | null>(null);
   const [j4Binding, setJ4Binding] = useState<KeyedGroupedSumBindingChoice | null>(null);
@@ -5180,7 +5180,7 @@ export function SheetShell(props: SheetShellProps) {
     importPendingFocusRef.current?.focus();
     setImportPending(true);
     const selection: ImportSelection = {
-      column_types: importTypes as ImportSelection["column_types"],
+      column_types: importColumnTypes(inspection.format, importChoice, importSuggestions),
       extra_columns: inspection.source.sheets.map(() => []),
     };
     try {
@@ -8317,7 +8317,7 @@ export function SheetShell(props: SheetShellProps) {
                 {summaryChoice ? <div className="ts-dialog-field ts-import-summary-choice"><label>
                   <input type="checkbox" checked={keepSummaryRows} disabled={importPending || controlsLocked}
                     onChange={(event) => {
-                      carriedImportTypesRef.current = importChoice ? { file: spreadsheetFileRef.current, types: importTypes } : null;
+                      carriedImportTypesRef.current = importChoice?.basis === importSuggestions ? { file: spreadsheetFileRef.current, choice: importChoice } : null;
                       void inspectSpreadsheet(spreadsheetFileRef.current, { keepSummaryRows: event.currentTarget.checked });
                     }} />
                   {" "}Keep the Total row as data
@@ -8325,7 +8325,7 @@ export function SheetShell(props: SheetShellProps) {
                 {attention.length ? <ul className="ts-ledger" aria-label="Import preview changes and warnings">{attention.map((finding, index) => <li key={`${finding.code}-${index}`}>{finding.location}: {findingMessage(finding.message, finding.code, finding.location)}</li>)}</ul> : <p className="ts-hint ts-dialog-success">Nothing in this file needs your attention before import.</p>}
               </>;
             })()}
-            <div className="ts-import-columns">{interop.importInspection.source.sheets.map((sheet, sheetIndex) => <section key={sheet.name}><h3 className="ts-h2">{sheet.name}</h3>{sheet.rows.length ? <div className="ts-import-preview-scroll"><table className="ts-import-preview" aria-label={`First rows of ${sheet.name}`}><thead><tr>{sheet.columns.map((column, columnIndex) => <th key={columnIndex} scope="col">{column.name}</th>)}</tr></thead><tbody>{sheet.rows.slice(0, 5).map((row, rowIndex) => <tr key={rowIndex}>{sheet.columns.map((_, columnIndex) => <td key={columnIndex}>{sourcePreviewText(row[columnIndex]?.value)}</td>)}</tr>)}</tbody></table><p className="ts-hint">{sheet.rows.length > 5 ? `First 5 of ${sheet.rows.length.toLocaleString("en-US")} rows` : `${sheet.rows.length} row${sheet.rows.length === 1 ? "" : "s"}`}</p></div> : null}{sheet.columns.map((column, columnIndex) => <label className="ts-import-column" key={column.name}>{column.name}{importSuggestions[sheetIndex]?.[columnIndex] === "number" ? <span className="ts-import-suggested"> · Number suggested from its values</span> : null}<select value={importTypes[sheetIndex]?.[columnIndex] ?? "text"} disabled={importPending} onChange={(event) => { const nextType = event.currentTarget.value; setImportChoice((current) => chooseImportType(current, importSuggestions, sheetIndex, columnIndex, nextType)); }}><option value="text">Text</option><option value="number">Number</option><option value="boolean">Boolean</option><option value="date">Date</option></select></label>)}</section>)}</div>
+            <div className="ts-import-columns">{interop.importInspection.source.sheets.map((sheet, sheetIndex) => <section key={sheet.name}><h3 className="ts-h2">{sheet.name}</h3>{sheet.rows.length ? <div className="ts-import-preview-scroll"><table className="ts-import-preview" aria-label={`First rows of ${sheet.name}`}><thead><tr>{sheet.columns.map((column, columnIndex) => <th key={columnIndex} scope="col">{column.name}</th>)}</tr></thead><tbody>{sheet.rows.slice(0, 5).map((row, rowIndex) => <tr key={rowIndex}>{sheet.columns.map((_, columnIndex) => <td key={columnIndex}>{sourcePreviewText(row[columnIndex]?.value)}</td>)}</tr>)}</tbody></table><p className="ts-hint">{sheet.rows.length > 5 ? `First 5 of ${sheet.rows.length.toLocaleString("en-US")} rows` : `${sheet.rows.length} row${sheet.rows.length === 1 ? "" : "s"}`}</p></div> : null}{sheet.columns.map((column, columnIndex) => <label className="ts-import-column" key={column.name}>{column.name}{importSuggestions[sheetIndex]?.[columnIndex] === "number" ? <span className="ts-import-suggested"> · Number suggested from its values</span> : null}<select value={importTypes[sheetIndex]?.[columnIndex] ?? "text"} disabled={importPending} onChange={(event) => { const nextType = event.currentTarget.value as ImportColumnType; setImportChoice((current) => chooseImportType(current, importSuggestions, sheetIndex, columnIndex, nextType)); }}><option value="text">Text</option><option value="number">Number</option><option value="boolean">Boolean</option><option value="date">Date</option></select></label>)}</section>)}</div>
             {(() => {
               const notes = interop.importInspection.source.ledger.filter((finding) => !finding.blocking && INFORMATIONAL_FINDINGS.has(finding.category));
               return notes.length ? <details className="ts-import-notes"><summary>Import details ({notes.length})</summary><ul className="ts-ledger" aria-label="Import details">{notes.map((finding, index) => <li key={`${finding.code}-${index}`}>{finding.location}: {findingMessage(finding.message, finding.code, finding.location)}</li>)}</ul></details> : null;

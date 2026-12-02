@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createNativeKitLoader } from "../../src/host/native-runtime.ts";
 import { createSheetRuntime } from "../../src/runtime/session.ts";
 import { detectCsvDelimiter, guessCsvEncoding, toUtf8Bytes, csvSampleLines } from "../../src/ui/csv-text.ts";
-import { importConfirmationMessage, importRefusalMessage, largeImport, suggestColumnType } from "../../src/ui/import-suggestions.ts";
+import { importColumnTypes, importConfirmationMessage, importRefusalMessage, largeImport, suggestColumnType } from "../../src/ui/import-suggestions.ts";
 import { findingMessage } from "../../src/ui/interop-copy.ts";
 import { a1ColumnLetter, a1Geometry, a1RowNumber } from "../../src/ui/a1-geometry.ts";
 import { cellEditSlot } from "../../src/ui/cell-edit-slot.ts";
@@ -94,9 +94,10 @@ function summarizeTable(table) {
     sample: table.rows.slice(0, 2).map(row => row.fields.map(cell => ({ value: cell.stored, display: cell.display }))) };
 }
 
-function selectDefault(source) {
+function selectDefault(source, format) {
   const large = largeImport(source.sheets);
-  return { column_types: source.sheets.map(s => s.columns.map((_, i) => suggestColumnType(s.rows, i, large))),
+  const suggestions = source.sheets.map(s => s.columns.map((_, i) => suggestColumnType(s.rows, i, large)));
+  return { column_types: importColumnTypes(format, null, suggestions),
     extra_columns: source.sheets.map(() => []) };
 }
 
@@ -190,7 +191,7 @@ async function auditBlankDataEdit(runtime, view, savedFile) {
     const bytes = Uint8Array.from(readFileSync(file)).buffer;
     const options = { delimiter: ",", header: true };
     const source = await inspect(runtime, bytes, "xlsx", options, false);
-    const reopened = await runtime.importSpreadsheet(bytes, "xlsx", options, selectDefault(source), true);
+    const reopened = await runtime.importSpreadsheet(bytes, "xlsx", options, selectDefault(source, "xlsx"), true);
     const collection = reopened.view.collections[index].key;
     const reopenedView = reopened.view.table.collection.key === collection
       ? reopened.view : await runtime.selectCollection(reopened.view, collection);
@@ -272,7 +273,7 @@ async function audit(entry) {
     source = await inspect(runtime, bytes, format, options, true);
     row.options = options;
     row.inspection = { ledger: ledger(source.ledger), sheets: summarizeSource(source) };
-    row.selection = selectDefault(source);
+    row.selection = selectDefault(source, format);
 
     stage = "import";
     const opened = await runtime.importSpreadsheet(bytes, format, options, row.selection, format === "xlsx");
@@ -320,7 +321,7 @@ async function audit(entry) {
     row.reopenInspection = { ledger: ledger(source.ledger), sheets: summarizeSource(source) };
 
     stage = "reopen import";
-    const reopened = await runtime.importSpreadsheet(reopenBytes, "xlsx", reopenOptions, selectDefault(source), true);
+    const reopened = await runtime.importSpreadsheet(reopenBytes, "xlsx", reopenOptions, selectDefault(source, "xlsx"), true);
     const observed = cellAt(reopened.view.table, row.edit)?.stored;
     const found = reopened.view.table.rows.some(r => r.fields.some(cell => cell.stored?.value === row.edit.after));
     row.reopened = { opened: true, editedCell: observed, editFound: found, collections: reopened.view.collections.map(c => c.key), first: summarizeTable(reopened.view.table) };
