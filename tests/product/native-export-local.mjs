@@ -136,13 +136,15 @@ try {
   await observeCapacity(context);
   await installPublishedTablePatcher(context);
   await context.addInitScript(() => {
-    window.__exportEvidence = { requests: [], replies: [], table: null };
+    window.__exportEvidence = { requests: [], publications: 0, lastError: null, table: null };
     const Original = window.Worker;
     window.Worker = class extends Original {
       constructor(...args) {
         super(...args);
         this.addEventListener("message", event => {
-          window.__exportEvidence.replies.push(structuredClone(event.data));
+          // Keep only the reply evidence used by assertions. Cloning and
+          // retaining every table window duplicates the full capacity fixture.
+          if (event.data.status === "error") window.__exportEvidence.lastError = structuredClone(event.data.error);
           // The opening reply can supply the first rows. Later windows may overlap in flight.
           if (event.data.response?.type === "table") window.__exportEvidence.table = window.__trackObservedTable(window.__exportEvidence, structuredClone(event.data.response.payload));
           const response = event.data.response;
@@ -161,6 +163,7 @@ try {
             }
           }
           if (event.data.response?.type === "published") {
+            window.__exportEvidence.publications++;
             const table = window.__trackPublished(window.__exportEvidence, event.data.response.payload);
             if (table) window.__exportEvidence.table = table;
           }

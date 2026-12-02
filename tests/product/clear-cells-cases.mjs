@@ -47,7 +47,7 @@ async function fixture(page, derived = false) {
 export async function runClearCellsCases(page, { close, checks }) {
   let formulaKey;
   const ready = () => page.locator('[data-testid="project-ready"][aria-busy="false"]').waitFor();
-  const projection = () => page.evaluate(() => structuredClone(window.__exportEvidence.table));
+  const projection = () => page.evaluate(() => window.__exportEvidence.table);
   const commands = () => page.evaluate(() => window.__exportEvidence.requests.filter(item => ["edit_cells", "edit_scalar"].includes(item.request?.type)).map(item => item.request));
   const editor = () => page.getByTestId("cell-editor");
   const status = text => page.locator('.ts-clipboard-status[role="status"]').filter({ hasText: text });
@@ -204,13 +204,13 @@ export async function runClearCellsCases(page, { close, checks }) {
     await page.locator("#ts-active-table").selectOption(derived.collection.key); await ready();
     return value;
   };
-  const publications = () => page.evaluate(() => window.__exportEvidence.replies.filter(r => r.response?.type === "published").length);
+  const publications = () => page.evaluate(() => window.__exportEvidence.publications);
   for (const mode of ["editor", "range", "paste"]) {
     await source.click(); const before = await projection(), count = (await commands()).length, publishedBefore = await publications();
     if (mode === "editor") { await source.press("F2"); await editor().fill(""); await editor().press("Enter"); }
     else if (mode === "range") await page.keyboard.press("Delete");
     else await paste(source, "");
-    await page.waitForFunction(n => window.__exportEvidence.replies.filter(r => r.response?.type === "published").length === n, publishedBefore + 1); await ready();
+    await page.waitForFunction(n => window.__exportEvidence.publications === n, publishedBefore + 1); await ready();
     assert.equal((await commands()).length, count + 1, "one clear reaches the real Work validator");
     assert.deepEqual((await commands()).at(-1).edits, [{ target: { entity: derived.rows[0].id, field: derived.columns[1].id }, input: { kind: "clear" } }]);
     assert.equal((await source.textContent()).trim(), "", "Work accepted the clear of a formula input");
