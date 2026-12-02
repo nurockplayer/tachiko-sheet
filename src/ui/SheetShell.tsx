@@ -8281,7 +8281,7 @@ export function SheetShell(props: SheetShellProps) {
               tabIndex={interop.importInspection.source.ledger.length || importPending || Boolean(importError) ? 0 : -1}
               data-autofocus={interop.importInspection.source.ledger.length ? "true" : undefined}
             >Review import preview</h2>
-            <p className="ts-subtle">{interop.importInspection.name}: {interop.importInspection.source.sheets.length} sheet(s). Check each column's type before importing. Suggested: Number for plain numbers, Date for YYYY-MM-DD dates, otherwise {interop.importInspection.format === "xlsx" ? "Auto. Auto keeps source types when possible." : "Text."}</p>
+            <p className="ts-subtle">{interop.importInspection.name}: {interop.importInspection.source.sheets.length} sheet(s). {interop.importInspection.format === "xlsx" ? "Review column types. Auto keeps source types when possible." : "Check each column's type before importing. Suggested: Number for plain numbers, Date for YYYY-MM-DD dates, otherwise Text."}</p>
             {(() => {
               const csv = interop?.importInspection?.csv;
               if (!csv) return null;
