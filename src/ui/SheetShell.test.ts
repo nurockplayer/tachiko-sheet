@@ -197,6 +197,41 @@ function render(props: Partial<SheetShellProps>): string {
   return renderToStaticMarkup(createElement(SheetShell, makeProps(props)));
 }
 
+it("lets an XLSX import explicitly choose Text from the Auto suggestion", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const onImportCandidate = vi.fn(async () => true);
+  const columns = [{ name: "Score", width: null }, { name: "Rating", width: null }];
+  const style = { number_format: null, bold: false, fill: null, wrap: false, border: false, alignment: null };
+  const rows = [
+    columns.map(() => ({ value: { kind: "number" as const, value: 80 }, formula: null, style })),
+    columns.map(() => ({ value: { kind: "text" as const, value: "high" }, formula: null, style })),
+  ];
+  try {
+    await act(async () => root.render(createElement(SheetShell, makeProps({ onImportCandidate, interop: {
+      importInspection: { name: "contacts.xlsx", format: "xlsx", source: {
+        sheets: [{ name: "Contacts", has_header: true, columns, rows }], ledger: [],
+      } },
+      metadata: null, ledger: [], cleanupPreview: null, downloadStatus: "idle", downloadError: null,
+    } }))));
+    const selectors = container.querySelectorAll<HTMLSelectElement>(".ts-import-column select");
+    expect(Array.from(selectors, select => select.selectedOptions[0]?.textContent)).toEqual(["Auto (Text fallback)", "Auto (Text fallback)"]);
+    await act(async () => {
+      selectors[0]!.value = "text";
+      selectors[0]!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(selectors[0]!.selectedOptions[0]?.textContent).toBe("Text");
+    const importButton = Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Import file")!;
+    await act(async () => importButton.click());
+    expect(onImportCandidate).toHaveBeenCalledExactlyOnceWith({ column_types: [["text", "auto"]], extra_columns: [[]] });
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
 describe("headerless worksheets use the existing grid", () => {
   let dispose: (() => Promise<void>) | undefined;
   afterEach(async () => { await dispose?.(); dispose = undefined; });
