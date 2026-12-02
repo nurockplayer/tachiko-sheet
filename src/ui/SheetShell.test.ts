@@ -13,6 +13,7 @@ import { BriefFacts } from "./BriefFacts.js";
 import { TACHIKO_COMPACT_PORCELAIN_PROFILE } from "./interface-profile/profile.js";
 import {
   cellEditorListAttributes,
+  cellEditorAcceptsFormulaReferences,
   cellEditorFormulaSource,
   formulaOptionsUi,
   formulaOptionIndex,
@@ -3111,6 +3112,16 @@ describe("formula completion boundaries", () => {
     expect(cellEditorFormulaSource({ entity: "row", value: "=SU" })).toBe("SU");
     expect(cellEditorFormulaSource({ entity: "row", value: "2026-12-01" })).toBeNull();
     expect(cellEditorFormulaSource({ entity: DRAFT_ROW, value: "=SU" })).toBeNull();
+  });
+  it("accepts reference picking as soon as a Number, Text or Date formula starts", () => {
+    expect((["number", "text", "date"] as const).map((kind) =>
+      cellEditorAcceptsFormulaReferences({ entity: "row", kind, value: "=" }),
+    )).toEqual([true, true, true]);
+  });
+  it("excludes ordinary text, escaped literals and the new-row draft from reference picking", () => {
+    expect(cellEditorAcceptsFormulaReferences({ entity: "row", kind: "text", value: "B2" })).toBe(false);
+    expect(cellEditorAcceptsFormulaReferences({ entity: "row", kind: "text", value: "'=B2" })).toBe(false);
+    expect(cellEditorAcceptsFormulaReferences({ entity: DRAFT_ROW, kind: "number", value: "=B2" })).toBe(false);
   });
 });
 

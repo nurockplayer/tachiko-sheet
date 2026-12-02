@@ -852,15 +852,16 @@ const cases = [
     await page.waitForFunction(() => !document.querySelector(".ts-cell--formula-ref"), null, { timeout: 10_000 });
     assert.deepEqual(await outlined(), [], "Escape did not clear the formula's outlines");
 
-    // Text that looks like a formula where no formula can live outlines nothing:
-    // a text column, and the new row's draft.
+    // Text columns can hold formulas. An escaped Text literal and the new-row
+    // draft should never outline references.
     await newTable(page, "Not formulas", [{ name: "Label", type: "text" }, { name: "Amount", type: "number" }]);
     await addRow(page, ["one", "1"], 1);
     const plain = await projection(page);
     await page.getByTestId(cellIdFor(plain, 0, 0)).press("F2");
     await page.getByTestId("cell-editor").waitFor();
-    await page.keyboard.type("=B2");
-    assert.deepEqual(await outlined(), [], "=B2 in a text column outlined a cell reference");
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("'=B2");
+    assert.deepEqual(await outlined(), [], "an escaped Text literal outlined a cell reference");
     await page.keyboard.press("Escape");
     const draftCells = page.locator(".ts-entry-row td[data-entry-field]");
     await draftCells.nth(1).dblclick();
