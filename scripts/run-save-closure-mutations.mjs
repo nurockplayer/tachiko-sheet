@@ -27,8 +27,8 @@ const expectedSeeds = {
   'tests/product/web-save-closure-prerequisites.mjs': 'b3e0f9a99b64db9d8bc0caa35e78fc7973f96896bd84f4d77eb5cec08bd9e704',
   'tests/product/production-lifecycle.mjs': 'a8e7b64145501ccec1d7a98348a0d86a5aa28e600e7c055f1aa6ff6f31d5c58f',
 };
-const workPin = '5a2cf7189b0529145cb9a6b999b9926b8f2866eb';
-const kitManifest = 'b0a5ee2f714963d09b25ec9e813e4d97d41c43075e1bd4493ec40a07567c0a55';
+const workPin = '7fcb50cbe6e724401e3ff07c083a8cb0c84e1c11';
+const kitManifest = 'cf9fb418acaed44de54b27051b5f960d51a7c2385fc6efa3e2951e6a42a77f5a';
 const currentCases = [
   'A-Date-only-normal-Save-fresh-reopen', 'B-same-table-Date-summary-refusal',
   'C-unrelated-Date-summary-refusal', 'C-empty-unrelated-Date-schema-refusal',
