@@ -493,6 +493,32 @@ describe("headerless worksheets use the existing grid", () => {
     expect(ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')?.value).toBe("");
   });
 
+  it("sends stored rows to Work for A1 rendering under a filter", async () => {
+    const view = makeView();
+    view.table.rows[0]!.fields[3]!.formula = { source: "[beta.impact]*2" };
+    const onRenderA1Formula = vi.fn<NonNullable<SheetShellProps["onRenderA1Formula"]>>(async () => ({
+      kind: "translated", revision: view.revision, source: "B3*2", notes: [],
+    }));
+    const ui = await mount(view, { importedSourceName: "filtered.xlsx", onRenderA1Formula });
+    const filter = ui.container.querySelector<HTMLButtonElement>('[data-column-action="Filter…"]')!;
+    await act(async () => filter.click());
+    const filterInput = ui.container.querySelector<HTMLInputElement>('[aria-label="Filter title"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(filterInput, "Alpha");
+      filterInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    onRenderA1Formula.mockClear();
+    await act(async () => ui.container.querySelector("form.ts-row-view-filter")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(ui.container.querySelector(`[data-work-entity="${entityB}"]`)).toBeNull();
+    expect(onRenderA1Formula).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      rowEntityId: entityA,
+      targetFieldId: "c-notes",
+      geometry: { headerRow: 1, rows: [entityA, entityB], columns: ["c-title", "c-impact", "c-priority", "c-notes"] },
+    }));
+    await ui.focus("D2");
+    expect(ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')?.value).toBe("=B3*2");
+  });
+
   it.each(["([beta.impact] + [.impact])", "LOOKUP(999, [table.key:column], [table.label:column])"])(
     "keeps a native named formula immediately editable: %s", async source => {
       const view = makeView();
