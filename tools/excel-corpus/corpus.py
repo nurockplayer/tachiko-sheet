@@ -4,7 +4,7 @@ import argparse
 import shutil
 import subprocess
 from urllib.request import urlopen
-from datetime import date, time
+from datetime import date, datetime, time
 from pathlib import Path
 
 import xlsxwriter
@@ -116,31 +116,31 @@ ws.column_dimensions['E'].width = 24
 wb.save(dst)
 
 for number, kind in [(11, '見積書'), (12, '請求書')]:
-    wb = Workbook()
-    ws = wb.active
-    ws.title = kind
-    ws.merge_cells('A1:E1')
-    ws['A1'] = kind
-    ws['A1'].font = Font(bold=True, size=22)
-    ws['A1'].alignment = Alignment(horizontal='center')
-    ws.merge_cells('A2:C2')
-    ws['A2'], ws['E2'] = '株式会社さくら 御中', date(2026, 11, 30)
-    ws.append([])
-    ws.append(['品目', '数量', '単価', '税率', '金額'])
-    ws.append(['保守サービス', 2, 15000, .1, 30000])
-    ws.append(['資料印刷', 5, 1200, .1, 6000])
-    ws.append(['合計', None, None, None, '=SUM(E5:E6)'])
-    for row in ws.iter_rows(min_row=5, max_row=7):
-        for c in [row[2], row[4]]:
-            c.number_format = '"¥"#,##0;[Red]"¥"-#,##0'
-        row[3].number_format = '0%'
-    for c in ws[4]:
-        c.font = Font(bold=True)
-        c.border = Border(bottom=Side(style='thin'))
-    ws.column_dimensions['A'].width = 25
-    ws.print_area = 'A1:E7'
-    ws.print_options.horizontalCentered = True
-    wb.save(record(f'{number}-{kind}.xlsx', 'Japanese customer document, merged title and address, print area, ¥, tax percent and SUM total. The openpyxl formula has no cached result.'))
+    dst = record(f'{number}-{kind}.xlsx', 'Japanese customer document, merged title and address, print area, ¥, tax percent and cached SUM total.')
+    with xlsxwriter.Workbook(dst) as wb:
+        ws = wb.add_worksheet(kind)
+        title = wb.add_format({'bold': True, 'font_size': 22, 'align': 'center'})
+        heading = wb.add_format({'bold': True, 'bottom': 1})
+        yen = wb.add_format({'num_format': '"¥"#,##0;[Red]"¥"-#,##0'})
+        percent = wb.add_format({'num_format': '0%'})
+        date_format = wb.add_format({'num_format': 'yyyy-mm-dd'})
+        ws.merge_range('A1:E1', kind, title)
+        ws.merge_range('A2:C2', '株式会社さくら 御中')
+        ws.write_datetime('E2', datetime(2026, 11, 30), date_format)
+        ws.write_row('A4', ['品目', '数量', '単価', '税率', '金額'], heading)
+        ws.write_row('A5', ['保守サービス', 2])
+        ws.write_number('C5', 15000, yen)
+        ws.write_number('D5', .1, percent)
+        ws.write_number('E5', 30000, yen)
+        ws.write_row('A6', ['資料印刷', 5])
+        ws.write_number('C6', 1200, yen)
+        ws.write_number('D6', .1, percent)
+        ws.write_number('E6', 6000, yen)
+        ws.write('A7', '合計')
+        ws.write_formula('E7', '=SUM(E5:E6)', yen, 36000)
+        ws.set_column('A:A', 25)
+        ws.print_area('A1:E7')
+        ws.center_horizontally()
 
 formulas('13-sales-formulas', 'Sales', ['Item', 'Qty', 'Price', 'Region', 'Month', 'Total East', 'Legacy lookup', 'Modern lookup', 'Band', 'Net', 'Period', 'Month start'], [
     ['Paper', 4, 35.7, 'East', 'Nov', ('=SUMIFS(C2:C4,D2:D4,"East",E2:E4,"Nov")', 78.2),

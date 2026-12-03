@@ -12,6 +12,8 @@ OUT = Path(__file__).resolve().parent / 'out'
 
 
 def atom(value):
+    if type(value).__name__ == 'ArrayFormula':
+        return value.text, tuple(sorted((key, atom(item)) for key, item in vars(value).items() if key != 'text'))
     if isinstance(value, datetime):
         return value.date().isoformat() if value.time() == time() else value.isoformat()
     if isinstance(value, (date, time)):
@@ -126,6 +128,27 @@ def differences(before, after):
     additions = [(key, None, after[key]) for key in after if key not in before]
     return {'removed': sum(key not in after for key in before), 'modified': sum(key in after for key, _, _ in changes),
             'added': len(additions), 'examples': [f'{key}: {display(old)} → {display(new)}' for key, old, new in [*changes, *additions][:5]]}
+
+
+def lost_on_write(diff):
+    return bool(diff.get('removed') or diff.get('modified'))
+
+
+def self_check():
+    ArrayFormula = type('ArrayFormula', (), {})
+    formula = ArrayFormula()
+    formula.text = '=A1'
+    formula.ref = 'A1:B2'
+    formula.t = 'array'
+    normalized = atom(formula)
+    assert normalized == ('=A1', (('ref', 'A1:B2'), ('t', 'array')))
+    hash(normalized)
+    assert not lost_on_write({'removed': 0, 'modified': 0, 'added': 1})
+    assert lost_on_write({'removed': 1, 'modified': 0, 'added': 0})
+    assert lost_on_write({'removed': 0, 'modified': 1, 'added': 1})
+
+
+self_check()
 
 
 def current_csv_probe(row, expected):
@@ -368,8 +391,10 @@ lines = [
 ]
 for label, source_key in [('Merges', 'merges'), ('Column widths', 'widths'), ('Number formats', 'formats')]:
     eligible = [row for row in xlsx if row.get('sourceFeatures', {}).get(source_key, 0)]
-    kept = sum(bool(row.get('saved')) and source_key not in row.get('diff', {}) for row in eligible)
-    lines.append(f"- {label} kept: {kept}/{len(eligible)}")
+    kept = sum(bool(row.get('saved')) and not lost_on_write(row.get('diff', {}).get(source_key, {})) for row in eligible)
+    not_opened = sum(not row['opened'] for row in eligible)
+    lost = sum(bool(row.get('saved')) and lost_on_write(row.get('diff', {}).get(source_key, {})) for row in eligible)
+    lines.append(f"- {label} kept: {kept}/{len(eligible)}; not opened: {not_opened}; lost on write: {lost}")
 lines.append(f"- CSVs open: {sum(row['opened'] for row in csv_rows)}/{len(csv_rows)}")
 lines.extend(['', '| XLSX file | Blank data cell |', '|---|---|'])
 lines.extend(f"| `{row['file']}` | {md(blank_edit_result(row))} |" for row in xlsx)
