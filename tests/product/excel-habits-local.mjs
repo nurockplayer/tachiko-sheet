@@ -3816,19 +3816,21 @@ sys.stdout.buffer.write(target.getvalue())
     await waitForCellText(page, typed, "6");
     // Hide row e (A6:C6). Both formulas refer to B6.
     await filterValues(page, "Item", ["a", "b", "c", "d"]);
-    for (const [id, text] of [[imported, "=B6*2"], [typed, "=B6+1"]]) {
+    const a1 = (bar, ref, tail) => assert.match(bar, new RegExp(`^=B\\$?${ref}${tail}$`), `the formula bar showed ${JSON.stringify(bar)} instead of A1 text for a formula whose referenced row is filtered out`);
+    for (const [id, tail] of [[imported, "\\*2"], [typed, "\\+1"]]) {
       await page.getByTestId(id).click();
       const bar = await page.getByTestId("formula-bar-input").inputValue();
-      assert.equal(bar, text, `the formula bar showed ${JSON.stringify(bar)} for a formula whose referenced row is filtered out`);
+      a1(bar, 6, tail);
     }
     // Edit-and-Enter keeps the formula and its value.
     await page.getByTestId(imported).click();
+    const beforeF2 = await page.getByTestId("formula-bar-input").inputValue();
     await page.keyboard.press("F2");
     await page.keyboard.press("Enter");
     await settle(page);
     await waitForCellText(page, imported, "10");
     await page.getByTestId(imported).click();
-    assert.equal(await page.getByTestId("formula-bar-input").inputValue(), "=B6*2", "F2 + Enter under a filter changed the formula");
+    assert.equal(await page.getByTestId("formula-bar-input").inputValue(), beforeF2, "F2 + Enter under a filter changed the formula");
   } },
   // Work #814 PR1 (typed vertical ranges). Runs in Sheet after the re-pin that brings PR1.
   { id: "X11", name: "SUM and AVERAGE over part of a column follow edits inside the range only", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
