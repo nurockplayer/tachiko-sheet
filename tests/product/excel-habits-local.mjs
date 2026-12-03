@@ -3840,10 +3840,10 @@ sys.stdout.buffer.write(target.getvalue())
     for (const [index, values] of [["a", "1"], ["b", "2"], ["c", "3"]].entries()) await addRow(page, values, index + 1);
     await columnAction(page, "Qty", "Sort Z → A");
     const rows = page.locator("tbody tr.ts-row");
-    const labelOf = async (i) => (await rows.nth(i).locator("th.ts-row-head").textContent()).trim();
+    assert.deepEqual(await rows.locator("th.ts-row-head").allTextContents(), ["4", "3", "2"], "view sort must keep worksheet numbers with their rows");
     // The top row is "c" (Qty 3); type a formula there that points at the row labelled 2.
     const top = rows.nth(0).locator("td").nth(2);
-    const target = await labelOf(0) === "4" ? "2" : await labelOf(0);
+    const target = "2";
     await top.click();
     await page.keyboard.type(`=B${target}*10`);
     await page.keyboard.press("Enter");
