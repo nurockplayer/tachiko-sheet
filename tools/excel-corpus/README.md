@@ -25,7 +25,7 @@ tachi-run --host --cpu -- nice -n 15 bash tools/excel-corpus/run.sh --only 01,10
 
 ## Read the scoreboard
 
-`scoreboard.md` gives files opened, files refused at open, opened XLSX files saved back in place, exact formula cells retained in written XLSX files, retention counts for merges/column widths/number formats, and CSVs opened. The formula denominator counts source formula cells only for XLSX inputs that produced an XLSX output. `results.md` includes the per-file refusal text, Save action, reopen result, and property-level differences. Compare the same row between a baseline and a branch run.
+`scoreboard.md` gives files opened, files refused at open, opened XLSX files saved back in place, exact formula cells retained in written XLSX files, retention counts for merges/column widths/number formats, and CSVs opened. Each layout retention line keeps the existing `kept/eligible XLSX files` headline and adds separate `not opened` and `lost on write` counts; the headline denominator includes all feature-bearing XLSX inputs. The formula denominator counts source formula cells only for XLSX inputs that produced an XLSX output. `results.md` includes the per-file refusal text, Save action, reopen result, and property-level differences. Compare the same row between a baseline and a branch run.
 
 ## Corpus files
 
