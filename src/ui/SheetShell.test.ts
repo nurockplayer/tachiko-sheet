@@ -321,13 +321,22 @@ describe("headerless worksheets use the existing grid", () => {
     await act(async () => filter.click());
     const input = ui.container.querySelector<HTMLInputElement>('[aria-label="Filter title"]')!;
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Apple");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Cherry");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => ui.container.querySelector("form.ts-row-view-filter")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    expect(ui.cell("A1").textContent).toBe("Apple");
-    expect(ui.cell("A2").textContent).toBe("");
-    await ui.focus("A2");
+    expect(ui.cell("A3").textContent).toBe("Cherry");
+    expect(ui.container.querySelector("tbody tr.ts-row > th.ts-row-head")?.textContent).toBe("3");
+    await ui.focus("A3");
+    const nameBox = ui.container.querySelector<HTMLInputElement>('[data-testid="name-box"]')!;
+    expect(nameBox.value).toBe("A3");
+    await act(async () => {
+      nameBox.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(nameBox, "A4");
+      nameBox.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await ui.key("Enter");
+    expect(document.activeElement).toBe(ui.cell("A4"));
     await ui.type("Orange");
     await ui.key("Enter");
     expect(ui.onWrite).toHaveBeenLastCalledWith(expect.anything(), "release_items", 3, 0, { kind: "text", value: "Orange" });

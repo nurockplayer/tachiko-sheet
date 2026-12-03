@@ -42,8 +42,9 @@ export function formulaBarState(input: {
   viewIdentity: string;
   table: WorkbookView["table"] | null;
   columns: readonly TableColumn[];
-  displayRows: readonly TableRow[];
+  rows: readonly TableRow[];
   rowIndexByEntity: ReadonlyMap<string, number>;
+  rowDisplayed: boolean;
   headerRow?: number;
   focus: { entity: string; field: string } | null;
   currentness: Currentness;
@@ -70,13 +71,12 @@ export function formulaBarState(input: {
   // A filter or sort can hide the focused row. Its instance still exists in
   // the projection, so the bar keeps editing it and says whose formula it is.
   const index = input.rowIndexByEntity.get(input.focus.entity) ?? -1;
-  const displayed = index >= 0 ? input.displayRows[index] : undefined;
-  const row = displayed ?? rowSource(input.table).byEntity(input.focus!.entity);
+  const row = input.rows[index];
   if (!row) return empty;
   const field = fieldForColumn(row, column.id);
   const target = field?.target ?? { entity: input.focus.entity, field: column.id };
-  const displayedRowNumber = a1RowNumber(index, input.headerRow);
-  const rowName = rowLabel(row, input.columns) || (displayed ? `Row ${displayedRowNumber}` : "Hidden row");
+  const rowNumber = a1RowNumber(index, input.headerRow);
+  const rowName = rowLabel(row, input.columns) || (input.rowDisplayed ? `Row ${rowNumber}` : "Hidden row");
   const reason = !tableAdmitsFormulas(input.table) ? FORMULA_BAR_NON_NATIVE
     : !columnCanHoldFormula(field, column) ? FORMULA_BAR_COLUMN
     : input.currentness === "unknown" ? FORMULA_BAR_UNKNOWN
@@ -85,14 +85,14 @@ export function formulaBarState(input: {
   return {
     identity: empty.identity,
     label: `${column.display_name} · ${rowName}`,
-    address: displayed
-      ? `${a1ColumnLetter(columnIndex)}${displayedRowNumber}`
+    address: input.rowDisplayed
+      ? `${a1ColumnLetter(columnIndex)}${rowNumber}`
       : "",
     target,
     source: field?.formula?.source ?? "",
     editable: reason === null,
     reason,
-    note: displayed ? null : FORMULA_BAR_HIDDEN_ROW,
+    note: input.rowDisplayed ? null : FORMULA_BAR_HIDDEN_ROW,
   };
 }
 

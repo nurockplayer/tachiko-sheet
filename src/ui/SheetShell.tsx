@@ -1419,6 +1419,9 @@ export function SheetShell(props: SheetShellProps) {
   const storedRowAxis = useMemo(() => visibilityAxis(storedRows ?? [], rowEntity), [storedRows]);
   const rowAxis = useMemo(() => storedRows === sheetRows ? storedRowAxis : visibilityAxis(sheetRows, rowEntity),
     [sheetRows, storedRows, storedRowAxis]);
+  const a1RowAxis = useMemo(() => worksheet
+    ? visibilityAxis([...storedRowAxis.items, ...sheetRows.filter(row => row.id.startsWith("worksheet-row:"))], rowEntity)
+    : storedRowAxis, [worksheet, sheetRows, storedRowAxis]);
   function storedRowFor(entity: string): TableRow | undefined {
     return storedRows?.[storedRowAxis.indices.get(entity) ?? -1];
   }
@@ -1539,8 +1542,9 @@ export function SheetShell(props: SheetShellProps) {
     viewIdentity: viewKey ?? "",
     table,
     columns: sheetColumns,
-    displayRows: sheetRows,
-    rowIndexByEntity: rowAxis.indices,
+    rows: a1RowAxis.items,
+    rowIndexByEntity: a1RowAxis.indices,
+    rowDisplayed: Boolean(focusedEntity && rowIndexByEntity.has(focusedEntity)),
     headerRow,
     focus: focusedPosition,
     currentness,
@@ -3759,7 +3763,7 @@ export function SheetShell(props: SheetShellProps) {
     const rowIndex = row ? storedRowAxis.indices.get(rowEntity(row)) : undefined;
     const columnIndex = columnAxis.indices.get(column.id);
     if (rowIndex === undefined || columnIndex === undefined) return { token, into };
-    return { token: `${a1ColumnLetter(columnIndex)}${a1RowNumber(rowIndex)}`, into };
+    return { token: `${a1ColumnLetter(columnIndex)}${a1RowNumber(rowIndex, headerRow)}`, into };
   }
 
   /** The bar or an in-cell formula owns the caret and this cell can name a Work address. */
@@ -4137,16 +4141,29 @@ export function SheetShell(props: SheetShellProps) {
    */
   function goToAddress(text: string): boolean {
     tabRunStartRef.current = null;
-    const target = a1GoToTarget(text, sheetRows.length, sheetColumns.length, headerRow);
+    const target = a1GoToTarget(text, a1RowAxis.items.length, sheetColumns.length, headerRow);
     if (!target) {
       announceClipboard(`“${text.trim()}” isn't a cell in this table.`, true, true);
       return false;
     }
-    const anchor = { entity: rowEntity(sheetRows[target.anchor.row]!), field: sheetColumns[target.anchor.column]!.id };
-    const end = { entity: rowEntity(sheetRows[target.end.row]!), field: sheetColumns[target.end.column]!.id };
+    const anchor = { entity: rowEntity(a1RowAxis.items[target.anchor.row]!), field: sheetColumns[target.anchor.column]!.id };
+    const end = { entity: rowEntity(a1RowAxis.items[target.end.row]!), field: sheetColumns[target.end.column]!.id };
     if (!formulaCellIsDisplayed(anchor) || !formulaCellIsDisplayed(end)) {
       announceClipboard("Unhide the row or column before going to that cell.", true, true);
       return false;
+    }
+    if (gridSettings.sort && target.top !== target.bottom) {
+      const first = rowIndexByEntity.get(anchor.entity)!;
+      const last = rowIndexByEntity.get(end.entity)!;
+      const matches = displayRows.every((row, index) => {
+        const stored = a1RowAxis.indices.get(rowEntity(row))!;
+        return (stored >= target.top && stored <= target.bottom) ===
+          (index >= Math.min(first, last) && index <= Math.max(first, last));
+      });
+      if (!matches) {
+        announceClipboard("Clear the view sort before selecting that range.", true, true);
+        return false;
+      }
     }
     focusCell(anchor.entity, anchor.field);
     if (target.top === target.bottom && target.left === target.right) {
@@ -4327,7 +4344,7 @@ export function SheetShell(props: SheetShellProps) {
     const references = formulaSource === null ? null : a1References(formulaSource);
     const blankWorksheetFormula = worksheet && slot.blank && editor.value.trimStart().startsWith("=");
     // Work can allocate an Auto formula atomically. A1 translation still
-    // requires an existing target and the displayed grid geometry.
+    // requires an existing target and the stored grid geometry.
     if (blankWorksheetFormula && (editor.kind !== "auto" || !references || references.rows.length > 0 || references.range)) {
       setLocalError(`${worksheetFormulaLimitation} The draft was kept.`);
       return false;
@@ -4636,8 +4653,8 @@ export function SheetShell(props: SheetShellProps) {
       announceClipboard("Select a contiguous range of stored cells in their original order.", true);
       return;
     }
-    const start = `${a1ColumnLetter(firstColumn)}${a1RowNumber(rowAxis.indices.get(range.first)!, headerRow)}`;
-    const end = `${a1ColumnLetter(firstColumn + range.fields.length - 1)}${a1RowNumber(rowAxis.indices.get(range.last)!, headerRow)}`;
+    const start = `${a1ColumnLetter(firstColumn)}${a1RowNumber(a1RowAxis.indices.get(range.first)!, headerRow)}`;
+    const end = `${a1ColumnLetter(firstColumn + range.fields.length - 1)}${a1RowNumber(a1RowAxis.indices.get(range.last)!, headerRow)}`;
     setRangeTableDialog({ witness, range, label: start === end ? start : `${start}:${end}`, trigger });
   }
 
@@ -6687,7 +6704,7 @@ export function SheetShell(props: SheetShellProps) {
           </tr> : null}
         {hasDraftRow ? <>
           <tr className="ts-entry-row" aria-label="New row" aria-rowindex={gridWindowed ? gridRowCount + (hasColumnTotals ? 3 : 2) : undefined}>
-            <th scope="row" className="ts-row-head" aria-label="New row">{tableSpace ? a1RowNumber(sheetRows.length, headerRow) : "+"}</th>
+            <th scope="row" className="ts-row-head" aria-label="New row">{tableSpace ? a1RowNumber(storedRowCount, headerRow) : "+"}</th>
             {columns.map((column, index) => renderCell(null, DRAFT_ROW, column, index))}
             {adjacentColumn ? <td /> : null}
           </tr>
@@ -6703,7 +6720,7 @@ export function SheetShell(props: SheetShellProps) {
         {Array.from({ length: blankRowCount }, (_, offset) => {
           const entity = blankRowEntity(offset);
           const index = firstBlankRow + offset;
-          const rowNumber = a1RowNumber(sheetRows.length + 1 + offset, headerRow);
+          const rowNumber = a1RowNumber(storedRowCount + 1 + offset, headerRow);
           return <tr key={entity} aria-rowindex={gridWindowed ? index + 2 + Number(hasColumnTotals) : undefined}>
             <th scope="row" className="ts-row-head" aria-label={`Blank grid row ${rowNumber}`}>{rowNumber}</th>
             {columns.map((column, index) => renderCell(null, entity, column, index))}
@@ -6988,7 +7005,7 @@ export function SheetShell(props: SheetShellProps) {
       <th scope="row" className="ts-row-head" data-hidden-gap={visibilityGap(rowAxis, entity)} onMouseDown={event => event.preventDefault()} onClick={event => selectHeader("row", index, event.shiftKey)} onContextMenu={event => {
         event.preventDefault();
         openRowMenu(event.clientX, event.clientY, index, event.currentTarget);
-      }}>{a1RowNumber(rowAxis.indices.get(entity)!, headerRow)}</th>
+      }}>{a1RowNumber(a1RowAxis.indices.get(entity)!, headerRow)}</th>
       {columns.map((column, index) => renderCell(row, entity, column, index))}
       {adjacentColumn ? renderCell(row, entity, adjacentColumn, -1) : null}
     </tr>;
@@ -7198,8 +7215,7 @@ export function SheetShell(props: SheetShellProps) {
     const coordinate = { row: rowIndexByEntity.get(entity) ?? -1, column: columnIndex };
     const rangeSelected = !draft && selectionRectangle && coordinate.row >= selectionRectangle.top && coordinate.row <= selectionRectangle.bottom && coordinate.column >= selectionRectangle.left && coordinate.column <= selectionRectangle.right;
     // Highlight the same stored rows Work resolves when the formula is applied.
-    const sheetRowIndex = rowAxis.indices.get(entity) ?? -1;
-    const referencedRow = a1RowNumber(storedRowAxis.indices.get(entity) ?? -1, headerRow);
+    const referencedRow = a1RowNumber(a1RowAxis.indices.get(entity) ?? -1, headerRow);
     const formulaReferenced = !worksheet && !draft && referencedRanges.length > 0
       && referencedRanges.some((range) => referencedRow >= range.top && referencedRow <= range.bottom
         && sheetColumnIndex >= range.left && sheetColumnIndex <= range.right);
@@ -7230,8 +7246,8 @@ export function SheetShell(props: SheetShellProps) {
         ref={bindCell}
         className={classes.join(" ")}
         style={{ textAlign: column.style?.alignment ?? (column.field_type === "number" || column.field_type === "date" ? "right" : column.field_type === "boolean" ? "center" : "left"), fontWeight: cellStyle?.bold ? 700 : undefined, fontStyle: cellStyle?.italic ? "italic" : undefined, backgroundColor: cellStyle?.fill ? `#${cellStyle.fill}` : undefined, borderTop: borderSides.includes("top") ? "1px solid black" : undefined, borderRight: borderSides.includes("right") ? "1px solid black" : undefined, borderBottom: borderSides.includes("bottom") ? "1px solid black" : undefined, borderLeft: borderSides.includes("left") ? "1px solid black" : undefined }}
-        data-testid={unallocated ? `table-space:${a1ColumnLetter(unallocated.column)}${a1RowNumber(unallocated.row, headerRow)}` : worksheet ? `worksheet:${a1ColumnLetter(sheetColumnIndex)}${a1RowNumber(sheetRowIndex, headerRow)}` : `cell:${entity}:${column.id}`}
-        data-address={worksheet ? `${a1ColumnLetter(sheetColumnIndex)}${a1RowNumber(sheetRowIndex, headerRow)}` : undefined}
+        data-testid={unallocated ? `table-space:${a1ColumnLetter(unallocated.column)}${a1RowNumber(unallocated.row, headerRow)}` : worksheet ? `worksheet:${a1ColumnLetter(sheetColumnIndex)}${referencedRow}` : `cell:${entity}:${column.id}`}
+        data-address={worksheet ? `${a1ColumnLetter(sheetColumnIndex)}${referencedRow}` : undefined}
         data-entry-field={draft ? column.id : undefined}
         aria-label={draft ? `New row ${column.display_name} (${column.field_type === "boolean" ? "Yes/No" : column.field_type === "number" ? "Number" : column.field_type === "date" ? "Date" : "Text"})` : undefined}
         aria-description={draft ? undefined : display.description}
@@ -7374,14 +7390,13 @@ export function SheetShell(props: SheetShellProps) {
       <p className="ts-empty">Add a row in Table to see its linked facts here.</p>
     </div>;
     const entity = rowEntity(selectedRow);
-    // The number follows the displayed order, like the Table tab. A row the
-    // filter hides has no displayed number.
+    // The number follows the worksheet address shown in the Table tab.
     const displayIndex = rowIndexByEntity.get(entity);
     return (
       <div role="tabpanel" id={panelId("brief")} aria-labelledby={tabId("brief")} className="ts-panel ts-brief-panel">
         {currentness === "current" ? null : <p className="ts-notice">{freshnessNotice(currentness)}</p>}
         <h1 className="ts-content-heading">Brief</h1>
-        <p className="ts-content-meta">{displayIndex === undefined ? "Same record as Table" : `Row ${a1RowNumber(rowAxis.indices.get(entity)!)} · same record as Table`}</p>
+        <p className="ts-content-meta">{displayIndex === undefined ? "Same record as Table" : `Row ${a1RowNumber(a1RowAxis.indices.get(entity)!, headerRow)} · same record as Table`}</p>
         <div className="ts-brief-layout">
           <section className="ts-brief-facts" aria-labelledby="brief-facts-heading">
             <h2 className="ts-content-heading" id="brief-facts-heading">Linked facts</h2>
@@ -7457,7 +7472,7 @@ export function SheetShell(props: SheetShellProps) {
     const displayIndex = rowIndexByEntity.get(target.entity);
     const name = sheetColumns.find(candidate => candidate.id === target.field)?.display_name ?? target.field;
     const row = storedRowFor(target.entity);
-    return displayIndex === undefined ? hiddenRowTargetLabel(row ? rowLabel(row, sheetColumns) : "", name) : `Row ${a1RowNumber(rowAxis.indices.get(target.entity)!)}, ${name}`;
+    return displayIndex === undefined ? hiddenRowTargetLabel(row ? rowLabel(row, sheetColumns) : "", name) : `Row ${a1RowNumber(a1RowAxis.indices.get(target.entity)!, headerRow)}, ${name}`;
   }
 
   function renderInteropPanel(): ReactNode {

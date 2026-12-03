@@ -106,13 +106,14 @@ function state(
   focus: { entity: string; field: string } | null,
   options: { native?: boolean; currentness?: "current" | "unknown"; locked?: boolean; rows?: TableRow[]; tracker?: boolean; displayRows?: TableRow[] } = {},
 ) {
-  const rows = options.displayRows ?? options.rows ?? displayRows;
+  const rows = options.rows ?? displayRows;
   return formulaBarState({
     viewIdentity: "occ-1\u0000rev-1",
     table: table(options.native ?? true, options),
     columns,
-    displayRows: rows,
+    rows,
     rowIndexByEntity: new Map(rows.map((row, index) => [rowEntity(row), index])),
+    rowDisplayed: (options.displayRows ?? rows).some(row => rowEntity(row) === focus?.entity),
     focus,
     currentness: options.currentness ?? "current",
     ...(options.locked === undefined ? {} : { locked: options.locked }),
@@ -181,8 +182,9 @@ describe("formulaBarState", () => {
       viewIdentity: "occ-1\u0000rev-1",
       table: table(),
       columns: [task, missing],
-      displayRows,
+      rows: displayRows,
       rowIndexByEntity: new Map(displayRows.map((row, index) => [rowEntity(row), index])),
+      rowDisplayed: true,
       focus: { entity: "e1", field: "absent" },
       currentness: "current",
     });
