@@ -1,10 +1,10 @@
 import csv
 import json
 import argparse
+import re
 import shutil
 import subprocess
 import zipfile
-import xml.etree.ElementTree as ET
 from urllib.request import urlopen
 from datetime import date, time
 from pathlib import Path
@@ -74,17 +74,15 @@ def formulas(name, title, headers, rows, content):
 
 def set_formula_cache(path, cell, value):
     sheet_path = 'xl/worksheets/sheet1.xml'
-    ns = {'main': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
-    ET.register_namespace('', ns['main'])
     temp = path.with_suffix('.cached.xlsx')
     with zipfile.ZipFile(path) as source, zipfile.ZipFile(temp, 'w') as target:
         for item in source.infolist():
             data = source.read(item.filename)
             if item.filename == sheet_path:
-                root = ET.fromstring(data)
-                formula_cell = root.find(f".//main:c[@r='{cell}']", ns)
-                formula_cell.find('main:v', ns).text = str(value)
-                data = ET.tostring(root, encoding='utf-8', xml_declaration=True)
+                pattern = rb'(<c\b[^>]*\br="' + cell.encode() + rb'"[^>]*>.*?<f>SUM\(E5:E6\)</f><v>).*?(</v>.*?</c>)'
+                data, count = re.subn(pattern, rb'\g<1>' + str(value).encode() + rb'\g<2>', data, count=1, flags=re.DOTALL)
+                if count != 1:
+                    raise ValueError(f'Could not cache formula in {cell}')
             target.writestr(item, data)
 
 
