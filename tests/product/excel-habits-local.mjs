@@ -3750,6 +3750,43 @@ sys.stdout.buffer.write(target.getvalue())
     table = await projection(page);
     assert.equal(fieldAt(table, 0, 2)?.calculated?.result?.value, "2026-12-05", "the Date formula built by clicking did not calculate 2026-12-05");
   } },
+  { id: "X12", name: "Text and Date formula columns survive XLSX export and re-import through the preview", tier: "A", budgetMs: 120_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "Typed out", [
+      { name: "Qty", type: "number" }, { name: "Label", type: "text" }, { name: "Due", type: "date" },
+    ]);
+    await addRow(page, ["5"], 1);
+    let table = await projection(page);
+    await replaceCell(page, cellIdFor(table, 0, 1), '=IF(A2>=4,"Bulk","Retail")');
+    await waitForCellText(page, cellIdFor(table, 0, 1), "Bulk");
+    await replaceCell(page, cellIdFor(table, 0, 2), "=DATE(2026,12,A2)");
+    await settle(page);
+    await page.getByRole("tab", { name: "Import & export", exact: true }).click();
+    await page.getByRole("button", { name: "Prepare XLSX", exact: true }).click();
+    const download = page.waitForEvent("download");
+    await page.getByRole("dialog", { name: "Confirm download", exact: true }).getByRole("button", { name: "Download", exact: true }).click();
+    const file = await (await download).path();
+    // Re-open it the way a user opens any Excel file, keeping the preview's suggested column types.
+    await home(page);
+    await (await homeImportInput(page)).setInputFiles({ name: "typed-formulas.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: await readFile(file) });
+    const preview = page.getByRole("dialog", { name: "Review import preview", exact: true });
+    await preview.waitFor();
+    await preview.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(page);
+    table = await projection(page);
+    const label = cellIdFor(table, 0, 1);
+    const due = cellIdFor(table, 0, 2);
+    await waitForCellText(page, label, "Bulk");
+    assert.equal(fieldAt(table, 0, 2)?.calculated?.result?.value, "2026-12-05", "the imported Date formula did not calculate 2026-12-05");
+    await page.getByTestId(label).click();
+    assert.equal(await page.getByTestId("formula-bar-input").inputValue(), '=IF(A2>=4,"Bulk","Retail")', "the imported Text cell lost its formula");
+    await page.getByTestId(due).click();
+    assert.equal(await page.getByTestId("formula-bar-input").inputValue(), "=DATE(2026,12,A2)", "the imported Date cell lost its formula");
+    // The imported formulas are live: editing Qty recalculates both.
+    await replaceCell(page, cellIdFor(table, 0, 0), "2");
+    await waitForCellText(page, label, "Retail");
+    table = await projection(page);
+    assert.equal(fieldAt(table, 0, 2)?.calculated?.result?.value, "2026-12-02", "the imported Date formula did not recalculate");
+  } },
 ];
 
 function withTimeout(promise, ms) {
@@ -3763,7 +3800,7 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
   console.error(`HARNESS: the case list is not 01-53 plus 21a, 22a-22c, 40a, N1-N4, N16, N24, X8–X8d, X9, X9b, X10 and X10b (got ${cases.length}).`);
   await browser.close();
