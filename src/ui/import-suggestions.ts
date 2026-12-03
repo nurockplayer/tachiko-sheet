@@ -45,14 +45,17 @@ export function largeImport(sheets: ReadonlyArray<{ rows: readonly unknown[] }>)
 /**
  * Advisory type for one source column: Number for plain decimals, Date for
  * YYYY-MM-DD dates and spreadsheet date cells (from 1900 in a large import),
- * Yes/No for spreadsheet TRUE/FALSE cells, otherwise Text. The user
+ * Yes/No for spreadsheet TRUE/FALSE cells, otherwise Text. Text values with
+ * Excel's Text format (@) stay Text even if they look numeric. The user
  * still confirms it, and the core remains the parser and validator.
  */
 export function suggestColumnType(rows: readonly SourceCell[][], column: number, large = false): ImportColumnType {
   let numbers = 0, dates = 0, booleans = 0;
   for (const row of rows) {
-    const value = row[column]?.value;
-    if (!value || value.kind === "empty") continue;
+    const cell = row[column];
+    if (!cell || cell.value.kind === "empty") continue;
+    const { value } = cell;
+    if (value.kind === "text" && cell.style.number_format === "@") return "text";
     if (value.kind === "number") {
       if (!Number.isFinite(value.value) || Object.is(value.value, -0)) return "text";
       numbers++;
