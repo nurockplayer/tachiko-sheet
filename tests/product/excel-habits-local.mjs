@@ -3826,6 +3826,7 @@ sys.stdout.buffer.write(target.getvalue())
     await page.getByTestId(imported).click();
     const beforeF2 = await page.getByTestId("formula-bar-input").inputValue();
     await page.keyboard.press("F2");
+    await page.waitForFunction(() => document.activeElement?.dataset.testid === "formula-bar-input");
     await page.keyboard.press("Enter");
     await settle(page);
     await waitForCellText(page, imported, "10");

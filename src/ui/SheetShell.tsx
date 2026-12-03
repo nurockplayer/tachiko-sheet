@@ -3947,8 +3947,12 @@ export function SheetShell(props: SheetShellProps) {
     const typed = formulaBarDraftValue(state, formulaDraft);
     const { source, offset } = formulaBarSource(typed);
     if (typed === state.source || source === projectedFormulaState.source) {
-      setFormulaDraft(null);
-      setFormulaRefusal(null);
+      if (showA1 && then === "stay" && formulaCellIsDisplayed(focusedPosition)) {
+        cancelFormulaEdit();
+      } else {
+        setFormulaDraft(null);
+        setFormulaRefusal(null);
+      }
       return;
     }
     // Text without a bracketed Tachiko reference may be Excel's A1 syntax:
