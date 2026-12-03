@@ -119,6 +119,20 @@ describe("import confirmation errors", () => {
 });
 
 describe("import type choices", () => {
+  it("keeps Messy!B2:C4 as Text unless Number is chosen", () => {
+    const rows = [["3", "200"], ["2", "500"], ["3", "200"]].map(row => row.map(value => ({
+      ...text(value), style: { number_format: "@", bold: false, fill: null, wrap: false, border: false, alignment: null },
+    })));
+    const suggestions = [[suggestColumnType(rows, 0), suggestColumnType(rows, 1)]];
+    const sheets = [{ rows }];
+
+    expect(chosenImportTypes(null, suggestions)).toEqual([["text", "text"]]);
+    expect(importColumnTypes("xlsx", null, suggestions, sheets)).toEqual([["text", "text"]]);
+
+    const choice = chooseImportType(null, suggestions, 0, 0, "number");
+    expect(importColumnTypes("xlsx", choice, suggestions, sheets)).toEqual([["number", "text"]]);
+  });
+
   it("submits Auto only for untouched XLSX Text suggestions", () => {
     const suggestions: ImportColumnType[][] = [["text", "text", "number", "boolean", "date"], ["text", "text"]];
     const typed = cell({ kind: "number", value: 1 });
