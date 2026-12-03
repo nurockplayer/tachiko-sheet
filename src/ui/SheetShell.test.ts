@@ -321,13 +321,22 @@ describe("headerless worksheets use the existing grid", () => {
     await act(async () => filter.click());
     const input = ui.container.querySelector<HTMLInputElement>('[aria-label="Filter title"]')!;
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Apple");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Cherry");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => ui.container.querySelector("form.ts-row-view-filter")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    expect(ui.cell("A1").textContent).toBe("Apple");
-    expect(ui.cell("A2").textContent).toBe("");
-    await ui.focus("A2");
+    expect(ui.cell("A3").textContent).toBe("Cherry");
+    expect(ui.container.querySelector("tbody tr.ts-row > th.ts-row-head")?.textContent).toBe("3");
+    await ui.focus("A3");
+    const nameBox = ui.container.querySelector<HTMLInputElement>('[data-testid="name-box"]')!;
+    expect(nameBox.value).toBe("A3");
+    await act(async () => {
+      nameBox.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(nameBox, "A4");
+      nameBox.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await ui.key("Enter");
+    expect(document.activeElement).toBe(ui.cell("A4"));
     await ui.type("Orange");
     await ui.key("Enter");
     expect(ui.onWrite).toHaveBeenLastCalledWith(expect.anything(), "release_items", 3, 0, { kind: "text", value: "Orange" });
@@ -466,24 +475,31 @@ describe("headerless worksheets use the existing grid", () => {
     expect(ui.onWrite).not.toHaveBeenCalled();
   });
 
-  it("shows Work's editable A1 for an imported formula", async () => {
+  it.each(["translated", "refused"] as const)("keeps an imported formula editable when Work's A1 render is %s", async kind => {
     const view = makeView();
     view.table.rows[0]!.fields[3]!.formula = { source: 'IF(([.impact] >= 4), "Bulk", "Retail")' };
     let finishRendering!: () => void;
     const renderPending = new Promise<void>(resolve => { finishRendering = resolve; });
-    const onRenderA1Formula = vi.fn(async () => {
+    const onRenderA1Formula = vi.fn<NonNullable<SheetShellProps["onRenderA1Formula"]>>(async () => {
       await renderPending;
-      return { kind: "translated" as const, revision: view.revision, source: 'IF(B2>=4,"Bulk","Retail")', notes: [] };
+      return kind === "translated"
+        ? { kind, revision: view.revision, source: 'IF(B2>=4,"Bulk","Retail")', notes: [] }
+        : { kind, code: "unsupported_formula", message: "IF(([.impact] >= 4), ...)", span: { start: 0, end: 0 } };
     });
     const props = { importedSourceName: "typed-formulas.xlsx", onRenderA1Formula };
     const ui = await mount(view, props);
     await ui.focus("D2");
-    expect(ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')?.value).toBe(view.table.rows[0]!.fields[3]!.formula!.source);
-    await ui.key("F2", { shiftKey: true });
+    const input = ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')!;
+    expect(input.value).toBe("");
+    await ui.key("F2");
     await act(async () => finishRendering());
-    const input = ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]');
-    expect(input?.value).toBe('=IF(B2>=4,"Bulk","Retail")');
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+    expect(input.value).toBe(kind === "translated" ? '=IF(B2>=4,"Bulk","Retail")' : "");
+    if (kind === "refused") expect(input.placeholder).toBe("Formula text is unavailable in A1 notation.");
+    expect(input.readOnly).toBe(false);
     expect(document.activeElement).toBe(input);
+    await ui.key("Enter");
+    expect(ui.onCommit).not.toHaveBeenCalled();
     expect(onRenderA1Formula).toHaveBeenCalledWith(
       { occurrence: view.occurrence, revision: view.revision },
       { collectionId: "col-1", rowEntityId: entityA, targetFieldId: "c-notes",
@@ -491,6 +507,32 @@ describe("headerless worksheets use the existing grid", () => {
     );
     await ui.focus("B2");
     expect(ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')?.value).toBe("");
+  });
+
+  it("sends stored rows to Work for A1 rendering under a filter", async () => {
+    const view = makeView();
+    view.table.rows[0]!.fields[3]!.formula = { source: "[beta.impact]*2" };
+    const onRenderA1Formula = vi.fn<NonNullable<SheetShellProps["onRenderA1Formula"]>>(async () => ({
+      kind: "translated", revision: view.revision, source: "B3*2", notes: [],
+    }));
+    const ui = await mount(view, { importedSourceName: "filtered.xlsx", onRenderA1Formula });
+    const filter = ui.container.querySelector<HTMLButtonElement>('[data-column-action="Filter…"]')!;
+    await act(async () => filter.click());
+    const filterInput = ui.container.querySelector<HTMLInputElement>('[aria-label="Filter title"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(filterInput, "Alpha");
+      filterInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    onRenderA1Formula.mockClear();
+    await act(async () => ui.container.querySelector("form.ts-row-view-filter")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(ui.container.querySelector(`[data-work-entity="${entityB}"]`)).toBeNull();
+    expect(onRenderA1Formula).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      rowEntityId: entityA,
+      targetFieldId: "c-notes",
+      geometry: { headerRow: 1, rows: [entityA, entityB], columns: ["c-title", "c-impact", "c-priority", "c-notes"] },
+    }));
+    await ui.focus("D2");
+    expect(ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')?.value).toBe("=B3*2");
   });
 
   it.each(["([beta.impact] + [.impact])", "LOOKUP(999, [table.key:column], [table.label:column])"])(

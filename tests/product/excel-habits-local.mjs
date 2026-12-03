@@ -3787,6 +3787,70 @@ sys.stdout.buffer.write(target.getvalue())
     table = await projection(page);
     assert.equal(fieldAt(table, 0, 2)?.calculated?.result?.value, "2026-12-02", "the imported Date formula did not recalculate");
   } },
+  // Sheet #692: a filter hides a referenced row; the formula bar still shows A1 text.
+  { id: "X14", name: "The formula bar keeps A1 text when a referenced row is filtered out", tier: "A", budgetMs: 120_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "Hidden ref", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Calc", type: "number" }]);
+    const items = [["a", "1"], ["b", "2"], ["c", "3"], ["d", "4"], ["e", "5"]];
+    for (const [index, values] of items.entries()) await addRow(page, values, index + 1);
+    let table = await projection(page);
+    await replaceCell(page, cellIdFor(table, 0, 2), "=B6*2");
+    await waitForCellText(page, cellIdFor(table, 0, 2), "10");
+    await settle(page);
+    // Export and re-open, so the first formula is an imported one.
+    await page.getByRole("tab", { name: "Import & export", exact: true }).click();
+    await page.getByRole("button", { name: "Prepare XLSX", exact: true }).click();
+    const download = page.waitForEvent("download");
+    await page.getByRole("dialog", { name: "Confirm download", exact: true }).getByRole("button", { name: "Download", exact: true }).click();
+    const file = await (await download).path();
+    await home(page);
+    await (await homeImportInput(page)).setInputFiles({ name: "hidden-ref.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: await readFile(file) });
+    const preview = page.getByRole("dialog", { name: "Review import preview", exact: true });
+    await preview.waitFor();
+    await preview.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(page);
+    table = await projection(page);
+    const imported = cellIdFor(table, 0, 2);
+    const typed = cellIdFor(table, 1, 2);
+    await waitForCellText(page, imported, "10");
+    await replaceCell(page, typed, "=B6+1");
+    await waitForCellText(page, typed, "6");
+    // Hide row e (A6:C6). Both formulas refer to B6.
+    await filterValues(page, "Item", ["a", "b", "c", "d"]);
+    const labels = await page.locator("tbody tr.ts-row > th.ts-row-head").allTextContents();
+    assert.deepEqual(labels.map((text) => text.trim()), ["2", "3", "4", "5"], "filtered rows must keep their worksheet row numbers");
+    const a1 = (bar, ref, tail) => assert.match(bar, new RegExp(`^=B\\$?${ref}${tail}$`), `the formula bar showed ${JSON.stringify(bar)} instead of A1 text for a formula whose referenced row is filtered out`);
+    for (const [id, tail] of [[imported, "\\*2"], [typed, "\\+1"]]) {
+      await page.getByTestId(id).click();
+      const bar = await page.getByTestId("formula-bar-input").inputValue();
+      a1(bar, 6, tail);
+    }
+    // Edit-and-Enter keeps the formula and its value.
+    await page.getByTestId(imported).click();
+    const beforeF2 = await page.getByTestId("formula-bar-input").inputValue();
+    await page.keyboard.press("F2");
+    await page.waitForFunction(() => document.activeElement?.dataset.testid === "formula-bar-input");
+    await page.keyboard.press("Enter");
+    await settle(page);
+    await waitForCellText(page, imported, "10");
+    await page.getByTestId(imported).click();
+    assert.equal(await page.getByTestId("formula-bar-input").inputValue(), beforeF2, "F2 + Enter under a filter changed the formula");
+  } },
+  { id: "X14b", name: "Under a view sort a typed address refers to the row carrying that label", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "Sorted ref", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Calc", type: "number" }]);
+    for (const [index, values] of [["a", "1"], ["b", "2"], ["c", "3"]].entries()) await addRow(page, values, index + 1);
+    await columnAction(page, "Qty", "Sort Z → A");
+    const rows = page.locator("tbody tr.ts-row");
+    assert.deepEqual(await rows.locator("th.ts-row-head").allTextContents(), ["4", "3", "2"], "view sort must keep worksheet numbers with their rows");
+    // The top row is "c" (Qty 3); type a formula there that points at the row labelled 2.
+    const top = rows.nth(0).locator("td").nth(2);
+    const target = "2";
+    await top.click();
+    await page.keyboard.type(`=B${target}*10`);
+    await page.keyboard.press("Enter");
+    await settle(page);
+    const labelled = await rows.filter({ has: page.locator("th.ts-row-head", { hasText: new RegExp(`^${target}$`) }) }).locator("td").nth(1).textContent();
+    assert.equal((await top.textContent()).trim(), String(Number(labelled.trim()) * 10), `=B${target}*10 did not use the row labelled ${target}`);
+  } },
   // Work #814 PR1 (typed vertical ranges). Runs in Sheet after the re-pin that brings PR1.
   { id: "X11", name: "SUM and AVERAGE over part of a column follow edits inside the range only", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
     await newTable(page, "Ranges", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Calc", type: "number" }]);
@@ -3844,9 +3908,9 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X11", "X11b"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X14b", "X11", "X11b"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
-  console.error(`HARNESS: the case list is not 01-53 plus 21a, 22a-22c, 40a, N1-N4, N16, N24, X8–X8d, X9, X9b, X10 and X10b (got ${cases.length}).`);
+  console.error(`HARNESS: expected this case order: ${expectedIds.join(", ")} (got ${cases.length} cases).`);
   await browser.close();
   process.exit(1);
 }
