@@ -79,8 +79,8 @@ def set_formula_cache(path, cell, value):
         for item in source.infolist():
             data = source.read(item.filename)
             if item.filename == sheet_path:
-                pattern = rb'(<c\b[^>]*\br="' + cell.encode() + rb'"[^>]*>.*?<f>SUM\(E5:E6\)</f><v>).*?(</v>.*?</c>)'
-                data, count = re.subn(pattern, rb'\g<1>' + str(value).encode() + rb'\g<2>', data, count=1, flags=re.DOTALL)
+                pattern = rb'(<c\b[^>]*\br="' + cell.encode() + rb'"[^>]*>.*?<f>SUM\(E5:E6\)</f>)<v\b[^>]*(?:/>|>.*?</v>)(</c>)'
+                data, count = re.subn(pattern, rb'\g<1><v>' + str(value).encode() + rb'</v>\g<2>', data, count=1, flags=re.DOTALL)
                 if count != 1:
                     raise ValueError(f'Could not cache formula in {cell}')
             target.writestr(item, data)
