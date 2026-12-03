@@ -12,6 +12,11 @@ OUT = Path(__file__).resolve().parent / 'out'
 
 
 def atom(value):
+    if type(value).__name__ == 'ArrayFormula':
+        return {
+            'text': value.text,
+            'attributes': {key: atom(item) for key, item in vars(value).items() if key != 'text'},
+        }
     if isinstance(value, datetime):
         return value.date().isoformat() if value.time() == time() else value.isoformat()
     if isinstance(value, (date, time)):
@@ -369,7 +374,9 @@ lines = [
 for label, source_key in [('Merges', 'merges'), ('Column widths', 'widths'), ('Number formats', 'formats')]:
     eligible = [row for row in xlsx if row.get('sourceFeatures', {}).get(source_key, 0)]
     kept = sum(bool(row.get('saved')) and source_key not in row.get('diff', {}) for row in eligible)
-    lines.append(f"- {label} kept: {kept}/{len(eligible)}")
+    not_opened = sum(not row['opened'] for row in eligible)
+    lost_on_write = sum(bool(row.get('saved')) and source_key in row.get('diff', {}) for row in eligible)
+    lines.append(f"- {label} kept: {kept}/{len(eligible)}; not opened: {not_opened}; lost on write: {lost_on_write}")
 lines.append(f"- CSVs open: {sum(row['opened'] for row in csv_rows)}/{len(csv_rows)}")
 lines.extend(['', '| XLSX file | Blank data cell |', '|---|---|'])
 lines.extend(f"| `{row['file']}` | {md(blank_edit_result(row))} |" for row in xlsx)

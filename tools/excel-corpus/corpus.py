@@ -3,6 +3,8 @@ import json
 import argparse
 import shutil
 import subprocess
+import zipfile
+import xml.etree.ElementTree as ET
 from urllib.request import urlopen
 from datetime import date, time
 from pathlib import Path
@@ -68,6 +70,22 @@ def formulas(name, title, headers, rows, content):
                     ws.write_datetime(r, c, value, date_fmt if isinstance(value, date) else time_fmt)
                 elif value is not None:
                     ws.write(r, c, value)
+
+
+def set_formula_cache(path, cell, value):
+    sheet_path = 'xl/worksheets/sheet1.xml'
+    ns = {'main': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+    ET.register_namespace('', ns['main'])
+    temp = path.with_suffix('.cached.xlsx')
+    with zipfile.ZipFile(path) as source, zipfile.ZipFile(temp, 'w') as target:
+        for item in source.infolist():
+            data = source.read(item.filename)
+            if item.filename == sheet_path:
+                root = ET.fromstring(data)
+                formula_cell = root.find(f".//main:c[@r='{cell}']", ns)
+                formula_cell.find('main:v', ns).text = str(value)
+                data = ET.tostring(root, encoding='utf-8', xml_declaration=True)
+            target.writestr(item, data)
 
 
 for name, source, desc in [
@@ -140,7 +158,9 @@ for number, kind in [(11, '見積書'), (12, '請求書')]:
     ws.column_dimensions['A'].width = 25
     ws.print_area = 'A1:E7'
     ws.print_options.horizontalCentered = True
-    wb.save(record(f'{number}-{kind}.xlsx', 'Japanese customer document, merged title and address, print area, ¥, tax percent and SUM total. The openpyxl formula has no cached result.'))
+    dst = record(f'{number}-{kind}.xlsx', 'Japanese customer document, merged title and address, print area, ¥, tax percent and cached SUM total.')
+    wb.save(dst)
+    set_formula_cache(dst, 'E7', 36000)
 
 formulas('13-sales-formulas', 'Sales', ['Item', 'Qty', 'Price', 'Region', 'Month', 'Total East', 'Legacy lookup', 'Modern lookup', 'Band', 'Net', 'Period', 'Month start'], [
     ['Paper', 4, 35.7, 'East', 'Nov', ('=SUMIFS(C2:C4,D2:D4,"East",E2:E4,"Nov")', 78.2),
