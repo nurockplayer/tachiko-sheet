@@ -627,6 +627,7 @@ export function SheetShell(props: SheetShellProps) {
     onMoveCells,
     onMoveCellsAt,
     onCopyFormula,
+    onAutoSum,
     onRemoveRows,
     onRenameTable,
     onAddTable,
@@ -2468,7 +2469,7 @@ export function SheetShell(props: SheetShellProps) {
 
   useLayoutEffect(() => { correctPasteReveal(); });
 
-  async function publishCells(run: () => Promise<RowCommandOutcome>, count: number, verb: "Cleared" | "Filled" | "Moved" | "Updated", noun: "clear" | "fill" | "move" | "paste"): Promise<boolean> {
+  async function publishCells(run: () => Promise<RowCommandOutcome>, count: number, verb: "Cleared" | "Filled" | "Moved" | "Updated", noun: "clear" | "fill" | "move" | "paste" | "AutoSum", polite = true): Promise<boolean> {
     const intent = completionIntent();
     rowCommandPendingRef.current = true;
     setCommitPending(true); setLocalError(null); setClipboardMessage(null);
@@ -2477,14 +2478,26 @@ export function SheetShell(props: SheetShellProps) {
       if (liveOccurrenceRef.current !== intent.occurrence || clipboardIdentityRef.current !== collectionIdentity) return false;
       announceClipboard(result.kind === "confirmed" ? `${verb} ${count} cell${count === 1 ? "" : "s"}. Save to keep these changes.`
         : result.kind === "refused" ? result.message
-        : `The ${noun} outcome needs review. Refresh to check it; the ${noun} has not been retried.`, result.kind !== "confirmed", true);
+        : `The ${noun} outcome needs review. Refresh to check it; the ${noun} has not been retried.`, result.kind !== "confirmed", polite);
       return result.kind === "confirmed";
     } catch (error) {
       if (liveOccurrenceRef.current === intent.occurrence && clipboardIdentityRef.current === collectionIdentity) {
-        announceClipboard(explain(error, `The ${noun} could not be confirmed. Refresh to check it before trying again.`), true, true);
+        announceClipboard(explain(error, `The ${noun} could not be confirmed. Refresh to check it before trying again.`), true, polite);
       }
       return false;
     } finally { rowCommandPendingRef.current = false; setCommitPending(false); }
+  }
+
+  function autoSum(position: GridPosition): void {
+    if (!onAutoSum || !witness || !table || columnChangesBlocked || editor || modalInteractionOpen || rowCommandPendingRef.current) return;
+    const at = address(position);
+    const area = selectionRectangle ?? rectangle(at, at);
+    const collection = table.collection.id;
+    const fields = columns.slice(area.left, area.right + 1).map(column => column.id);
+    const rows = displayRows.slice(area.top, area.bottom + 1).map(row => ({
+      collection, position: (storedRowAxis.indices.get(rowEntity(row)) ?? -1) + 1,
+    }));
+    void publishCells(() => onAutoSum(witness, { collection, fields, rows }), fields.length, "Updated", "AutoSum", false);
   }
 
   function clearGrid(position: GridPosition): void {
@@ -4720,6 +4733,14 @@ export function SheetShell(props: SheetShellProps) {
       }
     }
     if (unallocated) return;
+    if (onAutoSum && !draft && !editor && !event.ctrlKey && clipboardPosition(event.target) && (
+      (event.altKey && !event.metaKey && !event.shiftKey && (event.code === "Equal" || event.key === "=")) ||
+      (event.metaKey && event.shiftKey && !event.altKey && event.key.toLowerCase() === "t")
+    )) {
+      event.preventDefault();
+      if (!event.repeat) autoSum(position);
+      return;
+    }
     if (!draft && !editor && wholeRowRange && clipboardPosition(event.target) && !event.altKey) {
       const insert = (event.ctrlKey || (event.metaKey && event.shiftKey))
         && (event.key === "=" || event.key === "+" || (event.shiftKey && event.code === "Equal"));
@@ -6813,6 +6834,10 @@ export function SheetShell(props: SheetShellProps) {
               error={formulaError}
               translationNote={a1Note}
               goToLocked={Boolean(editor) || formulaDraftActive || commitPending}
+              autoSum={onAutoSum ? {
+                disabled: columnChangesBlocked || Boolean(editor) || modalInteractionOpen || !focusedPosition || !rowIndexByEntity.has(focusedPosition.entity),
+                run: () => { if (focusedPosition) autoSum(focusedPosition); },
+              } : undefined}
               onGoTo={goToAddress}
               onGoToCancel={() => { if (focusedPosition) focusCell(focusedPosition.entity, focusedPosition.field); }}
               inputRef={bindFormulaInput}

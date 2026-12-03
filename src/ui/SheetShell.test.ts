@@ -367,6 +367,24 @@ describe("headerless worksheets use the existing grid", () => {
     expect(ui.container.textContent).not.toContain("Nothing was pasted.");
   });
 
+  it("sends the selected fields and stored row positions to AutoSum", async () => {
+    const view = makeView();
+    view.table.rows.splice(1, 0, { id: "hidden-row", key: "hidden_row", fields: [], hidden: true });
+    const onAutoSum = vi.fn(async () => ({ kind: "confirmed" as const }));
+    const ui = await mount(view, { onAutoSum });
+    const anchor = ui.container.querySelector<HTMLElement>(`[data-work-entity="${entityA}"][data-work-field="c-impact"]`)!;
+    await act(async () => anchor.focus());
+    await ui.key("ArrowRight", { shiftKey: true });
+    await ui.key("ArrowDown", { shiftKey: true });
+    await ui.key("=", { altKey: true, code: "Equal" });
+    expect(onAutoSum).toHaveBeenCalledWith(
+      { occurrence: view.occurrence, revision: view.revision },
+      { collection: "col-1", fields: ["c-impact", "c-priority"], rows: [
+        { collection: "col-1", position: 1 }, { collection: "col-1", position: 3 },
+      ] },
+    );
+  });
+
   it.each([false, true])("blocks number formats for unused columns (includes a stored column: %s)", async includesStoredColumn => {
     const view = makeView();
     view.table.columns = [{ ...view.table.columns[0]!, field_type: "auto" }];
