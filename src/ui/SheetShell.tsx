@@ -1554,32 +1554,45 @@ export function SheetShell(props: SheetShellProps) {
   );
   const formulaEntity = projectedFormulaState.target?.entity;
   const formulaField = projectedFormulaState.target?.field;
-  const formulaCollection = table?.collection.id;
   const canRenderFormula = Boolean(projectedFormulaState.source && projectedFormulaState.address && currentness === "current");
   const formulaRender = useMemo(() => {
-    if (!canRenderFormula || !witness || !table || !formulaCollection || !formulaEntity || !formulaField || !onRenderA1Formula) return null;
+    if (!canRenderFormula || !witness || !table || !formulaEntity || !formulaField || !onRenderA1Formula) return null;
     const geometry = a1GeometryFor(
       worksheet ? sheetRows.filter(row => !row.id.startsWith("worksheet-row:")) : sheetRows,
       worksheet ? sheetColumns.slice(0, tableColumns(table).length) : sheetColumns,
       formulaEntity, { rows: [], range: true }, requestByteLimit, headerRow,
     );
     if (!geometry) return null;
-    return { witness, input: { collectionId: formulaCollection, rowEntityId: formulaEntity, targetFieldId: formulaField, geometry } };
-  }, [canRenderFormula, witness, table, formulaCollection, formulaEntity, formulaField, onRenderA1Formula, worksheet, sheetRows, sheetColumns, requestByteLimit, headerRow]);
-  const [renderedFormula, setRenderedFormula] = useState<{ request: typeof formulaRender; source: string } | null>(null);
+    return { witness, input: { collectionId: table.collection.id, rowEntityId: formulaEntity, targetFieldId: formulaField, geometry } };
+  }, [canRenderFormula, witness, table, formulaEntity, formulaField, onRenderA1Formula, worksheet, sheetRows, sheetColumns, requestByteLimit, headerRow]);
+  const [renderedFormula, setRenderedFormula] = useState<{ request: typeof formulaRender; source: string | null } | null>(null);
   useEffect(() => {
     if (!onRenderA1Formula || !formulaRender) return;
     let obsolete = false;
     void onRenderA1Formula(formulaRender.witness, formulaRender.input).then(result => {
-      if (!obsolete && result?.kind === "translated") setRenderedFormula({ request: formulaRender, source: `=${result.source}` });
+      if (!obsolete) setRenderedFormula({ request: formulaRender, source: result?.kind === "translated" ? `=${result.source}` : null });
     }).catch((error: unknown) => {
-      if (!obsolete) setLocalError(error instanceof Error ? error.message : String(error));
+      if (obsolete) return;
+      setRenderedFormula({ request: formulaRender, source: null });
+      setLocalError(error instanceof Error ? error.message : String(error));
     });
     return () => { obsolete = true; };
   }, [onRenderA1Formula, formulaRender]);
   const formulaState = renderedFormula?.request === formulaRender
-    ? { ...projectedFormulaState, source: renderedFormula.source }
+    ? { ...projectedFormulaState, source: renderedFormula.source ?? projectedFormulaState.source }
     : projectedFormulaState;
+  const formulaLoading = formulaRender !== null && renderedFormula?.request !== formulaRender;
+  const pendingFormulaEdit = useRef<{ identity: string; origin: Element | null } | null>(null);
+  useLayoutEffect(() => {
+    const pending = pendingFormulaEdit.current;
+    if (!pending || formulaLoading) return;
+    pendingFormulaEdit.current = null;
+    if (pending.identity !== formulaState.identity || pending.origin !== document.activeElement) return;
+    const input = formulaInputRef.current;
+    if (!input || input.disabled || input.readOnly) return;
+    input.focus();
+    input.select();
+  }, [formulaLoading, formulaState.identity]);
   // A changed, identity-bound draft is unapplied user input: it blocks the same
   // operations as an open cell editor instead of silently vanishing with a new
   // revision. An unchanged bar value is only a selection, not a draft.
@@ -3627,6 +3640,10 @@ export function SheetShell(props: SheetShellProps) {
     if (refuseWhileCellDraft("editing a formula", false)) return;
     setCellSelection(null);
     setClipboardMessage(null);
+    if (formulaLoading) {
+      pendingFormulaEdit.current = { identity: state.identity, origin: document.activeElement };
+      return;
+    }
     requestAnimationFrame(() => {
       const input = formulaInputRef.current;
       if (!input || input.disabled || input.readOnly) return;
@@ -6718,6 +6735,7 @@ export function SheetShell(props: SheetShellProps) {
             <FormulaBar
               state={formulaState}
               draft={formulaDraft}
+              loading={formulaLoading && formulaDraft?.identity !== formulaState.identity}
               pending={commitPending}
               error={formulaError}
               translationNote={a1Note}

@@ -468,17 +468,26 @@ describe("headerless worksheets use the existing grid", () => {
 
   it("shows Work's editable A1 for an imported formula", async () => {
     const view = makeView();
-    view.table.rows[0]!.fields[2]!.formula = { source: 'IF(([.impact] >= 4), "Bulk", "Retail")' };
-    const onRenderA1Formula = vi.fn(async () => ({
-      kind: "translated" as const, revision: view.revision, source: 'IF(B2>=4,"Bulk","Retail")', notes: [],
-    }));
+    view.table.rows[0]!.fields[3]!.formula = { source: 'IF(([.impact] >= 4), "Bulk", "Retail")' };
+    let finishRendering!: () => void;
+    const renderPending = new Promise<void>(resolve => { finishRendering = resolve; });
+    const onRenderA1Formula = vi.fn(async () => {
+      await renderPending;
+      return { kind: "translated" as const, revision: view.revision, source: 'IF(B2>=4,"Bulk","Retail")', notes: [] };
+    });
     const props = { importedSourceName: "typed-formulas.xlsx", onRenderA1Formula };
     const ui = await mount(view, props);
-    await ui.focus("C2");
-    expect(ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')?.value).toBe('=IF(B2>=4,"Bulk","Retail")');
+    await ui.focus("D2");
+    expect(ui.container.querySelector('[data-testid="formula-bar-input"]')).toBeNull();
+    expect(ui.container.querySelector('[data-testid="formula-bar"]')?.textContent).toContain("Loading formula");
+    await ui.key("F2", { shiftKey: true });
+    await act(async () => finishRendering());
+    const input = ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]');
+    expect(input?.value).toBe('=IF(B2>=4,"Bulk","Retail")');
+    expect(document.activeElement).toBe(input);
     expect(onRenderA1Formula).toHaveBeenCalledExactlyOnceWith(
       { occurrence: view.occurrence, revision: view.revision },
-      { collectionId: "col-1", rowEntityId: entityA, targetFieldId: "c-priority",
+      { collectionId: "col-1", rowEntityId: entityA, targetFieldId: "c-notes",
         geometry: { headerRow: 1, rows: [entityA, entityB], columns: ["c-title", "c-impact", "c-priority", "c-notes"] } },
     );
     await ui.focus("B2");
