@@ -3680,7 +3680,11 @@ export function SheetShell(props: SheetShellProps) {
   }
 
   function beginFormulaEdit(position: GridPosition): void {
-    const state = formulaBarState({ viewIdentity: viewKey ?? "", table, columns, displayRows, rowIndexByEntity, focus: position, currentness });
+    const state = formulaBarState({
+      viewIdentity: viewKey ?? "", table, columns,
+      rows: a1RowAxis.items, rowIndexByEntity: a1RowAxis.indices,
+      rowDisplayed: rowIndexByEntity.has(position.entity), headerRow, focus: position, currentness,
+    });
     if (!state.editable || !state.target || controlsLocked || rowCommandPendingRef.current) return;
     if (refuseWhileCellDraft("editing a formula", false)) return;
     setCellSelection(null);
