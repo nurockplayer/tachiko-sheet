@@ -8,6 +8,7 @@ export interface FormulaBarProps {
   state: FormulaBarState;
   /** A draft bound to this exact revision and cell; anything older is ignored. */
   draft: FormulaBarDraft | null;
+  formulaTextUnavailable?: boolean;
   /** A commit is in flight; never accept another submission. */
   pending: boolean;
   /** Work's refusal message, shown verbatim below the bar. */
@@ -103,7 +104,7 @@ export function FormulaBar(props: FormulaBarProps) {
           type="text"
           aria-label={state.label ? `Formula for ${state.label}` : "Formula"}
           aria-describedby={[reasonText ? reasonId : null, props.error ? errorId : null].filter(Boolean).join(" ") || undefined}
-          placeholder={FORMULA_BAR_PLACEHOLDER}
+          placeholder={props.formulaTextUnavailable ? "Formula text is unavailable in A1 notation." : FORMULA_BAR_PLACEHOLDER}
           value={value}
           readOnly={!state.editable}
           disabled={props.pending}

@@ -466,24 +466,31 @@ describe("headerless worksheets use the existing grid", () => {
     expect(ui.onWrite).not.toHaveBeenCalled();
   });
 
-  it("shows Work's editable A1 for an imported formula", async () => {
+  it.each(["translated", "refused"] as const)("keeps an imported formula editable when Work's A1 render is %s", async kind => {
     const view = makeView();
     view.table.rows[0]!.fields[3]!.formula = { source: 'IF(([.impact] >= 4), "Bulk", "Retail")' };
     let finishRendering!: () => void;
     const renderPending = new Promise<void>(resolve => { finishRendering = resolve; });
-    const onRenderA1Formula = vi.fn(async () => {
+    const onRenderA1Formula = vi.fn<NonNullable<SheetShellProps["onRenderA1Formula"]>>(async () => {
       await renderPending;
-      return { kind: "translated" as const, revision: view.revision, source: 'IF(B2>=4,"Bulk","Retail")', notes: [] };
+      return kind === "translated"
+        ? { kind, revision: view.revision, source: 'IF(B2>=4,"Bulk","Retail")', notes: [] }
+        : { kind, code: "unsupported_formula", message: "IF(([.impact] >= 4), ...)", span: { start: 0, end: 0 } };
     });
     const props = { importedSourceName: "typed-formulas.xlsx", onRenderA1Formula };
     const ui = await mount(view, props);
     await ui.focus("D2");
-    expect(ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')?.value).toBe(view.table.rows[0]!.fields[3]!.formula!.source);
-    await ui.key("F2", { shiftKey: true });
+    const input = ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')!;
+    expect(input.value).toBe("");
+    await ui.key("F2");
     await act(async () => finishRendering());
-    const input = ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]');
-    expect(input?.value).toBe('=IF(B2>=4,"Bulk","Retail")');
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+    expect(input.value).toBe(kind === "translated" ? '=IF(B2>=4,"Bulk","Retail")' : "");
+    if (kind === "refused") expect(input.placeholder).toBe("Formula text is unavailable in A1 notation.");
+    expect(input.readOnly).toBe(false);
     expect(document.activeElement).toBe(input);
+    await ui.key("Enter");
+    expect(ui.onCommit).not.toHaveBeenCalled();
     expect(onRenderA1Formula).toHaveBeenCalledWith(
       { occurrence: view.occurrence, revision: view.revision },
       { collectionId: "col-1", rowEntityId: entityA, targetFieldId: "c-notes",

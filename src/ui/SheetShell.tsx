@@ -1555,33 +1555,38 @@ export function SheetShell(props: SheetShellProps) {
   const formulaGeometry = useMemo(() => {
     if (!table || !onRenderA1Formula || currentness !== "current") return null;
     const geometry = a1GeometryFor(
-      worksheet ? sheetRows.filter(row => !row.id.startsWith("worksheet-row:")) : sheetRows,
+      table.rows,
       worksheet ? sheetColumns.slice(0, tableColumns(table).length) : sheetColumns,
       "", { rows: [], range: true }, requestByteLimit, headerRow,
     );
     return geometry ? { geometry, key: JSON.stringify(geometry) } : null;
-  }, [table, onRenderA1Formula, currentness, worksheet, sheetRows, sheetColumns, requestByteLimit, headerRow]);
-  const [enteredA1, setEnteredA1] = useState<{
+  }, [table, onRenderA1Formula, currentness, worksheet, sheetColumns, requestByteLimit, headerRow]);
+  const [enteredInput, setEnteredInput] = useState<{
     occurrence: string;
-    cells: Map<string, { source: string; text: string; geometryKey: string }>;
+    cells: Map<string, { source: string; text: string; geometryKey: string | null | undefined }>;
   } | null>(null);
-  const enteredFormulas = enteredA1?.occurrence === witness?.occurrence ? enteredA1?.cells : undefined;
-  function rememberA1(target: FieldTarget, source: string, text: string, notes: readonly A1TranslationNote[]): void {
+  const enteredFormulas = enteredInput?.occurrence === witness?.occurrence ? enteredInput?.cells : undefined;
+  function rememberFormulaInput(target: FieldTarget, source: string, text: string, notes?: readonly A1TranslationNote[]): void {
     // Work may bind a fixed-looking A1 range to an entire collection. Retain
     // the Work source in that case so editing shows the actual named binding.
-    if (!witness || !formulaGeometry || notes.includes("range_tracks_collection")) return;
+    if (!witness || notes?.includes("range_tracks_collection")) return;
     const key = cellKey(target.entity, target.field);
-    setEnteredA1(previous => {
+    const geometryKey = notes ? formulaGeometry?.key : null;
+    setEnteredInput(previous => {
       const cells = new Map(previous?.occurrence === witness.occurrence ? previous.cells : undefined);
-      cells.set(key, { source, text, geometryKey: formulaGeometry.key });
+      cells.set(key, { source, text, geometryKey });
       return { occurrence: witness.occurrence, cells };
     });
   }
   const formulaTarget = projectedFormulaState.target;
   const formulaKey = formulaTarget ? cellKey(formulaTarget.entity, formulaTarget.field) : "";
   const enteredFormula = enteredFormulas?.get(formulaKey);
-  const enteredText = enteredFormula?.source === projectedFormulaState.source &&
-    enteredFormula.geometryKey === formulaGeometry?.key ? enteredFormula.text : undefined;
+  const matchingInput = enteredFormula?.source === projectedFormulaState.source ? enteredFormula : undefined;
+  const enteredText = matchingInput && (matchingInput.geometryKey === null ||
+    (formulaGeometry && matchingInput.geometryKey === formulaGeometry.key)) ? matchingInput.text : undefined;
+  const showA1 = Boolean(projectedFormulaState.source && (matchingInput
+    ? matchingInput.geometryKey !== null
+    : importedXlsx || hasPositionalAggregate(projectedFormulaState.source)));
   // Start reads for formulas in the first rendered rows, before a selection.
   // Offscreen cells use the same read when focused.
   const warmFormulaTargets = useMemo(() => {
@@ -1590,8 +1595,7 @@ export function SheetShell(props: SheetShellProps) {
       row.fields.filter(field => field.formula && (importedXlsx || hasPositionalAggregate(field.formula.source)))
         .map(field => field.target));
   }, [formulaGeometry, sheetRows, gridRange.start, gridViewportRows, importedXlsx]);
-  const readFocusedFormula = Boolean(projectedFormulaState.address && projectedFormulaState.source && !enteredText &&
-    (importedXlsx || hasPositionalAggregate(projectedFormulaState.source) || enteredFormula?.source === projectedFormulaState.source) &&
+  const readFocusedFormula = Boolean(showA1 && !enteredText &&
     !warmFormulaTargets.some(target => cellKey(target.entity, target.field) === formulaKey));
   const focusFormulaEntity = readFocusedFormula ? formulaTarget?.entity : undefined;
   const focusFormulaField = readFocusedFormula ? formulaTarget?.field : undefined;
@@ -1616,7 +1620,11 @@ export function SheetShell(props: SheetShellProps) {
         if (obsolete) return;
         if (result?.kind === "translated") sources.set(cellKey(target.entity, target.field), `=${result.source}`);
       }
-      setRenderedFormulas({ witness, geometry: formulaGeometry, sources });
+      setRenderedFormulas(previous => ({
+        witness, geometry: formulaGeometry,
+        sources: previous?.witness === witness && previous.geometry === formulaGeometry
+          ? new Map([...previous.sources, ...sources]) : sources,
+      }));
     })().catch((error: unknown) => {
       if (!obsolete) setLocalError(error instanceof Error ? error.message : String(error));
     });
@@ -1624,7 +1632,8 @@ export function SheetShell(props: SheetShellProps) {
   }, [onRenderA1Formula, witness, formulaGeometry, formulaCollection, focusFormulaEntity, focusFormulaField, warmFormulaTargets]);
   const renderedText = renderedFormulas?.witness === witness && renderedFormulas.geometry === formulaGeometry
     ? renderedFormulas.sources.get(formulaKey) : undefined;
-  const formulaState = { ...projectedFormulaState, source: enteredText ?? renderedText ?? projectedFormulaState.source };
+  const formulaText = enteredText ?? (showA1 ? renderedText : projectedFormulaState.source);
+  const formulaState = { ...projectedFormulaState, source: formulaText ?? "" };
   // A changed, identity-bound draft is unapplied user input: it blocks the same
   // operations as an open cell editor instead of silently vanishing with a new
   // revision. An unchanged bar value is only a selection, not a draft.
@@ -3727,7 +3736,7 @@ export function SheetShell(props: SheetShellProps) {
   /**
    * A cell click while the bar or an in-cell formula holds the caret inserts
    * that cell's reference token instead of moving focus or committing. The
-   * token comes from the projection, or from the grid's displayed address
+   * token comes from the projection, or from the cell's stored address
    * when the draft is A1 text.
    */
   function referenceForCell(row: TableRow | null, column: TableColumn, draft: boolean): { token: string; into: "bar" | "cell" } | null {
@@ -3745,9 +3754,9 @@ export function SheetShell(props: SheetShellProps) {
     });
     if (!token) return null;
     const draftText = into === "bar" ? formulaBarDraftValue(formulaState, formulaDraft) : editor?.value ?? "";
-    // A draft that already has [brackets] keeps them; any other draft is A1, the addresses the grid shows.
+    // A draft that already has [brackets] keeps them; any other draft uses A1 addresses.
     if (!onTranslateA1Formula || isTachikoFormulaSource(draftText)) return { token, into };
-    const rowIndex = row ? rowAxis.indices.get(rowEntity(row)) : undefined;
+    const rowIndex = row ? storedRowAxis.indices.get(rowEntity(row)) : undefined;
     const columnIndex = columnAxis.indices.get(column.id);
     if (rowIndex === undefined || columnIndex === undefined) return { token, into };
     return { token: `${a1ColumnLetter(columnIndex)}${a1RowNumber(rowIndex)}`, into };
@@ -3814,7 +3823,7 @@ export function SheetShell(props: SheetShellProps) {
           code: refusal.code,
           message: refusal.message,
           spanText: source.slice(start, end),
-          lastRow: a1RowNumber(sheetRows.length - 1),
+          lastRow: a1RowNumber((storedRows?.length ?? 0) - 1, headerRow),
           lastColumn: a1ColumnLetter(sheetColumns.length - 1),
         }),
         hint,
@@ -3943,7 +3952,7 @@ export function SheetShell(props: SheetShellProps) {
       return;
     }
     // Text without a bracketed Tachiko reference may be Excel's A1 syntax:
-    // Work reads it against the displayed grid before anything is stored.
+    // Work reads it against the stored grid before anything is committed.
     // `state.editable` already means this table admits formulas — a check that
     // must not use `native_table_profile`, because the first formula withdraws
     // that profile while Work keeps accepting formulas in the same table.
@@ -3951,7 +3960,7 @@ export function SheetShell(props: SheetShellProps) {
     // formula with no address commits exactly as it did before translation.
     const references = a1References(source);
     if (onTranslateA1Formula && table && state.editable && !isTachikoFormulaSource(source) && (references.rows.length > 0 || references.range)) {
-      const geometry = a1GeometryFor(sheetRows, sheetColumns, state.target.entity, references, requestByteLimit, headerRow);
+      const geometry = a1GeometryFor(table.rows, sheetColumns, state.target.entity, references, requestByteLimit, headerRow);
       if (!geometry) {
         setFormulaRefusal({ identity: state.identity, message: A1_TOO_MANY_ROWS });
         return;
@@ -3987,13 +3996,15 @@ export function SheetShell(props: SheetShellProps) {
       }
       if (translation) {
         if (await commitFormulaSource(translation.source, then)) {
-          rememberA1(state.target, translation.source, typed, translation.notes);
+          rememberFormulaInput(state.target, translation.source, typed, translation.notes);
           setA1Note(a1NoteText(translation.notes));
         }
         return;
       }
     }
-    await commitFormulaSource(source, then);
+    if (await commitFormulaSource(source, then) && isTachikoFormulaSource(source)) {
+      rememberFormulaInput(state.target, source, typed);
+    }
   }
 
   /** Focus is still where the commit left it: the bar, or the body its disabled input dropped to. */
@@ -4377,7 +4388,7 @@ export function SheetShell(props: SheetShellProps) {
       }
       const intent = completionIntent();
       // A cell formula with no bracketed Tachiko reference may be Excel A1
-      // text: Work reads it against the displayed grid first, under the same
+      // text: Work reads it against the stored grid first, under the same
       // admission rule as the bar (never `native_table_profile`, which one
       // formula withdraws while Work still accepts formulas in that table).
       // The answer belongs to this cell's instance as it is at submit.
@@ -4389,7 +4400,7 @@ export function SheetShell(props: SheetShellProps) {
       // other formula commits exactly as it did before translation.
       if (witness && table && references && (worksheet || tableAdmitsFormulas(table)) && onTranslateA1Formula && !isTachikoFormulaSource(formulaSource) && (references.rows.length > 0 || references.range)) {
         const geometry = a1GeometryFor(
-          worksheet ? sheetRows.filter(row => !row.id.startsWith("worksheet-row:")) : sheetRows,
+          table.rows,
           worksheet ? sheetColumns.slice(0, tableColumns(table).length) : sheetColumns,
           slot.target.entity, references, requestByteLimit, headerRow,
         );
@@ -4454,7 +4465,9 @@ export function SheetShell(props: SheetShellProps) {
         setLocalError([outcome?.message ?? "The formula was not applied. The draft was kept so you can correct it.", hint].filter(Boolean).join(" "));
         return false;
       }
-      if (translatedA1) rememberA1(slot.target, sourceToCommit, editor.value, notes);
+      if (translatedA1 || isTachikoFormulaSource(formulaSource)) {
+        rememberFormulaInput(slot.target, sourceToCommit, editor.value, translatedA1 ? notes : undefined);
+      }
       setA1Note(a1NoteText(notes));
       setEditor(null);
       setLocalError(null);
@@ -4929,7 +4942,8 @@ export function SheetShell(props: SheetShellProps) {
     if (event.key === "Enter" || event.key === "F2") {
       if (formulaCell) {
         event.preventDefault();
-        announceClipboard(FORMULA_BAR_GUIDANCE, false, true);
+        if (event.key === "F2" && showA1 && formulaState.editable) beginFormulaEdit(position);
+        else announceClipboard(FORMULA_BAR_GUIDANCE, false, true);
         return;
       }
       if (!editable) return;
@@ -6769,6 +6783,7 @@ export function SheetShell(props: SheetShellProps) {
             <FormulaBar
               state={formulaState}
               draft={formulaDraft}
+              formulaTextUnavailable={formulaText === undefined}
               pending={commitPending}
               error={formulaError}
               translationNote={a1Note}
@@ -7178,10 +7193,9 @@ export function SheetShell(props: SheetShellProps) {
     if (formulaCell) classes.push("ts-cell--formula");
     const coordinate = { row: rowIndexByEntity.get(entity) ?? -1, column: columnIndex };
     const rangeSelected = !draft && selectionRectangle && coordinate.row >= selectionRectangle.top && coordinate.row <= selectionRectangle.bottom && coordinate.column >= selectionRectangle.left && coordinate.column <= selectionRectangle.right;
-    // The outlined cells of the formula being typed. A1 rows follow the
-    // displayed order, so a sorted view outlines the row the formula uses.
+    // Highlight the same stored rows Work resolves when the formula is applied.
     const sheetRowIndex = rowAxis.indices.get(entity) ?? -1;
-    const referencedRow = draft ? 0 : a1RowNumber(sheetRowIndex);
+    const referencedRow = a1RowNumber(storedRowAxis.indices.get(entity) ?? -1, headerRow);
     const formulaReferenced = !worksheet && !draft && referencedRanges.length > 0
       && referencedRanges.some((range) => referencedRow >= range.top && referencedRow <= range.bottom
         && sheetColumnIndex >= range.left && sheetColumnIndex <= range.right);
