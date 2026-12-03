@@ -466,6 +466,25 @@ describe("headerless worksheets use the existing grid", () => {
     expect(ui.onWrite).not.toHaveBeenCalled();
   });
 
+  it("shows Work's editable A1 for an imported formula", async () => {
+    const view = makeView();
+    view.table.rows[0]!.fields[2]!.formula = { source: 'IF(([.impact] >= 4), "Bulk", "Retail")' };
+    const onRenderA1Formula = vi.fn(async () => ({
+      kind: "translated" as const, revision: view.revision, source: 'IF(B2>=4,"Bulk","Retail")', notes: [],
+    }));
+    const props = { importedSourceName: "typed-formulas.xlsx", onRenderA1Formula };
+    const ui = await mount(view, props);
+    await ui.focus("C2");
+    expect(ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')?.value).toBe('=IF(B2>=4,"Bulk","Retail")');
+    expect(onRenderA1Formula).toHaveBeenCalledExactlyOnceWith(
+      { occurrence: view.occurrence, revision: view.revision },
+      { collectionId: "col-1", rowEntityId: entityA, targetFieldId: "c-priority",
+        geometry: { headerRow: 1, rows: [entityA, entityB], columns: ["c-title", "c-impact", "c-priority", "c-notes"] } },
+    );
+    await ui.focus("B2");
+    expect(ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')?.value).toBe("");
+  });
+
   it("preserves imported headerless Number editing (5 → 6)", async () => {
     const ui = await mount(makeView());
     await ui.focus("B2");

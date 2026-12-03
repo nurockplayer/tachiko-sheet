@@ -638,6 +638,7 @@ export function SheetShell(props: SheetShellProps) {
     onQueryColumnValues,
     onQueryGroupTotals,
     onTranslateA1Formula,
+    onRenderA1Formula,
     onOpenExample,
     onOpenTemplate,
     onOpenSaved,
@@ -1534,7 +1535,7 @@ export function SheetShell(props: SheetShellProps) {
   // Reads only the focused instance's own projected formula (#129): never a
   // column-level rule, a computed-column claim or a neighbour's value.
   const worksheetFormulaLimitation = "Enter worksheet formulas directly in a cell that has a value.";
-  const formulaState = { ...formulaBarState({
+  const projectedFormulaState = { ...formulaBarState({
     viewIdentity: viewKey ?? "",
     table,
     columns: sheetColumns,
@@ -1547,6 +1548,38 @@ export function SheetShell(props: SheetShellProps) {
     // submit is the one busy case that must keep the bar editable for itself.
     locked: props.busy && !commitPending,
   }), ...(worksheet ? { editable: false, reason: worksheetFormulaLimitation } : {}) };
+  const witness: ViewWitness | null = useMemo(
+    () => (view ? { occurrence: view.occurrence, revision: view.revision } : null),
+    [view?.occurrence, view?.revision],
+  );
+  const formulaEntity = projectedFormulaState.target?.entity;
+  const formulaField = projectedFormulaState.target?.field;
+  const formulaCollection = table?.collection.id;
+  const canRenderFormula = Boolean(projectedFormulaState.source && projectedFormulaState.address && currentness === "current");
+  const formulaRender = useMemo(() => {
+    if (!canRenderFormula || !witness || !table || !formulaCollection || !formulaEntity || !formulaField || !onRenderA1Formula) return null;
+    const geometry = a1GeometryFor(
+      worksheet ? sheetRows.filter(row => !row.id.startsWith("worksheet-row:")) : sheetRows,
+      worksheet ? sheetColumns.slice(0, tableColumns(table).length) : sheetColumns,
+      formulaEntity, { rows: [], range: true }, requestByteLimit, headerRow,
+    );
+    if (!geometry) return null;
+    return { witness, input: { collectionId: formulaCollection, rowEntityId: formulaEntity, targetFieldId: formulaField, geometry } };
+  }, [canRenderFormula, witness, table, formulaCollection, formulaEntity, formulaField, onRenderA1Formula, worksheet, sheetRows, sheetColumns, requestByteLimit, headerRow]);
+  const [renderedFormula, setRenderedFormula] = useState<{ request: typeof formulaRender; source: string } | null>(null);
+  useEffect(() => {
+    if (!onRenderA1Formula || !formulaRender) return;
+    let obsolete = false;
+    void onRenderA1Formula(formulaRender.witness, formulaRender.input).then(result => {
+      if (!obsolete && result?.kind === "translated") setRenderedFormula({ request: formulaRender, source: `=${result.source}` });
+    }).catch((error: unknown) => {
+      if (!obsolete) setLocalError(error instanceof Error ? error.message : String(error));
+    });
+    return () => { obsolete = true; };
+  }, [onRenderA1Formula, formulaRender]);
+  const formulaState = renderedFormula?.request === formulaRender
+    ? { ...projectedFormulaState, source: renderedFormula.source }
+    : projectedFormulaState;
   // A changed, identity-bound draft is unapplied user input: it blocks the same
   // operations as an open cell editor instead of silently vanishing with a new
   // revision. An unchanged bar value is only a selection, not a draft.
@@ -3291,11 +3324,6 @@ export function SheetShell(props: SheetShellProps) {
     [],
   );
 
-  const witness: ViewWitness | null = useMemo(
-    () => (view ? { occurrence: view.occurrence, revision: view.revision } : null),
-    [view?.occurrence, view?.revision],
-  );
-
   useEffect(() => {
     columnCompletionRef.current = null;
     completionSuffixRef.current = null;
@@ -3864,7 +3892,7 @@ export function SheetShell(props: SheetShellProps) {
     }
     const typed = formulaBarDraftValue(state, formulaDraft);
     const { source, offset } = formulaBarSource(typed);
-    if (source === state.source) {
+    if (typed === state.source || source === projectedFormulaState.source) {
       setFormulaDraft(null);
       setFormulaRefusal(null);
       return;
@@ -3878,7 +3906,7 @@ export function SheetShell(props: SheetShellProps) {
     // formula with no address commits exactly as it did before translation.
     const references = a1References(source);
     if (onTranslateA1Formula && table && state.editable && !isTachikoFormulaSource(source) && (references.rows.length > 0 || references.range)) {
-      const geometry = a1GeometryFor(sheetRows, sheetColumns, state.target.entity, references, requestByteLimit);
+      const geometry = a1GeometryFor(sheetRows, sheetColumns, state.target.entity, references, requestByteLimit, headerRow);
       if (!geometry) {
         setFormulaRefusal({ identity: state.identity, message: A1_TOO_MANY_ROWS });
         return;

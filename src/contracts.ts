@@ -101,13 +101,16 @@ export type RowCommandOutcome =
   | { kind: "refused"; message: string; fieldType?: string; refusalCode?: string; blankCount?: number; nameFailures?: readonly NameFailure[] }
   | { kind: "recovery" };
 
-/** The A1 text Work translates, its target cell and the grid geometry it reads addresses against. */
-export interface A1TranslationRequest {
+/** The formula's target cell and the grid geometry Work uses for A1 addresses. */
+export interface A1RenderRequest {
   collectionId: string;
   rowEntityId: string;
   targetFieldId: string;
-  text: string;
   geometry: A1Geometry;
+}
+
+export interface A1TranslationRequest extends A1RenderRequest {
+  text: string;
 }
 
 export interface SheetRuntime {
@@ -158,6 +161,7 @@ export interface SheetRuntime {
   queryGroupTotals(witness: ViewWitness, collection: string, dimensions: GroupDimension[], measures: string[], scope: GroupScope): Promise<GroupTotalsOutcome | null>;
   /** Work's read-only Excel A1 translation; null when the kit lacks it or the revision moved. */
   translateA1Formula(witness: ViewWitness, input: A1TranslationRequest): Promise<A1TranslationOutcome | null>;
+  renderA1Formula(witness: ViewWitness, input: A1RenderRequest): Promise<A1TranslationOutcome | null>;
   openFiles(files: FileList, presentOpeningWindow?: PresentOpeningWindow): Promise<WorkbookView>;
   openCanonical(files: readonly CanonicalProjectFile[], importedMetadata?: InteropMetadata, presentOpeningWindow?: PresentOpeningWindow): Promise<WorkbookView>;
   /**
@@ -458,6 +462,7 @@ export interface SheetShellProps {
   onQueryGroupTotals?(witness: ViewWitness, collection: string, dimensions: GroupDimension[], measures: string[], scope: GroupScope): Promise<GroupTotalsOutcome | null>;
   /** Work's read-only Excel A1 translation for the displayed grid geometry. */
   onTranslateA1Formula?(witness: ViewWitness, input: A1TranslationRequest): Promise<A1TranslationOutcome | null>;
+  onRenderA1Formula?(witness: ViewWitness, input: A1RenderRequest): Promise<A1TranslationOutcome | null>;
   onOpenExample(): Promise<void>;
   onOpenTemplate?(id: TemplateId): Promise<void>;
   onOpenSaved(name: string): Promise<void>;
