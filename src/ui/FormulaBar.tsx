@@ -8,8 +8,6 @@ export interface FormulaBarProps {
   state: FormulaBarState;
   /** A draft bound to this exact revision and cell; anything older is ignored. */
   draft: FormulaBarDraft | null;
-  /** Work is preparing this cell's editable formula. */
-  loading?: boolean;
   /** A commit is in flight; never accept another submission. */
   pending: boolean;
   /** Work's refusal message, shown verbatim below the bar. */
@@ -99,7 +97,7 @@ export function FormulaBar(props: FormulaBarProps) {
           onFocus={(event) => event.currentTarget.select()}
           onBlur={() => setTyped(null)}
         />
-        {props.loading ? <span className="ts-formula-input" role="status">Loading formula…</span> : <input
+        <input
           ref={props.inputRef}
           className="ts-formula-input"
           type="text"
@@ -114,7 +112,7 @@ export function FormulaBar(props: FormulaBarProps) {
           data-testid="formula-bar-input"
           onChange={props.onChange ? (event) => props.onChange!(event.currentTarget.value) : undefined}
           onKeyDown={props.onKeyDown}
-        />}
+        />
       </div>
       {/* The reason line is always present, even when empty: the bar sits in
           normal flow above the grid, and a line that appeared or disappeared
