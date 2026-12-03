@@ -466,6 +466,47 @@ describe("headerless worksheets use the existing grid", () => {
     expect(ui.onWrite).not.toHaveBeenCalled();
   });
 
+  it("shows Work's editable A1 for an imported formula", async () => {
+    const view = makeView();
+    view.table.rows[0]!.fields[3]!.formula = { source: 'IF(([.impact] >= 4), "Bulk", "Retail")' };
+    let finishRendering!: () => void;
+    const renderPending = new Promise<void>(resolve => { finishRendering = resolve; });
+    const onRenderA1Formula = vi.fn(async () => {
+      await renderPending;
+      return { kind: "translated" as const, revision: view.revision, source: 'IF(B2>=4,"Bulk","Retail")', notes: [] };
+    });
+    const props = { importedSourceName: "typed-formulas.xlsx", onRenderA1Formula };
+    const ui = await mount(view, props);
+    await ui.focus("D2");
+    expect(ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')?.value).toBe(view.table.rows[0]!.fields[3]!.formula!.source);
+    await ui.key("F2", { shiftKey: true });
+    await act(async () => finishRendering());
+    const input = ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]');
+    expect(input?.value).toBe('=IF(B2>=4,"Bulk","Retail")');
+    expect(document.activeElement).toBe(input);
+    expect(onRenderA1Formula).toHaveBeenCalledWith(
+      { occurrence: view.occurrence, revision: view.revision },
+      { collectionId: "col-1", rowEntityId: entityA, targetFieldId: "c-notes",
+        geometry: { headerRow: 1, rows: [entityA, entityB], columns: ["c-title", "c-impact", "c-priority", "c-notes"] } },
+    );
+    await ui.focus("B2");
+    expect(ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')?.value).toBe("");
+  });
+
+  it.each(["([beta.impact] + [.impact])", "LOOKUP(999, [table.key:column], [table.label:column])"])(
+    "keeps a native named formula immediately editable: %s", async source => {
+      const view = makeView();
+      view.table.rows[0]!.fields[2]!.formula = { source };
+      const onRenderA1Formula = vi.fn(async () => ({
+        kind: "translated" as const, revision: view.revision, source: "B2+B3", notes: [],
+      }));
+      const ui = await mount(view, { importedSourceName: null, onWriteCellAt: undefined, onRenderA1Formula });
+      await ui.focus("C2");
+      expect(ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')?.value).toBe(source);
+      expect(onRenderA1Formula).not.toHaveBeenCalled();
+    },
+  );
+
   it("preserves imported headerless Number editing (5 → 6)", async () => {
     const ui = await mount(makeView());
     await ui.focus("B2");

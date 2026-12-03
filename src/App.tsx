@@ -2658,6 +2658,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
           onQueryColumnValues={queryColumnValues}
           onQueryGroupTotals={queryGroupTotals}
           onTranslateA1Formula={translateA1Formula}
+          onRenderA1Formula={runtime.renderA1Formula}
           onOpenExample={openExample}
           onOpenTemplate={openTemplate}
           onOpenSaved={openSaved}

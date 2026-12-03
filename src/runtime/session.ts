@@ -42,6 +42,7 @@ import {
   type CellStyleRows,
   type PasteCellInput,
   type ColumnInitializer,
+  type A1RenderRequest,
   type A1TranslationRequest,
   type ConfirmedPublication,
   type SheetRuntime,
@@ -1043,21 +1044,19 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     };
   }
 
-  /**
-   * Work's read-only A1 translation at the grid geometry the sheet displays.
-   * The bar forwards the user's text unchanged; Work owns parsing, references
-   * and the readable refusal with its UTF-8 byte span.
-   */
-  function translateA1Formula(
+  /** Work's read-only A1 translation or rendering at the displayed grid geometry. */
+  function readA1Formula(
     witness: ViewWitness,
-    input: A1TranslationRequest,
+    input: A1RenderRequest | A1TranslationRequest,
   ): Promise<A1TranslationOutcome | null> {
     return enqueue(async () => {
       const expected = epoch;
       const { kit, client } = await loadKitOnce();
       assertUsable(expected);
-      const translate = client.translateA1Formula;
-      if (typeof translate !== "function") return null;
+      const request = "text" in input
+        ? client.translateA1Formula?.bind(client, { ...input, expectedRevision: witness.revision })
+        : client.renderA1Formula?.bind(client, { ...input, expectedRevision: witness.revision });
+      if (!request) return null;
       // An advisory read queued behind a change that moved the revision is obsolete; skip it.
       const live = session();
       if (witness.occurrence !== live.scope || witness.revision !== live.revision) return null;
@@ -1065,14 +1064,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       try {
         translation = await afterUsable(
           expected,
-          dispatch(kit, () => translate.call(client, {
-            expectedRevision: witness.revision,
-            collectionId: input.collectionId,
-            rowEntityId: input.rowEntityId,
-            targetFieldId: input.targetFieldId,
-            text: input.text,
-            geometry: input.geometry,
-          })),
+          dispatch(kit, request),
         );
       } catch (error) {
         const refusal = a1Refusal(kit, error);
@@ -2044,7 +2036,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
   return {
     get requestByteLimit() { return requestByteLimit; },
     prepare,
-    addTable, rangeToTable, newTable, newBlankWorkbook, writeCellAt, insertRow, editCells, moveCells, moveCellsAt, pasteCells, pasteCellsAt, addColumn, setColumnRequiredness, setColumnConstraint, setColumnNumberFormat, setColumnDateFormat, setColumnAlignment, setCellStyle, setColumnWidth, setTableVisibility, queryCapacity, querySelectionStatistics, queryColumnTotals, queryDistinctValues, queryGroupTotals, translateA1Formula, copyFormula, renameTable, deleteTable, moveCollection, renameColumn, removeColumn, moveColumn, removeRows, duplicateCollection, openFiles, openCanonical, openOpaque, openWorkFile, exportWorkFile, read, selectCollection, readFields, edit, editConfirmed, trackerHistory, exportCanonical, exportOpaque,
+    addTable, rangeToTable, newTable, newBlankWorkbook, writeCellAt, insertRow, editCells, moveCells, moveCellsAt, pasteCells, pasteCellsAt, addColumn, setColumnRequiredness, setColumnConstraint, setColumnNumberFormat, setColumnDateFormat, setColumnAlignment, setCellStyle, setColumnWidth, setTableVisibility, queryCapacity, querySelectionStatistics, queryColumnTotals, queryDistinctValues, queryGroupTotals, translateA1Formula: readA1Formula, renderA1Formula: readA1Formula, copyFormula, renameTable, deleteTable, moveCollection, renameColumn, removeColumn, moveColumn, removeRows, duplicateCollection, openFiles, openCanonical, openOpaque, openWorkFile, exportWorkFile, read, selectCollection, readFields, edit, editConfirmed, trackerHistory, exportCanonical, exportOpaque,
     listKeyedGroupedSumBindings, createKeyedGroupedSum, queryKeyedGroupedSum, discoverKeyedGroupedSums,
     inspectSpreadsheet, importSpreadsheet, previewCleanup, commitCleanup, exportSpreadsheet, exportSpreadsheetOverwrite, exportNativeTables, validateImportedProject, close,
   };

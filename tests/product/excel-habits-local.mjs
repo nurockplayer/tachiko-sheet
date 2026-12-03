@@ -3750,6 +3750,87 @@ sys.stdout.buffer.write(target.getvalue())
     table = await projection(page);
     assert.equal(fieldAt(table, 0, 2)?.calculated?.result?.value, "2026-12-05", "the Date formula built by clicking did not calculate 2026-12-05");
   } },
+  { id: "X12", name: "Text and Date formula columns survive XLSX export and re-import through the preview", tier: "A", budgetMs: 120_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "Typed out", [
+      { name: "Qty", type: "number" }, { name: "Label", type: "text" }, { name: "Due", type: "date" },
+    ]);
+    await addRow(page, ["5"], 1);
+    let table = await projection(page);
+    await replaceCell(page, cellIdFor(table, 0, 1), '=IF(A2>=4,"Bulk","Retail")');
+    await waitForCellText(page, cellIdFor(table, 0, 1), "Bulk");
+    await replaceCell(page, cellIdFor(table, 0, 2), "=DATE(2026,12,A2)");
+    await settle(page);
+    await page.getByRole("tab", { name: "Import & export", exact: true }).click();
+    await page.getByRole("button", { name: "Prepare XLSX", exact: true }).click();
+    const download = page.waitForEvent("download");
+    await page.getByRole("dialog", { name: "Confirm download", exact: true }).getByRole("button", { name: "Download", exact: true }).click();
+    const file = await (await download).path();
+    // Re-open it the way a user opens any Excel file, keeping the preview's suggested column types.
+    await home(page);
+    await (await homeImportInput(page)).setInputFiles({ name: "typed-formulas.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: await readFile(file) });
+    const preview = page.getByRole("dialog", { name: "Review import preview", exact: true });
+    await preview.waitFor();
+    await preview.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(page);
+    table = await projection(page);
+    const label = cellIdFor(table, 0, 1);
+    const due = cellIdFor(table, 0, 2);
+    await waitForCellText(page, label, "Bulk");
+    assert.equal(fieldAt(table, 0, 2)?.calculated?.result?.value, "2026-12-05", "the imported Date formula did not calculate 2026-12-05");
+    await page.getByTestId(label).click();
+    assert.equal(await page.getByTestId("formula-bar-input").inputValue(), '=IF(A2>=4,"Bulk","Retail")', "the imported Text cell lost its formula");
+    await page.getByTestId(due).click();
+    assert.equal(await page.getByTestId("formula-bar-input").inputValue(), "=DATE(2026,12,A2)", "the imported Date cell lost its formula");
+    // The imported formulas are live: editing Qty recalculates both.
+    await replaceCell(page, cellIdFor(table, 0, 0), "2");
+    await waitForCellText(page, label, "Retail");
+    table = await projection(page);
+    assert.equal(fieldAt(table, 0, 2)?.calculated?.result?.value, "2026-12-02", "the imported Date formula did not recalculate");
+  } },
+  // Work #814 PR1 (typed vertical ranges). Runs in Sheet after the re-pin that brings PR1.
+  { id: "X11", name: "SUM and AVERAGE over part of a column follow edits inside the range only", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "Ranges", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Calc", type: "number" }]);
+    const items = [["a", "1"], ["b", "2"], ["c", "3"], ["d", "4"], ["e", "5"]];
+    for (const [index, values] of items.entries()) await addRow(page, values, index + 1);
+    let table = await projection(page);
+    const calc = (row) => cellIdFor(table, row, 2);
+    // Excel habit: type a partial-range SUM by hand. B2:B4 = rows a..c = 1+2+3.
+    await replaceCell(page, calc(0), "=SUM(B2:B4)");
+    await waitForCellText(page, calc(0), "6");
+    await replaceCell(page, calc(1), "=AVERAGE(B3:B6)");
+    await waitForCellText(page, calc(1), "3.5");
+    await page.getByTestId(calc(0)).click();
+    assert.equal(await page.getByTestId("formula-bar-input").inputValue(), "=SUM(B2:B4)", "the formula bar does not show the partial range");
+    // An edit inside the range changes the result; an edit outside does not.
+    await replaceCell(page, cellIdFor(table, 1, 1), "10");
+    await waitForCellText(page, calc(0), "14");
+    await replaceCell(page, cellIdFor(table, 4, 1), "50");
+    await settle(page);
+    assert.equal((await page.getByTestId(calc(0)).textContent()).trim(), "14", "an edit outside B2:B4 changed the SUM");
+    await waitForCellText(page, calc(1), "16.75");
+    // Undo restores the earlier result.
+    await page.keyboard.press("Control+z");
+    await waitForCellText(page, calc(1), "5.5");
+    // A filter hides rows from view only; the SUM still covers them, as in Excel.
+    await filterValues(page, "Item", ["a", "c", "d", "e"]);
+    await waitForCellText(page, calc(0), "14");
+    table = await projection(page);
+    assert.equal(fieldAt(table, 0, 2)?.calculated?.value ?? fieldAt(table, 0, 2)?.calculated?.result?.value, 14, "filtering changed the SUM over B2:B4");
+  } },
+  // Work #814 PR1: Excel habit of typing a range past the current data, then adding rows.
+  { id: "X11b", name: "A SUM typed past the last row picks up rows added later", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "Ahead", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Total", type: "number" }]);
+    const items = [["a", "1"], ["b", "2"], ["c", "3"], ["d", "4"], ["e", "5"]];
+    for (const [index, values] of items.entries()) await addRow(page, values, index + 1);
+    let table = await projection(page);
+    const total = cellIdFor(table, 0, 2);
+    await replaceCell(page, total, "=SUM(B2:B10)");
+    await waitForCellText(page, total, "15");
+    await addRow(page, ["f", "7"], 6);
+    await waitForCellText(page, total, "22");
+    await page.keyboard.press("Control+z");
+    await waitForCellText(page, total, "15");
+  } },
 ];
 
 function withTimeout(promise, ms) {
@@ -3763,7 +3844,7 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X11", "X11b"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
   console.error(`HARNESS: the case list is not 01-53 plus 21a, 22a-22c, 40a, N1-N4, N16, N24, X8–X8d, X9, X9b, X10 and X10b (got ${cases.length}).`);
   await browser.close();

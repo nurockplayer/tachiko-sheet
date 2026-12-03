@@ -33,6 +33,11 @@ export const FORMULA_BAR_UNKNOWN = "The current work is not confirmed. Use Refre
 export const FORMULA_BAR_LOCKED = "An operation is in progress; formula editing is disabled until it finishes.";
 export { FORMULA_BAR_GUIDANCE } from "./clipboard.js";
 
+/** Work's positional aggregate projection carries stored row bounds in its reference. */
+export function hasPositionalAggregate(source: string): boolean {
+  return /\[[^\[\]:]+:(?:sum|average|count|min|max):\d+:\d+\]/.test(source);
+}
+
 export function formulaBarState(input: {
   viewIdentity: string;
   table: WorkbookView["table"] | null;

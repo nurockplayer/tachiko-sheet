@@ -695,6 +695,12 @@ export type TrackerCommand = {
         input: ScalarEditInput;
     }>;
 } | {
+    type: "sort_table";
+    expected_revision: string;
+    collection: string;
+    sort: ViewSortKey[];
+    filters?: ViewFilter[];
+} | {
     type: "remove_table_rows";
     expected_revision: string;
     collection: string;
