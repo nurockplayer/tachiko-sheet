@@ -3,7 +3,7 @@ import { projectTransferFromEntries, projectTransferFromFiles, type CanonicalPro
 import type { ImportOptions, ImportSelection, ImportedWindowProjection, InteropMetadata, SpreadsheetExport, SpreadsheetFormat } from "./runtime/interop-protocol.ts";
 import { DesignerRuntimeError, type DesignerClient } from "./runtime/client.ts";
 import { isCapacityFailure, isFormulaFailure } from "./runtime/protocol.ts";
-import type { CanonicalProjectFile, CanonicalTreeExport, OccurrenceProjection, OpenedProjection, OpenedWindowProjection, NewTableColumnInput, ProjectExport, FieldConstraintInput, NumberFormat, DateFormat, CellStyleChange, FieldTarget, PublicationProjection, SelectionStatisticsRange, DuplicateCollectionProjection, PasteCellInput, PositionalCellMove, CapacityProjection, ProjectInspectionProjection } from "./runtime/protocol.ts";
+import type { CanonicalProjectFile, CanonicalTreeExport, OccurrenceProjection, OpenedProjection, OpenedWindowProjection, NewTableColumnInput, ProjectExport, FieldConstraintInput, NumberFormat, DateFormat, CellStyleChange, FieldTarget, PublicationProjection, SelectionStatisticsRange, DuplicateCollectionProjection, PasteCellInput, PositionalCellMove, AutoSumProjection, AutoSumSelection, CapacityProjection, ProjectInspectionProjection } from "./runtime/protocol.ts";
 export declare const EXPERIMENTAL_CLIENT_KIT_ID = "tachiko-designer-client-kit/v0-experimental";
 /**
  * Public client surface exposed by the experimental kit.
@@ -19,6 +19,8 @@ export interface ExperimentalDesignerClient extends DesignerClient {
     renderA1Formula(input: RenderA1FormulaInput): Promise<A1Translation>;
     pasteCellsAt(expectedRevision: string, collection: string, row: number, column: number, rows: PasteCellInput[][]): Promise<PublicationProjection>;
     moveCellsAt(expectedRevision: string, collection: string, moves: PositionalCellMove[]): Promise<PublicationProjection>;
+    /** Write live totals just below the selection in one undoable revision. */
+    autoSum(expectedRevision: string, selection: AutoSumSelection): Promise<AutoSumProjection>;
     rangeToTable(expectedRevision: string, range: SelectionStatisticsRange, name: string, hasHeader: boolean): Promise<DuplicateCollectionProjection>;
     queryCapacity(expectedRevision?: string): Promise<CapacityProjection>;
     /** Classify raw input in one Auto scalar cell. */
@@ -83,5 +85,5 @@ export { DesignerRuntimeError, isCapacityFailure, isFormulaFailure, projectTrans
 export type { CellStyleChange, DesignerClient };
 export type { CanonicalProjectTransferEntry } from "./host/project-transfer.ts";
 export type { ImportedWindowProjection } from "./runtime/interop-protocol.ts";
-export type { BootstrapProjection, ProjectInspectionProjection, CapacityFailureProjection, CapacityLimitName, CapacityLimits, CapacityProjection, CapacityUsage, CanonicalProjectFile, CanonicalTreeExport, CalculationProjection, CollectionSummary, ColumnProjection, CellAlignment, CellStylingCapability, ConstraintFailureProjection, ConstraintFailureReason, DiagnosticProjection, FailureCode, FailureProjection, FieldConstraint, FieldConstraintInput, NumberFormat, DateFormat, FieldBatchProjection, FormulaFailureCode, FormulaFailureProjection, FieldDependencyProjection, FieldExplanationProjection, FieldProjection, FieldTarget, NewTableColumnInput, SelectionStatisticsRange, DuplicateCollectionProjection, PasteCellInput, PositionalCellMove, AutoDateOrder, ScalarEditInput, TrackerCommand, OpenedProjection, OpenedWindowProjection, OccurrenceProjection, ProjectExport, PublicationProjection, StoredValueProjection, TableProjection, } from "./runtime/protocol.ts";
+export type { BootstrapProjection, ProjectInspectionProjection, CapacityFailureProjection, CapacityLimitName, CapacityLimits, CapacityProjection, CapacityUsage, CanonicalProjectFile, CanonicalTreeExport, CalculationProjection, CollectionSummary, ColumnProjection, CellAlignment, CellStylingCapability, ConstraintFailureProjection, ConstraintFailureReason, DiagnosticProjection, FailureCode, FailureProjection, FieldConstraint, FieldConstraintInput, NumberFormat, DateFormat, FieldBatchProjection, FormulaFailureCode, FormulaFailureProjection, FieldDependencyProjection, FieldExplanationProjection, FieldProjection, FieldTarget, NewTableColumnInput, SelectionStatisticsRange, DuplicateCollectionProjection, PasteCellInput, PositionalCellMove, AutoSumProjection, AutoSumRefusalCode, AutoSumSelection, AutoDateOrder, ScalarEditInput, TrackerCommand, OpenedProjection, OpenedWindowProjection, OccurrenceProjection, ProjectExport, PublicationProjection, StoredValueProjection, TableProjection, } from "./runtime/protocol.ts";
 export type { A1Geometry, A1SheetGeometry, A1Translation, A1TranslationNote, A1RefusalCode, RenderA1FormulaInput, TranslateA1FormulaInput } from "./runtime/protocol.ts";

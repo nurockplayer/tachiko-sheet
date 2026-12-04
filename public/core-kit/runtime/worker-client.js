@@ -181,6 +181,9 @@ export class WorkerDesignerClient {
     async moveCellsAt(expectedRevision, collection, moves) {
         return this.trackerCommand({ type: "move_cells_at", expected_revision: expectedRevision, collection, moves });
     }
+    async autoSum(expectedRevision, selection) {
+        return expectResponse("auto_sum", await this.#command({ ...selection, type: "auto_sum", expected_revision: expectedRevision }));
+    }
     async newTable(name, columns) {
         return expectResponse("opened", await this.#command({ type: "new_table", occurrence_id: freshOccurrenceId(), name, columns }));
     }
@@ -662,6 +665,7 @@ function expectResponse(type, response) {
         case "published":
             validatePublication(response.payload);
             break;
+        case "auto_sum":
         case "duplicated":
         case "keyed_grouped_sum_published":
             validatePublication(response.payload.publication);

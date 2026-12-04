@@ -216,9 +216,9 @@ export type ComparisonOperator = "=" | "<>" | "<" | "<=" | ">" | ">=";
 export type ScalarLiteral = number | string | boolean;
 /**
  * One AND-ed view filter. Comparisons and sets match only same-kind values;
- * blanks match `is_blank`. The `display_*` filters compare the text the grid
- * shows, on every column kind including Reference, where a blank, failed,
- * unavailable or Reference cell has the text `""`.
+ * blanks match `is_blank`. Published Auto formula failures match `not_blank`
+ * and display their error codes. The `display_*` filters compare display text
+ * on every column kind. Blank, unavailable, and Reference cells use `""`.
  */
 export type ViewFilter = {
     kind: "text_equals";
@@ -249,13 +249,13 @@ export type ViewFilter = {
     field: string;
     values: ScalarLiteral[];
 }
-/** Trimmed, case-insensitive containment; an empty value matches blank cells. */
+/** Trimmed, case-insensitive containment. An empty value matches every row. */
  | {
     kind: "display_contains";
     field: string;
     value: string;
 }
-/** Exact display-text equality with no folding; `""` means blank. */
+/** Exact display-text equality with no folding. `""` matches empty display text. */
  | {
     kind: "display_in";
     field: string;
@@ -264,7 +264,9 @@ export type ViewFilter = {
 /**
  * One sort key. `text_order` stays `bytes` (UTF-8) by default; `natural` orders
  * Text case-insensitively with digit runs compared as numbers, and has no
- * effect on other column kinds.
+ * effect on other column kinds. Blanks sort last in both directions. Auto
+ * formula errors sort after text and logical values ascending, and before
+ * them descending.
  */
 export type ViewSortKey = {
     field: string;
@@ -592,7 +594,8 @@ export type CapacityFailureProjection = FailureProjection & {
 /** Validate the detailed wire payload for a capacity refusal. */
 export declare function isCapacityFailure(failure: FailureProjection): failure is CapacityFailureProjection;
 /** Known runtime failure codes, while allowing forward-compatible additions. */
-export type FailureCode = "invalid_column_width" | "last_table" | "table_referenced" | "required_values_missing" | "capacity_exceeded" | (string & {});
+export type FailureCode = "invalid_column_width" | "last_table" | "table_referenced" | "required_values_missing" | "capacity_exceeded" | AutoSumRefusalCode | (string & {});
+export type AutoSumRefusalCode = "stale_revision" | "auto_sum_cross_table" | "auto_sum_non_contiguous" | "auto_sum_invalid_selection" | "auto_sum_unsupported_column" | "auto_sum_destination_occupied" | "capacity_exceeded";
 /**
  * Stable refusal codes for `updateFormula`. Each failure carries a human
  * message in `FailureProjection.message`. Syntax and reference failures add
@@ -625,6 +628,19 @@ export type PositionalCellMove = {
     from: FieldTarget;
     row: number;
     column: number;
+};
+export type AutoSumSelection = {
+    collection: string;
+    fields: string[];
+    /** Each row carries its collection and its one-based stored position. */
+    rows: Array<{
+        collection: string;
+        position: number;
+    }>;
+};
+export type AutoSumProjection = {
+    publication: PublicationProjection;
+    targets: FieldTarget[];
 };
 export type TrackerCommand = {
     type: "promote_first_row_to_headers";
@@ -700,6 +716,7 @@ export type TrackerCommand = {
     collection: string;
     sort: ViewSortKey[];
     filters?: ViewFilter[];
+    keep_entities?: string[];
 } | {
     type: "remove_table_rows";
     expected_revision: string;
@@ -948,7 +965,10 @@ export type DesignerRequest = {
     range: SelectionStatisticsRange;
     name: string;
     has_header: boolean;
-} | {
+} | (AutoSumSelection & {
+    type: "auto_sum";
+    expected_revision: string;
+}) | {
     type: "duplicate_collection";
     expected_revision: string;
     collection: string;
@@ -1134,6 +1154,9 @@ export type DesignerResponse = {
 } | {
     type: "published";
     payload: PublicationProjection;
+} | {
+    type: "auto_sum";
+    payload: AutoSumProjection;
 } | {
     type: "duplicated";
     payload: DuplicateCollectionProjection;
