@@ -236,10 +236,10 @@ export function createMutationCompletion(port: MutationCompletionPort) {
         (command.kind === "rows" && (failure?.constraint_failure != null || failure?.code === "invalid_constraint_declaration"));
       // A column-rule refusal is worded with the column's name, never its id.
       const ruleMessage = constraintMessage(failure?.constraint_failure, (field) => current?.table.columns.find((column) => column.id === field)?.display_name);
-      const message = command.kind === "rows" && command.verbatimRefusal && failure?.message
-        ? failure.message
-        : failure && isCapacityFailure(failure as FailureProjection)
-          ? capacityMessage(failure as CapacityFailureProjection, capacityTableName(failure.collection))
+      const message = failure && isCapacityFailure(failure as FailureProjection)
+        ? capacityMessage(failure as CapacityFailureProjection, capacityTableName(failure.collection))
+        : command.kind === "rows" && command.verbatimRefusal && failure?.message
+          ? failure.message
           : ruleMessage ?? (verbatim && typeof failure?.message === "string" && failure.message.length > 0
             ? failure.message
             : describe(error, command.kind === "scalar" ? "The change was not applied." : command.kind === "rows" ? "The row change was not applied." : command.kind === "cleanup" ? "The cleanup was not applied." : "The cross-table summary was not created."));

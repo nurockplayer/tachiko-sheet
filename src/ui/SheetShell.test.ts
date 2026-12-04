@@ -197,7 +197,7 @@ function render(props: Partial<SheetShellProps>): string {
   return renderToStaticMarkup(createElement(SheetShell, makeProps(props)));
 }
 
-it("lets an XLSX import explicitly choose Text from the Auto suggestion", async () => {
+it("shows the selectable Keep as in Excel choice for an XLSX import", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const container = document.createElement("div");
   document.body.append(container);
@@ -217,15 +217,12 @@ it("lets an XLSX import explicitly choose Text from the Auto suggestion", async 
       metadata: null, ledger: [], cleanupPreview: null, downloadStatus: "idle", downloadError: null,
     } }))));
     const selectors = container.querySelectorAll<HTMLSelectElement>(".ts-import-column select");
-    expect(Array.from(selectors, select => select.selectedOptions[0]?.textContent)).toEqual(["Auto (Text fallback)", "Auto (Text fallback)"]);
-    await act(async () => {
-      selectors[0]!.value = "text";
-      selectors[0]!.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(selectors[0]!.selectedOptions[0]?.textContent).toBe("Text");
+    expect(Array.from(selectors, select => select.selectedOptions[0]?.textContent)).toEqual(["Keep as in Excel", "Keep as in Excel"]);
+    expect(selectors[0]!.querySelector<HTMLOptionElement>('option[value="auto"]')?.disabled).toBe(false);
+    expect(container.textContent).toContain("Numbers stay numbers and text stays text, as in your file.");
     const importButton = Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Import file")!;
     await act(async () => importButton.click());
-    expect(onImportCandidate).toHaveBeenCalledExactlyOnceWith({ column_types: [["text", "auto"]], extra_columns: [[]] });
+    expect(onImportCandidate).toHaveBeenCalledExactlyOnceWith({ column_types: [["auto", "auto"]], extra_columns: [[]] });
   } finally {
     await act(async () => root.unmount());
     container.remove();
@@ -383,6 +380,39 @@ describe("headerless worksheets use the existing grid", () => {
         { collection: "col-1", position: 1 }, { collection: "col-1", position: 3 },
       ] },
     );
+  });
+
+  it("keeps AutoSum unavailable while the formula bar has a draft", async () => {
+    const onAutoSum = vi.fn(async () => ({ kind: "confirmed" as const }));
+    const ui = await mount(makeView(), { onAutoSum });
+    await ui.focus("B2");
+    const input = ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "=1+2");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const button = ui.container.querySelector<HTMLButtonElement>('[aria-label="AutoSum"]')!;
+    expect(button.disabled).toBe(true);
+    await ui.focus("B2");
+    await ui.key("=", { altKey: true, code: "Equal" });
+    expect(onAutoSum).not.toHaveBeenCalled();
+    await act(async () => input.focus());
+    await ui.key("Escape");
+    expect(button.disabled).toBe(false);
+  });
+
+  it("keeps AutoSum unavailable while the cell editor has a draft", async () => {
+    const onAutoSum = vi.fn(async () => ({ kind: "confirmed" as const }));
+    const ui = await mount(makeView(), { onAutoSum });
+    await ui.focus("B2");
+    await ui.type("draft");
+    const button = ui.container.querySelector<HTMLButtonElement>('[aria-label="AutoSum"]')!;
+    expect(button.disabled).toBe(true);
+    await ui.key("=", { altKey: true, code: "Equal" });
+    expect(onAutoSum).not.toHaveBeenCalled();
+    await ui.key("Escape");
+    expect(button.disabled).toBe(false);
+    expect(onAutoSum).not.toHaveBeenCalled();
   });
 
   it.each([false, true])("blocks number formats for unused columns (includes a stored column: %s)", async includesStoredColumn => {
@@ -1517,8 +1547,8 @@ describe("keyboard history queue", () => {
     else { expect(onCommit).not.toHaveBeenCalled(); expect(input.value).toBe("=SUM("); }
   });
 
-  it.each(["sort", "filter"])("clears the copied outline after local %s", async change => {
-    const ui = await mount();
+  it.each(["sort", "filter"])("clears the copied outline after a %s", async change => {
+    const ui = await mount({ onSortTable: async () => ({ kind: "confirmed" }) });
     const data = new DataTransfer();
     await act(async () => { ui.cell().dispatchEvent(new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData: data })); });
     expect(ui.container.querySelector('[class*="ts-cell--copied"]')).not.toBeNull();
@@ -2872,17 +2902,12 @@ describe("SheetShell static rendering", () => {
     expect(markup).not.toContain("Decision notes");
   });
 
-  it("describes the client-only sort and filter status in one line", () => {
+  it("describes the Table filter status in one line", () => {
     const columns = tableColumns(makeView().table);
     expect(rowViewStatusText(columns, {}, 2, 2)).toBe(null);
-    expect(rowViewStatusText(columns, { sort: { field: "c-impact", direction: "desc" } }, 2, 2))
-      .toBe("Sorted by impact ↓");
     expect(rowViewStatusText(columns, { filters: [{ field: "c-title", kind: "contains", text: "alpha" }] }, 12, 40))
       .toBe("Showing 12 of 40 rows");
-    expect(rowViewStatusText(columns, {
-      sort: { field: "c-title", direction: "asc" },
-      filters: [{ field: "c-title", kind: "contains", text: "alpha" }],
-    }, 12, 40)).toBe("Sorted by title ↑ · Showing 12 of 40 rows");
+
   });
 
   it.each([false, true])("keeps sort and filter on a table without native editing (compact=%s)", compact => {

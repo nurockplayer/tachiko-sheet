@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { expect } from "@playwright/test";
 import { chromium } from "playwright-core";
 import { LOCAL_ORIGIN, installDistRoutes } from "./dist-routes.mjs";
 import { homeImportInput, openFolder, openReleasePlanExample, waitForColdHome } from "./home-entry.mjs";
@@ -479,7 +480,7 @@ const cases = [
     assert.ok(selected.length > 0 && selected.every(value => value === "true"));
     await menu.getByRole("menuitem", { name: "Sort Z → A" }).click();
     await menu.waitFor({ state: "hidden" });
-    assert.match(await header.textContent(), /↓/);
+    await expect(cells).toHaveText(["資料", "發版", "測試"]);
     await header.locator(".ts-col-head").focus();
     await page.keyboard.press("Shift+F10");
     await menu.waitFor();

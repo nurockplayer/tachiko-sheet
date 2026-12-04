@@ -53,6 +53,7 @@ import {
   type ColumnInitializer,
   type RowCommandOutcome,
   type SheetRuntime,
+  type StoredSortRequest,
   type ViewWitness,
   type WorkbookView,
 } from "./contracts.js";
@@ -1965,6 +1966,12 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
     return changeRows(witness, () => runtime.autoSum(witness, selection), null, undefined, undefined, true);
   }
 
+  async function sortTable(witness: ViewWitness, request: StoredSortRequest) {
+    const result = await changeRows(witness, () => runtime.sortTable(witness, request), null, undefined, undefined, true);
+    if (result.kind === "refused" && result.refusalCode !== "no_change") setMessage(result.message);
+    return result;
+  }
+
   function renameTable(witness: ViewWitness, collection: string, name: string) {
     return changeRows(witness, () => runtime.renameTable(witness, collection, name), (importedSourceRef.current?.format === "xlsx" || interop?.metadata) ? null : "column", name, true);
   }
@@ -2657,6 +2664,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
           onRemoveColumn={copies.createWorkFile ? removeColumn : undefined}
           onMoveColumn={copies.createWorkFile ? moveColumn : undefined}
           onRemoveRows={removeRows}
+          onSortTable={sortTable}
           // A duplicate carries an authored display name and is saved through
           // the portable route, like column authoring.
           onDuplicateTable={copies.createWorkFile ? duplicateTable : undefined}
