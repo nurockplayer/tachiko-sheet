@@ -254,4 +254,3 @@ function isBlank(row: TableRow, column: TableColumn, missing: boolean): boolean 
   if (field?.blank === true) return true;
   return !field?.formula && field?.stored?.kind === "text" && field.stored.value === "";
 }
-
