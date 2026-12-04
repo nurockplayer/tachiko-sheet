@@ -491,9 +491,7 @@ print(json.dumps({"rows": sheet.count("<row "), "a2": cell("A2"), "a3": cell("A3
   const invoiceRows = await shownRows();
   assert.deepEqual(invoiceRows.map(row => row[0]), ["Paper", "Toner", "Pens", "Stapler", "Folders"], "five items, no Total row");
   assert.deepEqual(invoiceRows.map(row => row[3]), ["$35.00", "$96.00", "$24.00", "$12.90", "$30.00"], "B*C amounts calculate and keep the Excel currency format");
-  // Importing with the Total row kept (Work #625): Tachiko does not calculate
-  // =SUM(D4:D8) over a range, so it keeps Excel's last calculated value and
-  // says so; the row imports as a sixth, ordinary row.
+  // Keeping the Total row preserves a live partial-range SUM (Work #814 PR1+PR3).
   await page.getByRole("button", { name: "Close project", exact: true }).click();
   await unsaved.or(page.getByRole("heading", { name: "Tachiko Sheet", exact: true })).first().waitFor();
   if (await unsaved.count()) await unsaved.getByRole("button", { name: "Close without saving", exact: true }).click();
@@ -502,20 +500,21 @@ print(json.dumps({"rows": sheet.count("<row "), "a2": cell("A2"), "a3": cell("A3
   await preview.waitFor();
   await keepTotal.click();
   await preview.getByText("First 5 of 6 rows", { exact: true }).waitFor();
-  assert.equal(await preview.getByText(/Tachiko kept the value Excel last calculated for =SUM\(D4:D8\)\. It is a plain value now/).count(), 1, "the kept Total row's SUM is explained");
+  const cachedTotalFinding = preview.getByText(/^(?=.*(?:\bD9\b|=SUM\(D4:D8\)))(?=.*(?:kept the value|plain value))/i);
+  assert.equal(await cachedTotalFinding.count(), 0, "the preview has no cached-value warning for the kept Total");
   for (const [index, type] of ["text", "number", "number", "number"].entries()) await preview.locator(".ts-import-column select").nth(index).selectOption(type);
   await preview.getByRole("button", { name: "Import file", exact: true }).click();
   await ready();
   const keptRows = await shownRows();
   assert.deepEqual(keptRows.map(row => row[0]), ["Paper", "Toner", "Pens", "Stapler", "Folders", "Total"], "the kept Total row imports as data");
-  assert.equal(keptRows[5][3], "$197.90", "the Total row keeps Excel's calculated value");
-  // The kept value is a plain value: changing Paper's Qty recalculates its
-  // Amount (B*C) but not the Total row.
+  assert.equal(keptRows[5][3], "$197.90", "the live Total matches Excel's calculated value");
+  await grid.locator("tbody tr.ts-row").nth(5).locator(".ts-cell").nth(3).click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="formula-bar-input"]')?.value === "=SUM(D2:D6)");
   await grid.locator("tbody tr.ts-row").first().locator(".ts-cell").nth(1).dblclick();
   await editor.fill("20"); await editor.press("Enter"); await ready();
   const editedKept = await shownRows();
   assert.equal(editedKept[0][3], "$70.00", "Paper's Amount recalculates");
-  assert.equal(editedKept[5][3], "$197.90", "the kept Total stays Excel's value and does not recalculate");
+  assert.equal(editedKept[5][3], "$232.90", "the kept Total recalculates");
   await page.getByRole("tab", { name: "Import & export", exact: true }).click();
   await page.getByRole("button", { name: "Prepare XLSX", exact: true }).click();
   const invoiceConsent = page.getByRole("dialog", { name: "Confirm download", exact: true });
@@ -537,13 +536,12 @@ print(json.dumps({
         for cell in E.fromstring(sheet).findall(".//s:c", n) if cell.find("s:f", n) is not None
     ],
     "paper": [cell for cell in cells if "<v>70</v>" in cell],
-    "total": [cell for cell in cells if "<v>197.9</v>" in cell],
     "dCells": [cell for cell in cells if re.search(r' r="D[0-9]+"', cell)],
 }))
 `, invoiceExport], { encoding: "utf8" }));
   try {
-    assert.equal(invoiceXlsx.formulas.length, 5, "the five item Amount cells download as formulas");
-    for (const cell of invoiceXlsx.formulas) {
+    assert.equal(invoiceXlsx.formulas.length, 6, "the five item Amount cells and Total download as formulas");
+    for (const cell of invoiceXlsx.formulas.filter(cell => cell.r !== "D9")) {
       const row = /^D([1-9][0-9]*)$/.exec(cell.r);
       assert.ok(row, `the invoice formula is in an Amount cell: ${cell.r}`);
       // Work #644/#646: Excel's same-row =B4*C4 imports as a same-row formula and
@@ -552,13 +550,14 @@ print(json.dumps({
     }
     assert.equal(invoiceXlsx.paper.length, 1, "Paper's edited Amount is present once");
     assert.ok(invoiceXlsx.formulas.some(cell => cell.value === "70"), "Paper's edited Amount is one of the checked formulas");
-    assert.equal(invoiceXlsx.total.length, 1, "the kept Total is present once");
-    assert.doesNotMatch(invoiceXlsx.total[0], /<f>/, "the kept Total downloads as a plain value, not a formula");
+    assert.deepEqual(invoiceXlsx.formulas.filter(cell => cell.r === "D9"), [
+      { r: "D9", formula: "SUM(D4:D8)", value: "232.9" },
+    ], "the kept Total downloads with its Excel range and recalculated value");
   } catch (error) {
     console.error("Invoice D-column cells:", JSON.stringify(invoiceXlsx.dCells));
     throw error;
   }
-  checks.push("an Excel invoice with a title row opens with its row-3 header; the Total row is explained and left out by default; kept, it imports as a row with Excel's calculated $197.90, says it will not recalculate, and stays $197.90 after an edit; XLSX downloads the five item formulas as relative same-row A1 (=B4*C4 stays =B4*C4) with cached values, including Paper's edited 70, and Total as the plain value 197.9");
+  checks.push("an Excel invoice with a title row opens with its row-3 header; the Total row is explained and left out by default; kept, it imports as =SUM(D2:D6) at $197.90 and recalculates to $232.90 after an edit; XLSX downloads the five item formulas as relative same-row A1 and D9 as SUM(D4:D8) with cached value 232.9");
 
   console.log(JSON.stringify({ status: "PASS", checks }));
 } finally {
