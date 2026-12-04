@@ -168,7 +168,7 @@ try {
   checks.push("1 Created Tracker with Name and Status text columns and Priority number column.");
 
   // 2. Rows.
-  const expectedRows = [["試算", "Doing", 1], ["驗收", "Todo", 2], ["入庫", "Todo", 3]];
+  const expectedRows = [["驗收", "Todo", 1], ["試算", "Doing", 2], ["入庫", "Todo", 3]];
   for (const row of expectedRows) await addEntryRow(row);
   let table = await projection();
   assert.deepEqual(values(table), expectedRows);
@@ -204,7 +204,9 @@ try {
   // Rows were entered in ascending Priority, so a descending sort must visibly reorder them.
   await chooseImmediateColumnAction("Priority", "Sort Z → A"); await ready();
   const displayedNames = () => page.locator(".ts-grid tbody tr.ts-row").evaluateAll(rows => rows.map(row => row.querySelector(".ts-cell")?.textContent?.trim()));
-  assert.deepEqual(await displayedNames(), ["入庫", "驗收", "試算"]);
+  const rowHeads = page.locator(".ts-grid tbody tr.ts-row .ts-row-head");
+  assert.deepEqual(await displayedNames(), ["入庫", "試算", "驗收"]);
+  assert.deepEqual(await rowHeads.allTextContents(), ["2", "3", "4"], "sorted rows carry worksheet numbers in their new stored order");
   await chooseColumnAction("Status", "Filter");
   await page.getByLabel("Filter Status", { exact: true }).fill("Todo");
   await page.getByLabel("Filter Status", { exact: true }).press("Enter"); await ready();
@@ -219,27 +221,26 @@ try {
     await page.locator(".ts-grid thead th.ts-column-header").first()
       .evaluate((th) => getComputedStyle(th.querySelector(".ts-column-heading"), "::before").content),
     '"A"', "the first column header draws its A1 letter");
-  const rowHeads = page.locator(".ts-grid tbody tr.ts-row .ts-row-head");
-  assert.deepEqual(await rowHeads.allTextContents(), ["4", "3"], "sorted and filtered rows keep their stored worksheet numbers");
+  assert.deepEqual(await rowHeads.allTextContents(), ["2", "4"], "filtered rows keep the worksheet numbers from their stored positions");
   await rowByName("入庫").locator(".ts-cell").first().click();
   const nameBox = page.getByRole("textbox", { name: "Name Box", exact: true });
-  for (const [address, name] of [["A3", "驗收"], ["A4", "入庫"]]) {
+  for (const [address, name] of [["A4", "驗收"], ["A2", "入庫"]]) {
     await nameBox.fill(address);
     await nameBox.press("Enter");
     await expect(rowByName(name).locator(".ts-cell").first()).toBeFocused();
     await expect(nameBox).toHaveValue(address);
   }
-  checks.push("5 Priority descending sort reverses the entered order; with the Status Todo filter, the display is 入庫 then 驗收; the gutter head reads Row and draws 1, the first column shows letter A, and the Name Box reaches the rows labelled 4 and 3 by their stored addresses.");
+  checks.push("5 Priority descending sort reverses the stored order; the Status Todo filter shows 入庫 and 驗收 at worksheet rows 2 and 4, and the Name Box reaches both by address. The gutter head draws 1 and the first column shows A.");
 
-  // 6. Edit under sort/filter.
+  // 6. Edit a stored sorted row under a filter.
   let editor = await editDisplayed("入庫", "Priority", "");
   await editor.fill("5"); await editor.press("Enter"); await ready();
   table = await projection();
-  assert.deepEqual(values(table), [["試算", "Doing", 1], ["驗收", "Todo", 2], ["入庫", "Todo", 5]]);
+  assert.deepEqual(values(table), [["入庫", "Todo", 5], ["試算", "Doing", 2], ["驗收", "Todo", 1]]);
   await expect(rowByName("入庫").locator(".ts-cell").nth(2)).toHaveText("5");
   assert.equal(table.rows.find(row => row.fields.find(field => field.target.field === table.columns[0].id)?.stored?.value === "入庫").fields[0].target.entity,
     originalIds.get("入庫"));
-  checks.push("6 Edited 入庫 Priority under the active sort/filter; only its value changed and its entity id is stable.");
+  checks.push("6 Edited 入庫 Priority under the active filter; the stored order and entity id stayed the same.");
 
   // 7. Refusals keep values and the draft.
   editor = await editDisplayed("入庫", "Priority", "");
