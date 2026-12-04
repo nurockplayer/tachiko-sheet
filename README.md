@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/readme/hero.png" width="880" alt="Tachiko Sheet: a spreadsheet you can download, use and own. Familiar like Excel, open source, for macOS, Windows and Linux. v1.0 candidate. Beside the text, the real app shows a monthly budget table with its formula bar.">
+  <img src="docs/assets/readme/hero.png" width="880" alt="Tachiko Sheet: a spreadsheet you can download, use and own. Familiar like Excel, open source, for macOS, Windows and Linux. Experimental preview. Beside the text, the real app shows a monthly budget table with its formula bar.">
 </p>
 
 # Tachiko Sheet
@@ -52,8 +52,9 @@ Get the installer for your system from the [Releases page](https://github.com/nu
 The current import boundaries are:
 
 - A normal import supports up to 32 sheets, 32 columns and 128 data rows per sheet (1,024 rows total), with up to 32 formulas.
-- A single headered sheet of plain Text, finite Number, Date or Yes/No values without formulas can instead contain 1–16 columns, up to 8,406 rows and 25,218 cells, including missing cells.
+- The extended single-sheet TextCapacity profile supports a headered sheet of plain Text, finite Number, Date or Yes/No values without formulas: 1–16 columns, up to 8,406 rows and 25,218 cells, including missing cells. Formula-bearing imports use the normal 128-data-row profile.
 - Other file-size, style and feature limits apply. The import preview reports refusals before applying an import.
+- Printing is not verified by hand, so check a printout or PDF before relying on it.
 - Installer smoke has passed on all three desktop platforms. The Owner's by-hand checklist for the candidate remains on [#303](https://github.com/nurockplayer/tachiko-sheet/issues/303); v1.0.0 tagging and publication require Owner approval.
 
 ## How it fits with Tachiko Work
