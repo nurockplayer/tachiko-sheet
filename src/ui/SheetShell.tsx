@@ -1018,6 +1018,7 @@ export function SheetShell(props: SheetShellProps) {
     },
     [interop?.importInspection],
   );
+  const importFormat = interop?.importInspection?.format;
   const importTypes = useMemo(() => {
     const inspection = interop?.importInspection;
     return inspection ? importColumnTypes(inspection.format, importChoice, importSuggestions, inspection.source.sheets) : [];
@@ -8470,12 +8471,12 @@ export function SheetShell(props: SheetShellProps) {
               </>;
             })()}
             <div className="ts-import-columns">{interop.importInspection.source.sheets.map((sheet, sheetIndex) => <section key={sheet.name}><h3 className="ts-h2">{sheet.name}</h3>{sheet.rows.length ? <div className="ts-import-preview-scroll"><table className="ts-import-preview" aria-label={`First rows of ${sheet.name}`}><thead><tr>{sheet.columns.map((column, columnIndex) => <th key={columnIndex} scope="col">{column.name}</th>)}</tr></thead><tbody>{sheet.rows.slice(0, 5).map((row, rowIndex) => <tr key={rowIndex}>{sheet.columns.map((_, columnIndex) => <td key={columnIndex}>{sourcePreviewText(row[columnIndex]?.value)}</td>)}</tr>)}</tbody></table><p className="ts-hint">{sheet.rows.length > 5 ? `First 5 of ${sheet.rows.length.toLocaleString("en-US")} rows` : `${sheet.rows.length} row${sheet.rows.length === 1 ? "" : "s"}`}</p></div> : null}{sheet.columns.map((column, columnIndex) => <label className="ts-import-column" key={column.name}>{column.name}{importSuggestions[sheetIndex]?.[columnIndex] === "number" ? <span className="ts-import-suggested"> · Number suggested from its values</span> : null}<select value={importTypes[sheetIndex]?.[columnIndex] ?? "text"} disabled={importPending} onChange={(event) => { const nextType = event.currentTarget.value as ImportColumnType | "auto"; setImportChoice((current) => chooseImportType(current, importSuggestions, sheetIndex, columnIndex, nextType)); }}>
-              {interop.importInspection.format === "xlsx" && supportsAutoImport(sheet.rows, columnIndex) ? <option value="auto">Keep as in Excel</option> : null}
+              {importFormat === "xlsx" && supportsAutoImport(sheet.rows, columnIndex) ? <option value="auto">Keep as in Excel</option> : null}
               <option value="text">Text</option>
               <option value="number">Number</option>
               <option value="boolean">Boolean</option>
               <option value="date">Date</option>
-            </select>{interop.importInspection.format === "xlsx" && importTypes[sheetIndex]?.[columnIndex] === "auto" && mixesNumbersAndText(sheet.rows, columnIndex) ? <span className="ts-hint">Numbers stay numbers and text stays text, as in your file.</span> : null}</label>)}</section>)}</div>
+            </select>{importFormat === "xlsx" && importTypes[sheetIndex]?.[columnIndex] === "auto" && mixesNumbersAndText(sheet.rows, columnIndex) ? <span className="ts-hint">Numbers stay numbers and text stays text, as in your file.</span> : null}</label>)}</section>)}</div>
             {(() => {
               const notes = interop.importInspection.source.ledger.filter((finding) => !finding.blocking && INFORMATIONAL_FINDINGS.has(finding.category));
               return notes.length ? <details className="ts-import-notes"><summary>Import details ({notes.length})</summary><ul className="ts-ledger" aria-label="Import details">{notes.map((finding, index) => <li key={`${finding.code}-${index}`}>{finding.location}: {findingMessage(finding.message, finding.code, finding.location)}</li>)}</ul></details> : null;
