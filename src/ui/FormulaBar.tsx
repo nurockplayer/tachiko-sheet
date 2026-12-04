@@ -17,6 +17,7 @@ export interface FormulaBarProps {
   translationNote?: string | null;
   /** A cell editor or formula draft owns the text; the Name Box is disabled. */
   goToLocked?: boolean;
+  autoSum?: { disabled: boolean; run(): void };
   /** Returns false for text that names no cell, which keeps it in the box. */
   onGoTo?(text: string): boolean;
   onGoToCancel?(): void;
@@ -114,6 +115,9 @@ export function FormulaBar(props: FormulaBarProps) {
           onChange={props.onChange ? (event) => props.onChange!(event.currentTarget.value) : undefined}
           onKeyDown={props.onKeyDown}
         />
+        {props.autoSum ? <button type="button" className="ts-button" aria-label="AutoSum" title="AutoSum"
+          aria-keyshortcuts="Alt+= Meta+Shift+T" disabled={props.autoSum.disabled}
+          onMouseDown={event => event.preventDefault()} onClick={props.autoSum.run}>Σ</button> : null}
       </div>
       {/* The reason line is always present, even when empty: the bar sits in
           normal flow above the grid, and a line that appeared or disappeared

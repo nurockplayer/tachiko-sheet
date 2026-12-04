@@ -1,5 +1,6 @@
 import type { OpenedFile } from "./host/opened-file";
 import type {
+  AutoSumSelection,
   CanonicalProjectFile,
   CanonicalTreeExport,
   CollectionSummary,
@@ -142,6 +143,7 @@ export interface SheetRuntime {
   setColumnDateFormat(witness: ViewWitness, collection: string, field: string, format: DateFormat | null): Promise<ConfirmedPublication>;
   setColumnNumberFormat(witness: ViewWitness, collection: string, field: string, format: NumberFormat | null): Promise<ConfirmedPublication>;
   copyFormula(witness: ViewWitness, request: FormulaCopy): Promise<ConfirmedPublication>;
+  autoSum(witness: ViewWitness, selection: AutoSumSelection): Promise<ConfirmedPublication>;
   renameTable(witness: ViewWitness, collection: string, name: string): Promise<ConfirmedPublication>;
   deleteTable(witness: ViewWitness, collection: string): Promise<ConfirmedPublication>;
   renameColumn(witness: ViewWitness, collection: string, field: string, name: string): Promise<ConfirmedPublication>;
@@ -431,6 +433,7 @@ export interface SheetShellProps {
   onMoveCells?(witness: ViewWitness, moves: CellMove[]): Promise<RowCommandOutcome>;
   onMoveCellsAt?(witness: ViewWitness, row: number, column: number, source: CellMoveSource, values?: CellEdit["input"][]): Promise<RowCommandOutcome>;
   onCopyFormula?(witness: ViewWitness, request: FormulaCopy): Promise<RowCommandOutcome>;
+  onAutoSum?(witness: ViewWitness, selection: AutoSumSelection): Promise<RowCommandOutcome>;
   onPasteCells?(witness: ViewWitness, collection: string, startEntity: string | null, startField: string, rows: PasteCellInput[][]): Promise<RowCommandOutcome>;
   onPasteCellsAt?(witness: ViewWitness, collection: string, row: number, column: number, rows: PasteCellInput[][]): Promise<RowCommandOutcome>;
   onInsertRow?(witness: ViewWitness, collection: string, initializers: RowInitializer[], before?: string, count?: number): Promise<RowCommandOutcome>;

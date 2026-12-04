@@ -1,7 +1,7 @@
 {
   "schema": "tachiko-experimental-designer-client-kit-manifest-v1",
   "sourceRepository": "nurockplayer/tachiko-work",
-  "sourceCommit": "3e5d01aa2797b76cc57004317184e5b9e5bf54b0",
+  "sourceCommit": "8c4ec9752ab9be4f71eab9d3837f5761faf20ad3",
   "stability": "experimental",
   "entry": "experimental-client.js",
   "capabilities": [
@@ -9,6 +9,7 @@
     "renderA1Formula",
     "pasteCellsAt",
     "moveCellsAt",
+    "autoSum",
     "rangeToTable",
     "createExperimentalDesignerClient",
     "projectTransferFromFiles",
@@ -112,11 +113,11 @@
     },
     {
       "path": "designer_runtime.wasm",
-      "sha256": "fba726d5b191f8fb7666673c135f78bbd83177423245e4408fa26e4498372699"
+      "sha256": "a969ce085a1762ecf31c7d0a69ac40f617f6ef7b26d54681391afb5fa4a88084"
     },
     {
       "path": "experimental-client.d.ts",
-      "sha256": "4daf094ed566c647aa9c1cd905629ab817f5917cd0af1b821ffa225fedfcfe4c"
+      "sha256": "03d0be4325b95d728fe79515839dc7772a7a87f116f628b54879e4b88747a218"
     },
     {
       "path": "experimental-client.js",
@@ -156,7 +157,7 @@
     },
     {
       "path": "runtime/client.d.ts",
-      "sha256": "289fc75e2b16ab7f57ed900188333b22cc8f396968845949d21cb48777a59137"
+      "sha256": "a87078e5465b89e090b387f077224e5acf74431e9639c0b8ae0ef94463b8f84b"
     },
     {
       "path": "runtime/client.js",
@@ -172,7 +173,7 @@
     },
     {
       "path": "runtime/protocol.d.ts",
-      "sha256": "9b39e325e512a24f87b8193f4c23cae6faff2b289c2e7e30a7574cffdfd58103"
+      "sha256": "a807d35651a2a160693846a1990f20d42ddc042c646df8b9d2d66f1a6386567e"
     },
     {
       "path": "runtime/protocol.js",
@@ -188,11 +189,11 @@
     },
     {
       "path": "runtime/worker-client.d.ts",
-      "sha256": "6768920052121c83bd78fbe3ec69fb005d91985e336080f2bdef7f10d49fa5e0"
+      "sha256": "e5e035cd9b8ae010856ef491f9155ad84d935ad059a2a985235f305ce6a44bee"
     },
     {
       "path": "runtime/worker-client.js",
-      "sha256": "38df7a77b23ceb1cb06f3e2cf802daf42f5493b66f972e526c6780807ca6c4e3"
+      "sha256": "24e3a2d054f812dd98f41b1a16de8d88d38228dba2bcd26d3bc0091fc530f900"
     },
     {
       "path": "runtime/worker-runtime.d.ts",

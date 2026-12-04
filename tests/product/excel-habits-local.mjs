@@ -3851,6 +3851,101 @@ sys.stdout.buffer.write(target.getvalue())
     const labelled = await rows.filter({ has: page.locator("th.ts-row-head", { hasText: new RegExp(`^${target}$`) }) }).locator("td").nth(1).textContent();
     assert.equal((await top.textContent()).trim(), String(Number(labelled.trim()) * 10), `=B${target}*10 did not use the row labelled ${target}`);
   } },
+  // Work #814 PR3 (XLSX round trip of partial ranges). Runs in Sheet after the re-pin that brings PR3.
+  { id: "X13", name: "A partial-range SUM exports to XLSX with its adjusted address and opens again live", tier: "A", budgetMs: 120_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "Totals", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Total", type: "number" }]);
+    for (const [index, values] of [["a", "1"], ["b", "2"], ["c", "3"], ["d", "4"]].entries()) await addRow(page, values, index + 1);
+    let table = await projection(page);
+    await replaceCell(page, cellIdFor(table, 0, 2), "=SUM(B2:B4)");
+    await waitForCellText(page, cellIdFor(table, 0, 2), "6");
+    // Insert a row inside the range, as in Excel: the address grows to B2:B5.
+    await page.locator("tbody tr.ts-row > th.ts-row-head").nth(1).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Insert row", exact: true }).click();
+    await settle(page);
+    table = await projection(page);
+    // The inserted row is blank (no cell entity yet): type into its Qty cell by position, as a user clicks it.
+    await page.locator("tbody tr.ts-row").nth(1).locator("td").nth(1).dblclick();
+    await page.getByTestId("cell-editor").waitFor();
+    await page.keyboard.type("10");
+    await page.keyboard.press("Enter");
+    await settle(page);
+    await waitForCellText(page, cellIdFor(table, 0, 2), "16");
+    await page.getByTestId(cellIdFor(table, 0, 2)).click();
+    assert.equal(await page.getByTestId("formula-bar-input").inputValue(), "=SUM(B2:B5)", "inserting inside the range did not grow its address");
+    await page.getByRole("tab", { name: "Import & export", exact: true }).click();
+    await page.getByRole("button", { name: "Prepare XLSX", exact: true }).click();
+    const download = page.waitForEvent("download");
+    await page.getByRole("dialog", { name: "Confirm download", exact: true }).getByRole("button", { name: "Download", exact: true }).click();
+    const file = await (await download).path();
+    const xml = sheetXml(file);
+    assert.match(xml, /<c r="C2"[^>]*>\s*<f>SUM\(B2:B5\)<\/f>\s*<v>16<\/v>/, "the XLSX does not hold =SUM(B2:B5) with its value in C2");
+    await home(page);
+    await (await homeImportInput(page)).setInputFiles({ name: "totals.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: await readFile(file) });
+    const preview = page.getByRole("dialog", { name: "Review import preview", exact: true });
+    await preview.waitFor();
+    await preview.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(page);
+    table = await projection(page);
+    const total = cellIdFor(table, 0, 2);
+    await waitForCellText(page, total, "16");
+    await page.getByTestId(total).click();
+    assert.equal(await page.getByTestId("formula-bar-input").inputValue(), "=SUM(B2:B5)", "the re-imported total is not the live formula");
+    await replaceCell(page, cellIdFor(table, 2, 1), "20");
+    await waitForCellText(page, total, "34");
+  } },
+  // Work #814 PR4 (AutoSum). Sheet wires Alt+= and the Σ AutoSum button to Work's autoSum.
+  { id: "X15", name: "Alt+= under a selected block writes live SUM totals in one Undo step", tier: "A", budgetMs: 120_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "AutoSum", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Price", type: "number" }]);
+    for (const [index, values] of [["a", "1", "10"], ["b", "2", "20"], ["c", "3", "30"], ["d", "4", "40"]].entries()) await addRow(page, values, index + 1);
+    let table = await projection(page);
+    // Select B2:C5 with the keyboard, as an Excel user does, then press Alt+=.
+    await page.getByTestId(cellIdFor(table, 0, 1)).click();
+    await page.keyboard.press("Shift+ArrowRight");
+    for (let i = 0; i < 3; i += 1) await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.press("Alt+Equal");
+    await settle(page);
+    await page.waitForFunction(() => window.__readObservedTable(window.__habits)?.rows.length === 5);
+    table = await projection(page);
+    const qty = cellIdFor(table, 4, 1);
+    const price = cellIdFor(table, 4, 2);
+    await waitForCellText(page, qty, "10");
+    await waitForCellText(page, price, "100");
+    for (const [id, text] of [[qty, "=SUM(B2:B5)"], [price, "=SUM(C2:C5)"]]) {
+      await page.getByTestId(id).click();
+      assert.equal(await page.getByTestId("formula-bar-input").inputValue(), text, `the AutoSum cell shows ${text === "=SUM(B2:B5)" ? "B" : "C"} total as something other than ${text}`);
+    }
+    // The totals are live: editing a summed cell changes only its own column total.
+    await replaceCell(page, cellIdFor(table, 1, 1), "7");
+    await waitForCellText(page, qty, "15");
+    await waitForCellText(page, price, "100");
+    // Undo the edit, then one more Undo removes both totals and the row AutoSum created.
+    await page.keyboard.press("Control+z");
+    await waitForCellText(page, qty, "10");
+    await page.keyboard.press("Control+z");
+    await page.waitForFunction(() => window.__readObservedTable(window.__habits)?.rows.length === 4);
+  } },
+  { id: "X15b", name: "The Σ AutoSum button totals a column; a Text column is refused and nothing changes", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "AutoSum button", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }]);
+    for (const [index, values] of [["a", "5"], ["b", "6"], ["c", "7"]].entries()) await addRow(page, values, index + 1);
+    let table = await projection(page);
+    // A Text column cannot be summed: Sheet shows Work's reason and the grid stays as it was.
+    await page.getByTestId(cellIdFor(table, 0, 0)).click();
+    for (let i = 0; i < 2; i += 1) await page.keyboard.press("Shift+ArrowDown");
+    await page.getByRole("button", { name: "AutoSum", exact: true }).click();
+    await page.getByRole("alert").waitFor();
+    await settle(page);
+    assert.equal((await projection(page)).rows.length, 3, "a refused AutoSum changed the grid");
+    // The Qty column works from the button.
+    await page.getByTestId(cellIdFor(table, 0, 1)).click();
+    for (let i = 0; i < 2; i += 1) await page.keyboard.press("Shift+ArrowDown");
+    await page.getByRole("button", { name: "AutoSum", exact: true }).click();
+    await page.waitForFunction(() => window.__readObservedTable(window.__habits)?.rows.length === 4);
+    table = await projection(page);
+    const total = cellIdFor(table, 3, 1);
+    await waitForCellText(page, total, "18");
+    await page.getByTestId(total).click();
+    assert.equal(await page.getByTestId("formula-bar-input").inputValue(), "=SUM(B2:B4)", "the Σ button did not write =SUM(B2:B4)");
+  } },
   // Work #814 PR1 (typed vertical ranges). Runs in Sheet after the re-pin that brings PR1.
   { id: "X11", name: "SUM and AVERAGE over part of a column follow edits inside the range only", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
     await newTable(page, "Ranges", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Calc", type: "number" }]);
@@ -3908,7 +4003,7 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X14b", "X11", "X11b"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X14b", "X13", "X15", "X15b", "X11", "X11b"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
   console.error(`HARNESS: expected this case order: ${expectedIds.join(", ")} (got ${cases.length} cases).`);
   await browser.close();

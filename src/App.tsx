@@ -8,6 +8,7 @@ import { DetachedReportPresentations } from "./application/detached-report-prese
 import { readWorkFile, requireWorkFileName, sameWorkFileOmissions, workFileOmissions, WORK_FILE_SAVE_UNAVAILABLE } from "./application/work-file.js";
 import { createMutationCompletion, settledSaveStatus, salesRevisionHasChanged, type MutationRecovery } from "./app/mutation-completion.js";
 import { preparedDownloadIsCurrent, type PreparedDownload } from "./application/prepared-download.js";
+import type { AutoSumSelection } from "../public/core-kit/experimental-client.js";
 import type { FieldConstraintInput, FormulaCopy, GroupDimension, GroupScope, SelectionStatisticsRange } from "../public/core-kit/runtime/protocol.js";
 import {
   UnknownOperationOutcomeError,
@@ -1791,6 +1792,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
     /** Typed input the command would otherwise lose when its dialog closes. */
     retainedInput?: string,
     worksheetLifecycle?: true,
+    verbatimRefusal?: true,
   ): Promise<RowCommandOutcome> {
     if (saveCheck && !copies.createWorkFile) {
       return Promise.resolve({ kind: "refused", message: saveCheck === "add" ? "Adding sheets is unavailable because this work could not then be saved. Nothing was changed." : saveCheck === "duplicate" ? DUPLICATE_SAVE_UNAVAILABLE : COLUMN_SAVE_UNAVAILABLE });
@@ -1803,7 +1805,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       return Promise.resolve({ kind: "refused", message: "This change belongs to an older view. Refresh before trying again." });
     }
     const apply = () => mutationCompletion.run<RowCommandOutcome>({
-      kind: "rows", witness, dispatch: command,
+      kind: "rows", witness, dispatch: command, verbatimRefusal,
       ...(worksheetLifecycle ? { worksheetLifecycle } : {}),
       ...(retainedInput !== undefined ? { retainedInput } : {}),
     }, result => {
@@ -1957,6 +1959,10 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
 
   function copyFormula(witness: ViewWitness, request: FormulaCopy) {
     return changeRows(witness, () => runtime.copyFormula(witness, request));
+  }
+
+  function autoSum(witness: ViewWitness, selection: AutoSumSelection) {
+    return changeRows(witness, () => runtime.autoSum(witness, selection), null, undefined, undefined, true);
   }
 
   function renameTable(witness: ViewWitness, collection: string, name: string) {
@@ -2627,6 +2633,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
           onMoveCells={moveCells}
           onMoveCellsAt={moveCellsAt}
           onCopyFormula={copyFormula}
+          onAutoSum={autoSum}
           onPasteCells={pasteCells}
           onPasteCellsAt={pasteCellsAt}
           onInsertRow={insertRow}

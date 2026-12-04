@@ -11,7 +11,7 @@ import { confirmHistoryCommand, confirmScalarHistory, emptyLocalHistory, type Lo
 type ResultSnapshot = { definitionIds: string[]; results: KeyedGroupedSumResult[] };
 type TrackedCommand = { witness: ViewWitness; dispatch(): Promise<ConfirmedPublication> } & (
   | { kind: "scalar"; edit: ScalarEdit }
-  | { kind: "rows"; retainedInput?: string; worksheetLifecycle?: true }
+  | { kind: "rows"; retainedInput?: string; worksheetLifecycle?: true; verbatimRefusal?: true }
   | { kind: "history"; direction: "undo" | "redo" }
 );
 export type MutationCommand = TrackedCommand
@@ -229,18 +229,20 @@ export function createMutationCompletion(port: MutationCompletionPort) {
         position?: unknown; constraint_failure?: unknown; name_failures?: readonly NameFailure[];
         diagnostics?: ReadonlyArray<{ facts?: ReadonlyArray<{ name: string; value: string }> }>;
       } })?.failure;
-      // Work's formula and column-rule refusals are shown verbatim. Other
+      // Work's formula, AutoSum and column-rule refusals are shown verbatim. Other
       // failures keep the explanatory prefix so their cause is not mistaken
       // for a Work verdict.
       const verbatim = (command.kind === "scalar" && command.edit.kind === "formula") ||
         (command.kind === "rows" && (failure?.constraint_failure != null || failure?.code === "invalid_constraint_declaration"));
       // A column-rule refusal is worded with the column's name, never its id.
       const ruleMessage = constraintMessage(failure?.constraint_failure, (field) => current?.table.columns.find((column) => column.id === field)?.display_name);
-      const message = failure && isCapacityFailure(failure as FailureProjection)
-        ? capacityMessage(failure as CapacityFailureProjection, capacityTableName(failure.collection))
-        : ruleMessage ?? (verbatim && typeof failure?.message === "string" && failure.message.length > 0
-          ? failure.message
-          : describe(error, command.kind === "scalar" ? "The change was not applied." : command.kind === "rows" ? "The row change was not applied." : command.kind === "cleanup" ? "The cleanup was not applied." : "The cross-table summary was not created."));
+      const message = command.kind === "rows" && command.verbatimRefusal && failure?.message
+        ? failure.message
+        : failure && isCapacityFailure(failure as FailureProjection)
+          ? capacityMessage(failure as CapacityFailureProjection, capacityTableName(failure.collection))
+          : ruleMessage ?? (verbatim && typeof failure?.message === "string" && failure.message.length > 0
+            ? failure.message
+            : describe(error, command.kind === "scalar" ? "The change was not applied." : command.kind === "rows" ? "The row change was not applied." : command.kind === "cleanup" ? "The cleanup was not applied." : "The cross-table summary was not created."));
       // A formula refusal is shown in the formula bar beside the retained
       // draft; the global banner would repeat Work's words a second time.
       if (command.kind !== "rows" && !(command.kind === "scalar" && command.edit.kind === "formula")) port.setMessage(message);
