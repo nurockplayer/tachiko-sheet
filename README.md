@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/readme/hero.png" width="880" alt="Tachiko Sheet: a spreadsheet you can download, use and own. Familiar like Excel, open source, for macOS, Windows and Linux. Experimental preview. Beside the text, the real app shows a monthly budget table with its formula bar.">
+  <img src="docs/assets/readme/hero.png" width="880" alt="Tachiko Sheet: a spreadsheet you can download, use and own. Familiar like Excel, open source, for macOS, Windows and Linux. v1.0 candidate. Beside the text, the real app shows a monthly budget table with its formula bar.">
 </p>
 
 # Tachiko Sheet
@@ -7,12 +7,12 @@
 **A spreadsheet you can download, use and own.** It feels familiar if you know Excel, runs on macOS, Windows and Linux, and is the first major client of [Tachiko Work](https://github.com/nurockplayer/tachiko-work), the open engine for user-owned data, formulas and rules.
 
 > [!WARNING]
-> **Experimental preview, for early testing only.** Installers are not signed, so your computer warns you the first time. Keep backups of your original files. This is not a claim of full Driver certification, completed human acceptance or general availability.
+> **v1.0 candidate; the v1.0.0 release has not been published.** Installers are not signed, so your computer warns you the first time. Keep backups of your original files. The candidate has not completed the Owner's by-hand platform checklist or received release approval.
 
 | At a glance | |
 | --- | --- |
 | **Download** | [Releases page](https://github.com/nurockplayer/tachiko-sheet/releases), or `brew install --cask nurockplayer/tap/tachiko-sheet` |
-| **Platforms** | macOS, Windows and Linux desktop are the v1.0 goal. A Web build exists and follows them. iOS and Android come after v1.0. |
+| **Platforms** | The v1.0 candidate targets macOS, Windows and Linux desktop. Web, iOS and Android are outside the v1.0 release scope. |
 | **Progress** | [v1.0 status #292](https://github.com/nurockplayer/tachiko-sheet/issues/292), [current handoff #2](https://github.com/nurockplayer/tachiko-sheet/issues/2) |
 | **Built with** | React, TypeScript and Vite on a [Tauri](https://tauri.app) desktop host. Tachiko Work's Rust runtime does the calculating. |
 | **License** | [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT) |
@@ -34,7 +34,7 @@ Get the installer for your system from the [Releases page](https://github.com/nu
 - **Work with ranges:** drag to select, copy, cut, paste, and delete several rows at once.
 - **Find and filter:** replace with a preview, and filter several columns by picked values or conditions.
 - **Keep your numbers connected:** change a value, and the summaries and charts that use it update.
-- **Move in and out of Excel:** check columns and types before an import, then export CSV or XLSX with formulas and calculated values.
+- **Move in and out of Excel:** check columns and types before an import, then export CSV or XLSX with supported formulas and calculated values.
 
 <table>
   <tr>
@@ -49,12 +49,12 @@ Get the installer for your system from the [Releases page](https://github.com/nu
 
 ### Not there yet
 
-Each release's notes list its limits. The main ones right now:
+The current import boundaries are:
 
-- Windows and Linux are the least tested, and nobody has tried their installers by hand yet.
-- Tables of 65 rows or more with text columns can't hold formulas yet.
-- Printing is not verified by hand, so check a printout or PDF before relying on it.
-- Some CSV and XLSX features and data shapes are unsupported.
+- A normal import supports up to 32 sheets, 32 columns and 128 data rows per sheet (1,024 rows total), with up to 32 formulas.
+- A single headered sheet of plain Text, finite Number, Date or Yes/No values without formulas can instead contain 1–16 columns, up to 8,406 rows and 25,218 cells, including missing cells.
+- Other file-size, style and feature limits apply. The import preview reports refusals before applying an import.
+- Installer smoke has passed on all three desktop platforms. The Owner's by-hand checklist for the candidate remains on [#303](https://github.com/nurockplayer/tachiko-sheet/issues/303); v1.0.0 tagging and publication require Owner approval.
 
 ## How it fits with Tachiko Work
 
