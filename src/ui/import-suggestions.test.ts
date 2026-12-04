@@ -119,6 +119,17 @@ describe("import confirmation errors", () => {
 });
 
 describe("import type choices", () => {
+  it("can return to Auto after choosing another XLSX column type", () => {
+    const suggestions: ImportColumnType[][] = [["text"]];
+    const rows = [[cell({ kind: "number", value: 80 })], [text("high")]];
+    const sheets = [{ rows }];
+    const changed = chooseImportType(null, suggestions, 0, 0, "number");
+    const restored = chooseImportType(changed, suggestions, 0, 0, "auto");
+
+    expect(chosenImportTypes(restored, suggestions)).toEqual([["auto"]]);
+    expect(importColumnTypes("xlsx", restored, suggestions, sheets)).toEqual([["auto"]]);
+  });
+
   it("keeps Messy!B2:C4 as Text unless Number is chosen", () => {
     const rows = [["3", "200"], ["2", "500"], ["3", "200"]].map(row => row.map(value => ({
       ...text(value), style: { number_format: "@", bold: false, fill: null, wrap: false, border: false, alignment: null },
