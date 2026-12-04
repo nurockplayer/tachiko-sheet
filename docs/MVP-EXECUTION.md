@@ -1,6 +1,6 @@
 # MVP execution card
 
-> **Current routing:** model names in this map (Sol, Luna, Oracle, Astra) are historical. Use the *Current routing* table in [`DELIVERY.md`](DELIVERY.md#current-routing-founder-2026-10-25) and live #2.
+> **Current routing:** resolve the Mission Lead, implementation owner, independent reviewer, model/effort and transport from the latest applicable founder directive recorded in live #2. This card does not assign model names or reviewer routes.
 
 Status: proposed execution aid under #1 and DELIVERY.md; effective after reviewed merge. This card introduces no additional product scope or upstream authority.
 
@@ -8,15 +8,13 @@ Status: proposed execution aid under #1 and DELIVERY.md; effective after reviewe
 
 Read live #1, #2, AGENTS.md, DELIVERY.md and the active Issue/PR. Read PRODUCT-PRINCIPLES.md once at intake; load detailed acceptance and upstream specs only for the next boundary. Research is background, not a requirement to repeat a large investigation each session.
 
-Record one active **GPT-6 Sol** Mission Lead and writer ownership in #2 before product mutation. Never run two competing leaders. A handover names old/new session, exact branch/HEAD, active writer and unresolved review debt, and confirms prior writers stopped or transferred.
+Record one active Mission Lead/integrator and writer ownership in #2 before product mutation. Never run two competing leaders. The Mission Lead owns architecture and integration and is the highest engineering decision authority inside settled product/specification/semantic/storage/acceptance boundaries. A handover names old/new session, exact branch/HEAD, active writer and unresolved review debt, and confirms prior writers stopped or transferred.
 
-Route one bounded implementation/unit-test package at a time through **GPT-6 Luna**. Sol keeps architecture/integration judgment and is the highest engineering decision authority inside settled product/specification/semantic/storage/acceptance boundaries. Material Sol decisions are recorded durably with concise rationale and rollback when relevant. Workers return new discretionary choices to Sol.
+Route one bounded implementation/unit-test package at a time through the authorized worker and transport recorded in #2. The Mission Lead keeps architecture and integration judgment and is the highest engineering decision authority inside settled product/specification/semantic/storage/acceptance boundaries. Record material decisions durably with concise rationale and rollback when relevant. Workers return new discretionary choices to the lead.
 
-Before freezing an architecture decision or assigning implementation, follow live #1's mandatory Astra and conditional Pro escalation triggers. Obtain required Astra consultation before freezing/assignment and required Pro consultation before implementation; if required Pro is unavailable, record HOLD with the exact unresolved question. Outside those binding triggers, Sol may consult **Astra** read-only for difficult or architectural questions and record the advice plus Sol's final disposition. Astra is advisory only. At a stable Final Candidate, follow live `docs/DELIVERY.md` for the fresh independent exact-HEAD **Oracle latest Extra High** review: **ego-lite → Oracle** is the default transport and deterministic/hosted gates run first. Oracle stays read-only. Sol/Conductor performs the guarded merge after all exact-head gates and the required `No blocking findings.` receipt pass.
+Before freezing a material decision or assigning implementation, follow the applicable consultation and escalation requirements in live #1 and #2. Record required advice and the lead's disposition; if a required consultation is unavailable, preserve the stated HOLD. At a stable Final Candidate, obtain a fresh independent exact-HEAD review through the authorized reviewer/provenance route in #2 after deterministic and hosted gates pass. The reviewer stays read-only. The Mission Lead/integrator performs the guarded merge after all exact-head gates and the required `No blocking findings.` receipt pass.
 
 Production implementation is serial. Read-only qualification/review may overlap if it cannot create a competing writer. After a qualified closeout or released block, re-read live #2 and the backlog, reconcile current ownership and Ready state, and select the next genuinely Ready successor. Do not infer the current next task from historical milestones in this card.
-
-At minute 20 of each hour, the external ChatGPT Steward reads #1/#2, current main, active Issue/PR and open backlog to reconcile stale handoff, blockers or missing gates and to give Sol/Codex a concrete next action when useful. That stewardship loop does not take writer ownership or override Sol's engineering decisions inside settled authority.
 
 ## Historical milestone map, not the live queue
 
