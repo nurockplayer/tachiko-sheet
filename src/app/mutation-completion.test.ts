@@ -128,6 +128,22 @@ describe("mutation completion formula refusal", () => {
 });
 
 describe("mutation completion capacity refusal", () => {
+  it("shows the capacity message for an AutoSum refusal", async () => {
+    const { port } = harness();
+    const result = await createMutationCompletion(port).run({
+      kind: "rows",
+      witness,
+      verbatimRefusal: true,
+      dispatch: async () => {
+        throw refusal({ code: "capacity_exceeded", message: "AutoSum exceeded the table capacity.", limit: "table_rows", maximum: 100, attempted: 101, collection: view.table.collection.id });
+      },
+    });
+    expect(result).toMatchObject({
+      kind: "refused",
+      message: "This table can hold up to 100 rows; this change would make 101. Nothing was changed.",
+    });
+  });
+
   it("shows the capacity message for a refused rows command", async () => {
     const { port } = harness();
     const result = await createMutationCompletion(port).run({

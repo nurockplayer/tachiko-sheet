@@ -3932,7 +3932,7 @@ sys.stdout.buffer.write(target.getvalue())
     await page.getByTestId(cellIdFor(table, 0, 0)).click();
     for (let i = 0; i < 2; i += 1) await page.keyboard.press("Shift+ArrowDown");
     await page.getByRole("button", { name: "AutoSum", exact: true }).click();
-    await page.getByRole("alert").waitFor();
+    await expect(page.getByRole("alert")).toContainText("AutoSum requires Number or Auto columns");
     await settle(page);
     assert.equal((await projection(page)).rows.length, 3, "a refused AutoSum changed the grid");
     // The Qty column works from the button.
@@ -3947,6 +3947,24 @@ sys.stdout.buffer.write(target.getvalue())
     assert.equal(await page.getByTestId("formula-bar-input").inputValue(), "=SUM(B2:B4)", "the Σ button did not write =SUM(B2:B4)");
   } },
   // Work #814 PR1 (typed vertical ranges). Runs in Sheet after the re-pin that brings PR1.
+  { id: "X15c", name: "AutoSum is unavailable while a formula is being typed, and the draft stays the user's", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "AutoSum draft", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }]);
+    for (const [index, values] of [["a", "5"], ["b", "6"]].entries()) await addRow(page, values, index + 1);
+    const table = await projection(page);
+    const cell = cellIdFor(table, 0, 1);
+    await page.getByTestId(cell).click();
+    const bar = page.getByTestId("formula-bar-input");
+    await bar.click();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("=1+");
+    const autoSum = page.getByRole("button", { name: "AutoSum", exact: true });
+    await expect(autoSum).toBeDisabled();
+    assert.equal(await bar.inputValue(), "=1+", "the formula bar draft changed");
+    assert.equal((await projection(page)).rows.length, 2, "AutoSum published under a formula bar draft");
+    await page.keyboard.press("Escape");
+    await expect(autoSum).toBeEnabled();
+    await waitForCellText(page, cell, "5");
+  } },
   { id: "X11", name: "SUM and AVERAGE over part of a column follow edits inside the range only", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
     await newTable(page, "Ranges", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Calc", type: "number" }]);
     const items = [["a", "1"], ["b", "2"], ["c", "3"], ["d", "4"], ["e", "5"]];
@@ -4003,7 +4021,7 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X14b", "X13", "X15", "X15b", "X11", "X11b"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X14b", "X13", "X15", "X15b", "X15c", "X11", "X11b"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
   console.error(`HARNESS: expected this case order: ${expectedIds.join(", ")} (got ${cases.length} cases).`);
   await browser.close();
