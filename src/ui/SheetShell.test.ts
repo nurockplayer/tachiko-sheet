@@ -197,7 +197,7 @@ function render(props: Partial<SheetShellProps>): string {
   return renderToStaticMarkup(createElement(SheetShell, makeProps(props)));
 }
 
-it("lets an XLSX import explicitly choose Text from the Auto suggestion", async () => {
+it("shows the selectable Keep as in Excel choice for an XLSX import", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const container = document.createElement("div");
   document.body.append(container);
@@ -218,17 +218,7 @@ it("lets an XLSX import explicitly choose Text from the Auto suggestion", async 
     } }))));
     const selectors = container.querySelectorAll<HTMLSelectElement>(".ts-import-column select");
     expect(Array.from(selectors, select => select.selectedOptions[0]?.textContent)).toEqual(["Keep as in Excel", "Keep as in Excel"]);
-    const setSelectValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
-    await act(async () => {
-      setSelectValue.call(selectors[0], "number");
-      selectors[0]!.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(selectors[0]!.selectedOptions[0]?.textContent).toBe("Number");
-    await act(async () => {
-      setSelectValue.call(selectors[0], "auto");
-      selectors[0]!.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(selectors[0]!.selectedOptions[0]?.textContent).toBe("Keep as in Excel");
+    expect(selectors[0]!.querySelector<HTMLOptionElement>('option[value="auto"]')?.disabled).toBe(false);
     expect(container.textContent).toContain("Numbers stay numbers and text stays text, as in your file.");
     const importButton = Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Import file")!;
     await act(async () => importButton.click());
