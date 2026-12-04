@@ -13,6 +13,13 @@ import { fileURLToPath } from 'node:url';
 // tuple for an explicit rollback, never mix receipts between qualified kits.
 const qualifiedArtifacts = [
   {
+    // Work #814, #1216 and #1219 re-pin. The vendoring commit records both exports.
+    sourceCommit: 'efbe93a41c6fedea9f534f21a49cbbdf7625164e',
+    artifactManifestSha256: '77387f96872a20017890edf8e6d7f38b80990315562beeb0e3f09c3c3651572f',
+    review: 'https://github.com/nurockplayer/tachiko-sheet/commit/96f0ed53ba98dd2165366d9c9be4e36a10eebf38',
+    handback: 'https://github.com/nurockplayer/tachiko-sheet/commit/96f0ed53ba98dd2165366d9c9be4e36a10eebf38',
+  },
+  {
     // Work #1200, #1203 and #1202 re-pin. The vendoring commit records both exports.
     sourceCommit: '3e5d01aa2797b76cc57004317184e5b9e5bf54b0',
     artifactManifestSha256: '6dfee6a273d44138824de99a0509c19e419bc172f8e934fee6dcd9c2aaf7a986',
