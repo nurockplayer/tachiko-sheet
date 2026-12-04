@@ -3972,9 +3972,10 @@ sys.stdout.buffer.write(target.getvalue())
     await page.getByRole("dialog", { name: "Confirm download", exact: true }).getByRole("button", { name: "Download", exact: true }).click();
     const xml = sheetXml(await (await download).path());
     for (const [cell, value] of [["B2", 90], ["B3", 85], ["B5", 70]]) {
-      assert.match(xml, new RegExp(`<c r="${cell}"(?![^>]*\\bt=)[^>]*>\\s*<v>${value}</v>`), `${cell} is not the number ${value} in the exported XLSX`);
+      // A number cell has no t attribute or t="n".
+      assert.match(xml, new RegExp(`<c r="${cell}"(?![^>]*\\bt="(?!n")[^"]*")[^>]*>\\s*<v>${value}</v>`), `${cell} is not the number ${value} in the exported XLSX`);
     }
-    assert.doesNotMatch(xml, /<c r="B4"(?![^>]*\bt=)[^>]*>/, "n/a became a number in the exported XLSX");
+    assert.doesNotMatch(xml, /<c r="B4"(?![^>]*\bt="(?!n")[^"]*")[^>]*>/, "n/a became a number in the exported XLSX");
   } },
   { id: "X11", name: "SUM and AVERAGE over part of a column follow edits inside the range only", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
     await newTable(page, "Ranges", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Calc", type: "number" }]);
