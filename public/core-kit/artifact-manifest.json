@@ -1,7 +1,7 @@
 {
   "schema": "tachiko-experimental-designer-client-kit-manifest-v1",
   "sourceRepository": "nurockplayer/tachiko-work",
-  "sourceCommit": "efbe93a41c6fedea9f534f21a49cbbdf7625164e",
+  "sourceCommit": "8c4ec9752ab9be4f71eab9d3837f5761faf20ad3",
   "stability": "experimental",
   "entry": "experimental-client.js",
   "capabilities": [
@@ -113,7 +113,7 @@
     },
     {
       "path": "designer_runtime.wasm",
-      "sha256": "f7db41e1c49571963ea1572a6d980271a1da996f18c0bdee9f0bb0cb7fddd123"
+      "sha256": "a969ce085a1762ecf31c7d0a69ac40f617f6ef7b26d54681391afb5fa4a88084"
     },
     {
       "path": "experimental-client.d.ts",
