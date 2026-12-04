@@ -810,7 +810,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -996,7 +996,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -2082,7 +2082,7 @@ dependencies = [
  "png 0.18.1",
  "serde",
  "thiserror 2.0.21",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -2901,7 +2901,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -3249,7 +3249,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -3415,7 +3415,7 @@ dependencies = [
 [[package]]
 name = "tachiko-designer-runtime"
 version = "0.1.0"
-source = "git+https://github.com/nurockplayer/tachiko-work?rev=efbe93a41c6fedea9f534f21a49cbbdf7625164e#efbe93a41c6fedea9f534f21a49cbbdf7625164e"
+source = "git+https://github.com/nurockplayer/tachiko-work?rev=8c4ec9752ab9be4f71eab9d3837f5761faf20ad3#8c4ec9752ab9be4f71eab9d3837f5761faf20ad3"
 dependencies = [
  "quick-xml 0.37.5",
  "ryu-js",
@@ -3431,7 +3431,7 @@ dependencies = [
 [[package]]
 name = "tachiko-diff-engine"
 version = "1.0.0"
-source = "git+https://github.com/nurockplayer/tachiko-work?rev=efbe93a41c6fedea9f534f21a49cbbdf7625164e#efbe93a41c6fedea9f534f21a49cbbdf7625164e"
+source = "git+https://github.com/nurockplayer/tachiko-work?rev=8c4ec9752ab9be4f71eab9d3837f5761faf20ad3#8c4ec9752ab9be4f71eab9d3837f5761faf20ad3"
 dependencies = [
  "tachiko-formula-engine",
  "tachiko-semantic-core",
@@ -3441,7 +3441,7 @@ dependencies = [
 [[package]]
 name = "tachiko-formula-engine"
 version = "1.0.0"
-source = "git+https://github.com/nurockplayer/tachiko-work?rev=efbe93a41c6fedea9f534f21a49cbbdf7625164e#efbe93a41c6fedea9f534f21a49cbbdf7625164e"
+source = "git+https://github.com/nurockplayer/tachiko-work?rev=8c4ec9752ab9be4f71eab9d3837f5761faf20ad3#8c4ec9752ab9be4f71eab9d3837f5761faf20ad3"
 dependencies = [
  "tachiko-semantic-core",
  "thiserror 2.0.21",
@@ -3450,7 +3450,7 @@ dependencies = [
 [[package]]
 name = "tachiko-merge-engine"
 version = "1.0.0"
-source = "git+https://github.com/nurockplayer/tachiko-work?rev=efbe93a41c6fedea9f534f21a49cbbdf7625164e#efbe93a41c6fedea9f534f21a49cbbdf7625164e"
+source = "git+https://github.com/nurockplayer/tachiko-work?rev=8c4ec9752ab9be4f71eab9d3837f5761faf20ad3#8c4ec9752ab9be4f71eab9d3837f5761faf20ad3"
 dependencies = [
  "tachiko-formula-engine",
  "tachiko-semantic-core",
@@ -3459,7 +3459,7 @@ dependencies = [
 [[package]]
 name = "tachiko-semantic-core"
 version = "1.0.0"
-source = "git+https://github.com/nurockplayer/tachiko-work?rev=efbe93a41c6fedea9f534f21a49cbbdf7625164e#efbe93a41c6fedea9f534f21a49cbbdf7625164e"
+source = "git+https://github.com/nurockplayer/tachiko-work?rev=8c4ec9752ab9be4f71eab9d3837f5761faf20ad3#8c4ec9752ab9be4f71eab9d3837f5761faf20ad3"
 dependencies = [
  "serde",
 ]
@@ -3489,7 +3489,7 @@ dependencies = [
 [[package]]
 name = "tachiko-storage"
 version = "1.0.0"
-source = "git+https://github.com/nurockplayer/tachiko-work?rev=efbe93a41c6fedea9f534f21a49cbbdf7625164e#efbe93a41c6fedea9f534f21a49cbbdf7625164e"
+source = "git+https://github.com/nurockplayer/tachiko-work?rev=8c4ec9752ab9be4f71eab9d3837f5761faf20ad3#8c4ec9752ab9be4f71eab9d3837f5761faf20ad3"
 dependencies = [
  "renamore",
  "ryu-js",
@@ -3504,7 +3504,7 @@ dependencies = [
 [[package]]
 name = "tachiko-workspace-engine"
 version = "1.0.0"
-source = "git+https://github.com/nurockplayer/tachiko-work?rev=efbe93a41c6fedea9f534f21a49cbbdf7625164e#efbe93a41c6fedea9f534f21a49cbbdf7625164e"
+source = "git+https://github.com/nurockplayer/tachiko-work?rev=8c4ec9752ab9be4f71eab9d3837f5761faf20ad3#8c4ec9752ab9be4f71eab9d3837f5761faf20ad3"
 dependencies = [
  "serde",
  "tachiko-diff-engine",
@@ -3794,7 +3794,7 @@ dependencies = [
  "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -4105,7 +4105,7 @@ dependencies = [
  "png 0.18.1",
  "serde",
  "thiserror 2.0.21",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -4134,7 +4134,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -4524,7 +4524,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -4545,7 +4545,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-quartz-core",
  "raw-window-handle",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
  "windows-version",
 ]
 
@@ -4851,7 +4851,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
 dependencies = [
  "cfg-if",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
