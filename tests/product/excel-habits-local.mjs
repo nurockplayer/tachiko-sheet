@@ -3941,7 +3941,6 @@ sys.stdout.buffer.write(target.getvalue())
     await page.getByTestId(total).click();
     assert.equal(await page.getByTestId("formula-bar-input").inputValue(), "=SUM(B2:B4)", "the Σ button did not write =SUM(B2:B4)");
   } },
-  // Work #814 PR1 (typed vertical ranges). Runs in Sheet after the re-pin that brings PR1.
   { id: "X15c", name: "AutoSum is unavailable while a formula is being typed, and the draft stays the user's", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
     await newTable(page, "AutoSum draft", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }]);
     for (const [index, values] of [["a", "5"], ["b", "6"]].entries()) await addRow(page, values, index + 1);
@@ -3959,6 +3958,7 @@ sys.stdout.buffer.write(target.getvalue())
     await page.keyboard.press("Escape");
     await expect(autoSum).toBeEnabled();
     await waitForCellText(page, cell, "5");
+  } },
   // Stored sort (lead decision #281 c7372657005, option A): Sort on the Table tab reorders the stored rows, as in Excel.
   { id: "X16", name: "Sort A → Z moves whole rows: a positional SUM follows the new order, one Undo, Redo, Save and XLSX keep it", tier: "A", budgetMs: 150_000, waitMs: 10_000, run: async (page) => {
     await newTable(page, "Stored sort", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Total", type: "number" }]);
@@ -4060,6 +4060,7 @@ sys.stdout.buffer.write(target.getvalue())
     await settle(page);
     assert.deepEqual(await qty(), ["1", "2", "3", "4"], "a second Undo did not restore the order before both sorts");
   } },
+  // Work #814 PR1 (typed vertical ranges). Runs in Sheet after the re-pin that brings PR1.
   { id: "X11", name: "SUM and AVERAGE over part of a column follow edits inside the range only", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
     await newTable(page, "Ranges", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Calc", type: "number" }]);
     const items = [["a", "1"], ["b", "2"], ["c", "3"], ["d", "4"], ["e", "5"]];
