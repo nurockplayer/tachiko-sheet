@@ -218,13 +218,14 @@ it("lets an XLSX import explicitly choose Text from the Auto suggestion", async 
     } }))));
     const selectors = container.querySelectorAll<HTMLSelectElement>(".ts-import-column select");
     expect(Array.from(selectors, select => select.selectedOptions[0]?.textContent)).toEqual(["Keep as in Excel", "Keep as in Excel"]);
+    const setSelectValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
     await act(async () => {
-      selectors[0]!.value = "number";
+      setSelectValue.call(selectors[0], "number");
       selectors[0]!.dispatchEvent(new Event("change", { bubbles: true }));
     });
     expect(selectors[0]!.selectedOptions[0]?.textContent).toBe("Number");
     await act(async () => {
-      selectors[0]!.value = "auto";
+      setSelectValue.call(selectors[0], "auto");
       selectors[0]!.dispatchEvent(new Event("change", { bubbles: true }));
     });
     expect(selectors[0]!.selectedOptions[0]?.textContent).toBe("Keep as in Excel");
