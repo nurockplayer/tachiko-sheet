@@ -2493,7 +2493,7 @@ export function SheetShell(props: SheetShellProps) {
   }
 
   function autoSum(position: GridPosition): void {
-    if (!onAutoSum || !witness || !table || columnChangesBlocked || editor || modalInteractionOpen || rowCommandPendingRef.current) return;
+    if (!onAutoSum || !witness || !table || columnChangesBlocked || cellDraftActive || formulaDraftActive || editor || modalInteractionOpen || rowCommandPendingRef.current) return;
     const at = address(position);
     const area = selectionRectangle ?? rectangle(at, at);
     const collection = table.collection.id;
@@ -4724,7 +4724,7 @@ export function SheetShell(props: SheetShellProps) {
       }
     }
     if (unallocated) return;
-    if (onAutoSum && !draft && !editor && !event.ctrlKey && clipboardPosition(event.target) && (
+    if (onAutoSum && !draft && !editor && !cellDraftActive && !formulaDraftActive && !event.ctrlKey && clipboardPosition(event.target) && (
       (event.altKey && !event.metaKey && !event.shiftKey && (event.code === "Equal" || event.key === "=")) ||
       (event.metaKey && event.shiftKey && !event.altKey && event.key.toLowerCase() === "t")
     )) {
@@ -6821,7 +6821,7 @@ export function SheetShell(props: SheetShellProps) {
               translationNote={a1Note}
               goToLocked={Boolean(editor) || formulaDraftActive || commitPending}
               autoSum={onAutoSum ? {
-                disabled: columnChangesBlocked || Boolean(editor) || modalInteractionOpen || !focusedPosition || !rowIndexByEntity.has(focusedPosition.entity),
+                disabled: columnChangesBlocked || cellDraftActive || formulaDraftActive || Boolean(editor) || modalInteractionOpen || !focusedPosition || !rowIndexByEntity.has(focusedPosition.entity),
                 run: () => { if (focusedPosition) autoSum(focusedPosition); },
               } : undefined}
               onGoTo={goToAddress}
