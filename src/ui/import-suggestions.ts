@@ -3,6 +3,7 @@ import { isCapacityFailure, type FailureProjection } from "../../public/core-kit
 import { importCapacityMessage } from "./capacity-message.js";
 
 export type ImportColumnType = "text" | "number" | "boolean" | "date";
+type ImportColumnChoice = ImportColumnType | "auto";
 
 // Plain decimal numbers only, and only when the number is exactly the value
 // written: trailing decimal zeros are allowed, so money amounts such as 4.50
@@ -80,6 +81,27 @@ export function sourcePreviewText(value: SourceValue | undefined): string {
   return String(value.value);
 }
 
+/** Whether Work can use Auto to preserve at least one literal source scalar in this column. */
+export function supportsAutoImport(rows: readonly SourceCell[][], column: number): boolean {
+  return rows.some((row) => {
+    const cell = row[column];
+    const kind = cell?.value.kind;
+    return cell?.formula === null && (kind === "number" || kind === "date" || kind === "boolean");
+  });
+}
+
+/** Whether source values in a column include both Number and Text cells. */
+export function mixesNumbersAndText(rows: readonly SourceCell[][], column: number): boolean {
+  let number = false, text = false;
+  for (const row of rows) {
+    const kind = row[column]?.value.kind;
+    number ||= kind === "number";
+    text ||= kind === "text";
+    if (number && text) return true;
+  }
+  return false;
+}
+
 const BEYOND_LIMITS = /\b(?:TableRows|TableFields|PopulatedCells|TotalEntities) capacity exceeded|Text capacity requires|capacity requires|exceeds 8,406|row exceeds 8,406|CSV exceeds|exceeds .*(row|column|cell) bounds|25,218|25218|logical cells|(?:cell column|worksheet row).*exceeds profile|XML structure exceeds bounded profile|bounded Text\/Number capacity rectangle/i;
 const DAMAGED = /unclosed quoted field|Missing ZIP|invalid ZIP|not a valid|malformed|truncated/i;
 
@@ -123,11 +145,11 @@ export function importConfirmationMessage(message: string, ledger: readonly Fide
  */
 export interface ImportTypeChoice {
   readonly basis: ImportColumnType[][];
-  readonly types: ImportColumnType[][];
+  readonly types: ImportColumnChoice[][];
   readonly explicit: ReadonlySet<string>;
 }
 
-export function chosenImportTypes(choice: ImportTypeChoice | null, suggestions: ImportColumnType[][]): ImportColumnType[][] {
+export function chosenImportTypes(choice: ImportTypeChoice | null, suggestions: ImportColumnType[][]): ImportColumnChoice[][] {
   return choice !== null && choice.basis === suggestions ? choice.types : suggestions;
 }
 
@@ -143,11 +165,7 @@ export function importColumnTypes(
   return types.map((row, sheet) => row.map((type, column) => {
     if (type !== "text" || explicit?.has(`${sheet}:${column}`)) return type;
     // Work #1197 only considers Auto when Text would coerce a source scalar.
-    const canPreserveType = sheets[sheet]!.rows.some((sourceRow) => {
-      const cell = sourceRow[column];
-      const kind = cell?.value.kind;
-      return cell?.formula === null && (kind === "number" || kind === "date" || kind === "boolean");
-    });
+    const canPreserveType = supportsAutoImport(sheets[sheet]!.rows, column);
     return canPreserveType ? "auto" : type;
   }));
 }
@@ -157,7 +175,7 @@ export function chooseImportType(
   suggestions: ImportColumnType[][],
   sheet: number,
   column: number,
-  type: ImportColumnType,
+  type: ImportColumnChoice,
 ): ImportTypeChoice {
   const current = chosenImportTypes(choice, suggestions);
   const explicit = new Set(choice?.basis === suggestions ? choice.explicit : undefined);
