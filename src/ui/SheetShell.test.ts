@@ -382,6 +382,39 @@ describe("headerless worksheets use the existing grid", () => {
     );
   });
 
+  it("keeps AutoSum unavailable while the formula bar has a draft", async () => {
+    const onAutoSum = vi.fn(async () => ({ kind: "confirmed" as const }));
+    const ui = await mount(makeView(), { onAutoSum });
+    await ui.focus("B2");
+    const input = ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "=1+2");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const button = ui.container.querySelector<HTMLButtonElement>('[aria-label="AutoSum"]')!;
+    expect(button.disabled).toBe(true);
+    await ui.focus("B2");
+    await ui.key("=", { altKey: true, code: "Equal" });
+    expect(onAutoSum).not.toHaveBeenCalled();
+    await act(async () => input.focus());
+    await ui.key("Escape");
+    expect(button.disabled).toBe(false);
+  });
+
+  it("keeps AutoSum unavailable while the cell editor has a draft", async () => {
+    const onAutoSum = vi.fn(async () => ({ kind: "confirmed" as const }));
+    const ui = await mount(makeView(), { onAutoSum });
+    await ui.focus("B2");
+    await ui.type("draft");
+    const button = ui.container.querySelector<HTMLButtonElement>('[aria-label="AutoSum"]')!;
+    expect(button.disabled).toBe(true);
+    await ui.key("=", { altKey: true, code: "Equal" });
+    expect(onAutoSum).not.toHaveBeenCalled();
+    await ui.key("Escape");
+    expect(button.disabled).toBe(false);
+    expect(onAutoSum).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])("blocks number formats for unused columns (includes a stored column: %s)", async includesStoredColumn => {
     const view = makeView();
     view.table.columns = [{ ...view.table.columns[0]!, field_type: "auto" }];
