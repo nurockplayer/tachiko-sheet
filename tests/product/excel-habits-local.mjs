@@ -3958,10 +3958,11 @@ sys.stdout.buffer.write(target.getvalue())
     const selected = () => score.evaluate((select) => select.selectedOptions[0]?.textContent?.trim());
     assert.equal(await selected(), "Keep as in Excel", "a mixed column is not offered as it is in the file");
     await expect(preview.getByText("Numbers stay numbers and text stays text, as in your file.", { exact: true })).toBeVisible();
+    // No workbook is open while the preview is up, so wait on the selector itself rather than settle().
     await score.selectOption("number");
-    await settle(page);
+    await expect(score).toHaveValue("number");
     await score.selectOption({ label: "Keep as in Excel" });
-    await settle(page);
+    await expect(score).toHaveValue("auto");
     assert.equal(await selected(), "Keep as in Excel", "the user could not go back to Keep as in Excel");
     await preview.getByRole("button", { name: "Import file", exact: true }).click();
     await ready(page);
