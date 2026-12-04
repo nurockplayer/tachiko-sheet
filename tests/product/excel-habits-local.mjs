@@ -3947,6 +3947,34 @@ sys.stdout.buffer.write(target.getvalue())
     assert.equal(await page.getByTestId("formula-bar-input").inputValue(), "=SUM(B2:B4)", "the Σ button did not write =SUM(B2:B4)");
   } },
   // Work #814 PR1 (typed vertical ranges). Runs in Sheet after the re-pin that brings PR1.
+  // Sheet #688: the source-preserving choice stays available in the XLSX import preview, with Excel-user wording.
+  { id: "X17", name: "Import preview: \"Keep as in Excel\" stays selectable after picking another type and keeps numbers as numbers", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
+    await home(page);
+    await (await homeImportInput(page)).setInputFiles(fileURLToPath(new URL("../fixtures/excel/mixed-score.xlsx", import.meta.url)));
+    const preview = page.getByRole("dialog", { name: "Review import preview", exact: true });
+    await preview.waitFor();
+    // Score holds 90, 85, "n/a", 70.
+    const score = preview.locator(".ts-import-column select").nth(1);
+    const selected = () => score.evaluate((select) => select.selectedOptions[0]?.textContent?.trim());
+    assert.equal(await selected(), "Keep as in Excel", "a mixed column is not offered as it is in the file");
+    await expect(preview.getByText("Numbers stay numbers and text stays text, as in your file.", { exact: true })).toBeVisible();
+    await score.selectOption("number");
+    await settle(page);
+    await score.selectOption({ label: "Keep as in Excel" });
+    await settle(page);
+    assert.equal(await selected(), "Keep as in Excel", "the user could not go back to Keep as in Excel");
+    await preview.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(page);
+    await page.getByRole("tab", { name: "Import & export", exact: true }).click();
+    await page.getByRole("button", { name: "Prepare XLSX", exact: true }).click();
+    const download = page.waitForEvent("download");
+    await page.getByRole("dialog", { name: "Confirm download", exact: true }).getByRole("button", { name: "Download", exact: true }).click();
+    const xml = sheetXml(await (await download).path());
+    for (const [cell, value] of [["B2", 90], ["B3", 85], ["B5", 70]]) {
+      assert.match(xml, new RegExp(`<c r="${cell}"(?![^>]*\\bt=)[^>]*>\\s*<v>${value}</v>`), `${cell} is not the number ${value} in the exported XLSX`);
+    }
+    assert.doesNotMatch(xml, /<c r="B4"(?![^>]*\bt=)[^>]*>/, "n/a became a number in the exported XLSX");
+  } },
   { id: "X11", name: "SUM and AVERAGE over part of a column follow edits inside the range only", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
     await newTable(page, "Ranges", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Calc", type: "number" }]);
     const items = [["a", "1"], ["b", "2"], ["c", "3"], ["d", "4"], ["e", "5"]];
@@ -4003,7 +4031,7 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X14b", "X13", "X15", "X15b", "X11", "X11b"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X14b", "X13", "X15", "X15b", "X17", "X11", "X11b"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
   console.error(`HARNESS: expected this case order: ${expectedIds.join(", ")} (got ${cases.length} cases).`);
   await browser.close();
