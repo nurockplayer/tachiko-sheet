@@ -735,14 +735,9 @@ const cases = [
     await page.keyboard.press("Control+y");
     await waitForCellText(page, id, "Zebra");
 
+    // The sort is a stored edit (as in Excel): there is no Clear sort, and the order survives later edits.
     const sortedAfterEdit = await order();
-    await page.getByRole("button", { name: "Clear sort", exact: true }).click();
-    await settle(page);
-    const unsortedAfterEdit = await order();
-    assert.notDeepEqual(unsortedAfterEdit, sortedAfterEdit, "Clear sort did not restore storage order");
-    await page.keyboard.press("Control+z");
-    await settle(page);
-    assert.deepEqual(await order(), sortedAfterEdit, "Undo did not restore the cleared sort");
+    assert.equal(await page.getByRole("button", { name: "Clear sort", exact: true }).count(), 0, "a stored sort offered Clear sort");
 
     await filterValues(page, "area", ["發版"]);
     const filtered = await order();
@@ -3835,12 +3830,12 @@ sys.stdout.buffer.write(target.getvalue())
     await page.getByTestId(imported).click();
     assert.equal(await page.getByTestId("formula-bar-input").inputValue(), beforeF2, "F2 + Enter under a filter changed the formula");
   } },
-  { id: "X14b", name: "Under a view sort a typed address refers to the row carrying that label", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
+  { id: "X14b", name: "After a sort a typed address refers to the row carrying that label", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
     await newTable(page, "Sorted ref", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Calc", type: "number" }]);
     for (const [index, values] of [["a", "1"], ["b", "2"], ["c", "3"]].entries()) await addRow(page, values, index + 1);
     await columnAction(page, "Qty", "Sort Z → A");
     const rows = page.locator("tbody tr.ts-row");
-    assert.deepEqual(await rows.locator("th.ts-row-head").allTextContents(), ["4", "3", "2"], "view sort must keep worksheet numbers with their rows");
+    assert.deepEqual(await rows.locator("th.ts-row-head").allTextContents(), ["2", "3", "4"], "a stored sort numbers the rows 2-4 in their new order");
     // The top row is "c" (Qty 3); type a formula there that points at the row labelled 2.
     const top = rows.nth(0).locator("td").nth(2);
     const target = "2";
@@ -3947,6 +3942,107 @@ sys.stdout.buffer.write(target.getvalue())
     assert.equal(await page.getByTestId("formula-bar-input").inputValue(), "=SUM(B2:B4)", "the Σ button did not write =SUM(B2:B4)");
   } },
   // Work #814 PR1 (typed vertical ranges). Runs in Sheet after the re-pin that brings PR1.
+  // Stored sort (lead decision #281 c7372657005, option A): Sort on the Table tab reorders the stored rows, as in Excel.
+  { id: "X16", name: "Sort A → Z moves whole rows: a positional SUM follows the new order, one Undo, Redo, Save and XLSX keep it", tier: "A", budgetMs: 150_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "Stored sort", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Total", type: "number" }]);
+    for (const [index, values] of [["c", "3"], ["a", "1"], ["d", "4"], ["b", "2"], ["e", "5"]].entries()) await addRow(page, values, index + 1);
+    const table = await projection(page);
+    const qtyA = cellIdFor(table, 1, 1);
+    // Record e (Qty 5) sorts to the row it already holds, so its formula never moves.
+    const total = cellIdFor(table, 4, 2);
+    await replaceCell(page, total, "=SUM(B2:B4)");
+    await waitForCellText(page, total, "8");
+    const rows = page.locator("tbody tr.ts-row");
+    const items = () => rows.evaluateAll((list) => list.map((row) => row.querySelector("td")?.textContent?.trim() ?? ""));
+    await columnAction(page, "Qty", "Sort A → Z");
+    assert.deepEqual(await items(), ["a", "b", "c", "d", "e"], "Sort A → Z did not move whole records into Qty order");
+    assert.deepEqual(await rows.locator("th.ts-row-head").allTextContents(), ["2", "3", "4", "5", "6"], "sorted rows must carry worksheet numbers 2-6 in their new order");
+    // B2:B4 now holds 1, 2, 3.
+    await waitForCellText(page, total, "6");
+    await page.getByTestId(total).click();
+    assert.equal(await page.getByTestId("formula-bar-input").inputValue(), "=SUM(B2:B4)", "the sort changed the positional formula's text");
+    // Editing a sort key leaves the row where the sort put it; Excel does not re-sort.
+    await replaceCell(page, qtyA, "9");
+    await waitForCellText(page, total, "14");
+    assert.deepEqual(await items(), ["a", "b", "c", "d", "e"], "editing a sort key re-sorted the rows");
+    await page.keyboard.press("Control+z");
+    await waitForCellText(page, total, "6");
+    // One Undo restores the order before the sort and the original total; Redo sorts again.
+    await page.keyboard.press("Control+z");
+    await waitForCellText(page, total, "8");
+    assert.deepEqual(await items(), ["c", "a", "d", "b", "e"], "one Undo did not restore the order before the sort");
+    await page.keyboard.press("Control+y");
+    await waitForCellText(page, total, "6");
+    assert.deepEqual(await items(), ["a", "b", "c", "d", "e"], "Redo did not sort again");
+    // The sorted order is the saved order.
+    await saveCopy(page, "habits-x16");
+    await home(page);
+    await page.getByRole("button", { name: "Open saved habits-x16", exact: true }).click();
+    await waitForCellText(page, total, "6");
+    assert.deepEqual(await items(), ["a", "b", "c", "d", "e"], "Save and reopen lost the sorted order");
+    // XLSX holds the rows in sorted order and the live total.
+    await page.getByRole("tab", { name: "Import & export", exact: true }).click();
+    await page.getByRole("button", { name: "Prepare XLSX", exact: true }).click();
+    const download = page.waitForEvent("download");
+    await page.getByRole("dialog", { name: "Confirm download", exact: true }).getByRole("button", { name: "Download", exact: true }).click();
+    const xml = sheetXml(await (await download).path());
+    assert.match(xml, /<c r="C6"[^>]*>\s*<f>SUM\(B2:B4\)<\/f>\s*<v>6<\/v>/, "the XLSX does not hold =SUM(B2:B4) with 6 in C6");
+    for (const [row, qty] of [[2, 1], [3, 2], [4, 3], [5, 4], [6, 5]]) {
+      assert.match(xml, new RegExp(`<c r="B${row}"[^>]*>\\s*<v>${qty}</v>`), `the XLSX row ${row} does not hold Qty ${qty}`);
+    }
+  } },
+  { id: "X16b", name: "Sort under a filter moves only the rows on screen; hidden rows keep their places", tier: "A", budgetMs: 150_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "Filtered sort", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Total", type: "number" }]);
+    for (const [index, values] of [["c", "3"], ["a", "1"], ["d", "4"], ["b", "2"], ["e", "5"]].entries()) await addRow(page, values, index + 1);
+    const table = await projection(page);
+    const total = cellIdFor(table, 4, 2);
+    await replaceCell(page, total, "=SUM(B2:B4)");
+    await waitForCellText(page, total, "8");
+    const rows = page.locator("tbody tr.ts-row");
+    const items = () => rows.evaluateAll((list) => list.map((row) => row.querySelector("td")?.textContent?.trim() ?? ""));
+    // Show Qty 3, 2 and 5 (rows 2, 5 and 6) and sort them: they fill those three slots in order.
+    await filterValues(page, "Qty", ["3", "2", "5"]);
+    await page.waitForFunction(() => document.querySelectorAll("tbody tr.ts-row").length === 3);
+    await columnAction(page, "Qty", "Sort A → Z");
+    assert.deepEqual(await items(), ["b", "c", "e"], "the filtered rows are not in Qty order");
+    assert.deepEqual(await rows.locator("th.ts-row-head").allTextContents(), ["2", "5", "6"], "filtered rows must keep their worksheet numbers");
+    await page.getByRole("button", { name: "Clear filter", exact: true }).click();
+    await settle(page);
+    assert.deepEqual(await items(), ["b", "a", "d", "c", "e"], "rows hidden by the filter did not keep their places");
+    await waitForCellText(page, total, "7");
+    // A row kept on screen after an edit no longer matches the filter but is still sorted with the rows the user sees.
+    await filterValues(page, "Qty", ["1", "4"]);
+    await page.waitForFunction(() => document.querySelectorAll("tbody tr.ts-row").length === 2);
+    await replaceCell(page, cellIdFor(table, 2, 1), "0");
+    assert.deepEqual(await items(), ["a", "d"], "the edited row did not stay on screen");
+    await columnAction(page, "Qty", "Sort A → Z");
+    assert.deepEqual(await items(), ["d", "a"], "the kept row was not sorted with the rows on screen");
+    await page.getByRole("button", { name: "Clear filter", exact: true }).click();
+    await settle(page);
+    assert.deepEqual(await items(), ["b", "d", "a", "c", "e"], "the kept row's sort moved rows outside the screen");
+    await waitForCellText(page, total, "3");
+  } },
+  { id: "X16c", name: "Sort from the cell menu keeps equal text in place, blanks last, one Undo per sort", tier: "A", budgetMs: 120_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "Sort ties", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }]);
+    for (const [index, values] of [["apple", "1"], ["Apple", "2"], ["", "3"], ["banana", "4"]].entries()) await addRow(page, values, index + 1);
+    const qty = () => page.locator("tbody tr.ts-row").evaluateAll((list) => list.map((row) => row.querySelectorAll("td")[1]?.textContent?.trim() ?? ""));
+    const sortFromMenu = async (label) => {
+      await page.locator("tbody tr.ts-row").first().locator("td").first().click({ button: "right" });
+      await page.getByRole("menuitem", { name: label, exact: true }).click();
+      await settle(page);
+    };
+    // Excel compares text without case and keeps equal keys in their order; blank cells go last both ways.
+    await sortFromMenu("Sort A → Z");
+    assert.deepEqual(await qty(), ["1", "2", "4", "3"], "Sort A → Z must give apple, Apple, banana, blank");
+    await sortFromMenu("Sort Z → A");
+    assert.deepEqual(await qty(), ["4", "1", "2", "3"], "Sort Z → A must give banana, apple, Apple, blank");
+    await page.keyboard.press("Control+z");
+    await settle(page);
+    assert.deepEqual(await qty(), ["1", "2", "4", "3"], "one Undo did not undo only the second sort");
+    await page.keyboard.press("Control+z");
+    await settle(page);
+    assert.deepEqual(await qty(), ["1", "2", "3", "4"], "a second Undo did not restore the order before both sorts");
+  } },
   { id: "X11", name: "SUM and AVERAGE over part of a column follow edits inside the range only", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
     await newTable(page, "Ranges", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Calc", type: "number" }]);
     const items = [["a", "1"], ["b", "2"], ["c", "3"], ["d", "4"], ["e", "5"]];
@@ -4003,7 +4099,7 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X14b", "X13", "X15", "X15b", "X11", "X11b"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X14b", "X13", "X15", "X15b", "X16", "X16b", "X16c", "X11", "X11b"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
   console.error(`HARNESS: expected this case order: ${expectedIds.join(", ")} (got ${cases.length} cases).`);
   await browser.close();
