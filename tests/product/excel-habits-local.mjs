@@ -3863,7 +3863,12 @@ sys.stdout.buffer.write(target.getvalue())
     await page.getByRole("menuitem", { name: "Insert row", exact: true }).click();
     await settle(page);
     table = await projection(page);
-    await replaceCell(page, cellIdFor(table, 1, 1), "10");
+    // The inserted row is blank (no cell entity yet): type into its Qty cell by position, as a user clicks it.
+    await page.locator("tbody tr.ts-row").nth(1).locator("td").nth(1).dblclick();
+    await page.getByTestId("cell-editor").waitFor();
+    await page.keyboard.type("10");
+    await page.keyboard.press("Enter");
+    await settle(page);
     await waitForCellText(page, cellIdFor(table, 0, 2), "16");
     await page.getByTestId(cellIdFor(table, 0, 2)).click();
     assert.equal(await page.getByTestId("formula-bar-input").inputValue(), "=SUM(B2:B5)", "inserting inside the range did not grow its address");
