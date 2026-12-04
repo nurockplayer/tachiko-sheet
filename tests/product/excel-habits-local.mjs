@@ -4088,7 +4088,8 @@ sys.stdout.buffer.write(target.getvalue())
       // A number cell has no t attribute or t="n".
       assert.match(xml, new RegExp(`<c r="${cell}"(?![^>]*\\bt="(?!n")[^"]*")[^>]*>\\s*<v>${value}</v>`), `${cell} is not the number ${value} in the exported XLSX`);
     }
-    assert.doesNotMatch(xml, /<c r="B4"(?![^>]*\bt="(?!n")[^"]*")[^>]*>/, "n/a became a number in the exported XLSX");
+    assert.match(xml, /<c r="B4"[^>]*\bt="(?:s|inlineStr|str)"/, "B4 is not a text cell in the exported XLSX");
+    assert.match(xml, /<t[^>]*>n\/a<\/t>/, "the text n/a is missing from the exported XLSX");
   } },
   // Work #814 PR1 (typed vertical ranges). Runs in Sheet after the re-pin that brings PR1.
   { id: "X11", name: "SUM and AVERAGE over part of a column follow edits inside the range only", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
