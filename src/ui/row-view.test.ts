@@ -2,12 +2,36 @@ import { describe, expect, it } from "vitest";
 
 import type { FieldProjection } from "../../public/core-kit/experimental-client.js";
 import type { TableColumn, TableRow } from "./projection-access.js";
-import { autoFitWidth, clampColumnWidth, columnWidthToPx, columnWidthToUnits, COLUMN_WIDTH_MAX, COLUMN_WIDTH_MIN, pastePastVisibleRows, rowViewBlockRows, rowViewChoicesAllChecked, rowViewConditionError, rowViewDisplaySignature, rowViewFilterKeyAction, rowViewKeepingRows, rowViewOrder, rowViewPasteRefusal, rowViewRecordForOccurrence, rowViewSettingsForColumns, rowViewSettingsForFilter, rowViewWithWidth, rowViewValueChoices, type RowViewSettings } from "./row-view.js";
+import { autoFitWidth, clampColumnWidth, columnWidthToPx, columnWidthToUnits, COLUMN_WIDTH_MAX, COLUMN_WIDTH_MIN, pastePastVisibleRows, rowViewBlockRows, rowViewChoicesAllChecked, rowViewConditionError, rowViewDisplaySignature, rowViewFilterKeyAction, rowViewKeepingRows, rowViewOrder, rowViewPasteRefusal, rowViewRecordForOccurrence, rowViewSettingsForColumns, rowViewSettingsForFilter, rowViewWithWidth, rowViewValueChoices, storedSortRequest, type RowViewSettings } from "./row-view.js";
 
 const columns: TableColumn[] = [
   { id: "c-name", key: "name", display_name: "Name", field_type: "text", required: true },
   { id: "c-price", key: "price", display_name: "Price", field_type: "number", required: true },
 ];
+
+it("maps the selected column, current revision, filters and kept rows to a stored sort", () => {
+  expect(storedSortRequest("rev-7", "items", columns[1]!.id, "desc", {
+    filters: [
+      { field: "c-name", kind: "contains", text: "bolt" },
+      { field: "c-price", kind: "values", values: ["", "#DIV/0!"] },
+      { field: "c-price", kind: "number", op: ">=", value: 2 },
+      { field: "c-date", kind: "date", op: "<", value: "2026-12-04" },
+    ],
+    kept: new Set(["alpha", "beta"]),
+  })).toEqual({
+    type: "sort_table",
+    expected_revision: "rev-7",
+    collection: "items",
+    sort: [{ field: "c-price", direction: "desc", text_order: "natural" }],
+    filters: [
+      { field: "c-name", kind: "display_contains", value: "bolt" },
+      { field: "c-price", kind: "display_in", values: ["", "#DIV/0!"] },
+      { field: "c-price", kind: "number_compare", op: ">=", value: 2 },
+      { field: "c-date", kind: "date_compare", op: "<", value: "2026-12-04" },
+    ],
+    keep_entities: ["alpha", "beta"],
+  });
+});
 
 function field(entity: string, fieldId: string, stored: FieldProjection["stored"]): FieldProjection {
   return {
@@ -39,65 +63,9 @@ const blankName = row("blank-name", { price: 5 }, ["c-name"]);
 const blankPrice = row("blank-price", { name: "Delta" }, ["c-price"]);
 
 describe("rowViewOrder", () => {
-  it("sorts Number columns numerically and keeps blanks last in both directions", () => {
-    const rows = [alpha, blankPrice, beta, gamma];
-    expect(rowViewOrder(rows, columns, { sort: { field: "c-price", direction: "asc" } }).map(row => row.id))
-      .toEqual(["gamma", "beta", "alpha", "blank-price"]);
-    expect(rowViewOrder(rows, columns, { sort: { field: "c-price", direction: "desc" } }).map(row => row.id))
-      .toEqual(["alpha", "beta", "gamma", "blank-price"]);
-  });
-
-  it.each([
-    ["mdy", "12/31/2025", "1/2/2026"],
-    ["dmy", "31/12/2025", "2/1/2026"],
-    ["month_day_year", "Dec 31, 2025", "Jan 2, 2026"],
-  ])("sorts %s dates by stored ISO value with blanks last", (_format, earlierDisplay, laterDisplay) => {
-    const dateColumn: TableColumn = { id: "due", key: "due", display_name: "Due", field_type: "date", required: false };
-    const dated = (id: string, value: string, display: string): TableRow => ({ id, key: id, fields: [{ ...field(id, "due", { kind: "date", value }), display }] });
-    const rows = [dated("later", "2026-01-02", laterDisplay), { id: "blank", key: "blank", fields: [], blank_fields: ["due"] }, dated("earlier", "2025-12-31", earlierDisplay)];
-    expect(rowViewOrder(rows, [dateColumn], { sort: { field: "due", direction: "asc" } }).map(row => row.id)).toEqual(["earlier", "later", "blank"]);
-    expect(rowViewOrder(rows, [dateColumn], { sort: { field: "due", direction: "desc" } }).map(row => row.id)).toEqual(["later", "earlier", "blank"]);
-  });
-
-  it("sorts Date formulas and stored dates together by date under day-first display", () => {
-    const due: TableColumn = { id: "due", key: "due", display_name: "Due", field_type: "date", required: false };
-    const formula = (id: string, source: string, value: string, serial: number, display: string): TableRow => ({
-      id, key: id, fields: [{
-        ...field(id, "due", null), formula: { source }, display,
-        calculated: { status: "value", value: serial, result: { kind: "date", value } },
-      }],
-    });
-    const late = formula("late", "DATE(2026,12,1)", "2026-12-01", 46357, "1/12/2026");
-    const early = formula("early", "DATE(2025,1,5)", "2025-01-05", 45662, "5/1/2025");
-    const stored = { id: "stored", key: "stored", fields: [
-      { ...field("stored", "due", { kind: "date", value: "2026-02-03" }), display: "3/2/2026" },
-    ] };
-    const rows = [late, stored, early];
-    expect(rowViewOrder(rows, [due], { sort: { field: "due", direction: "asc" } })).toEqual([early, stored, late]);
-    expect(rowViewOrder(rows, [due], { sort: { field: "due", direction: "desc" } })).toEqual([late, stored, early]);
-  });
-
-  it("sorts Text like a spreadsheet and keeps blank or empty text last both ways", () => {
-    const decimal = row("decimal", { name: "item 10", price: 10 });
-    const single = row("single", { name: "item 2", price: 20 });
-    const empty = row("empty", { name: "" });
-    const rows = [decimal, blankName, single, empty];
-    expect(rowViewOrder(rows, columns, { sort: { field: "c-name", direction: "asc" } }).map(row => row.id))
-      .toEqual(["single", "decimal", "blank-name", "empty"]);
-    expect(rowViewOrder(rows, columns, { sort: { field: "c-name", direction: "desc" } }).map(row => row.id))
-      .toEqual(["decimal", "single", "blank-name", "empty"]);
-    expect(rowViewOrder([row("lower", { name: "alpha" }), row("upper", { name: "Alpha" })], columns,
-      { sort: { field: "c-name", direction: "asc" } }).map(row => row.id))
-      .toEqual(["lower", "upper"]);
-  });
-
-  it("is stable for equal values and leaves the original order without settings", () => {
-    const first = row("first", { name: "Same", price: 1 });
-    const second = row("second", { name: "same", price: 1 });
-    const rows = [first, blankName, second];
+  it("leaves rows in Work's stored order without filters", () => {
+    const rows = [gamma, blankName, alpha];
     expect(rowViewOrder(rows, columns)).toEqual(rows);
-    expect(rowViewOrder(rows, columns, { sort: { field: "c-price", direction: "asc" } }).map(row => row.id))
-      .toEqual(["first", "second", "blank-name"]);
   });
 
   it("filters on the displayed text without case sensitivity and trims the query", () => {
@@ -159,19 +127,15 @@ describe("pastePastVisibleRows", () => {
 });
 
 describe("rowViewPasteRefusal", () => {
-  it("refuses a paste past the last displayed row only while sorted or filtered", () => {
+  it("refuses a paste past the last displayed row only while filtered", () => {
     expect(rowViewPasteRefusal({}, 0, 2, 3)).toBe(null);
     expect(rowViewPasteRefusal({}, 2, 2, 3)).toBe(null);
-    expect(rowViewPasteRefusal({ sort: { field: "c-name", direction: "asc" } }, 2, 2, 3))
-      .toBe("Clear the sort to paste past the last row.");
     expect(rowViewPasteRefusal({ filters: [{ field: "c-name", kind: "contains" as const, text: "a" }] }, 2, 2, 3))
       .toBe("Clear the filter to paste past the visible rows.");
-    expect(rowViewPasteRefusal({ sort: { field: "c-name", direction: "asc" }, filters: [{ field: "c-name", kind: "contains" as const, text: "a" }] }, 2, 2, 3))
-      .toBe("Clear the sort and filter to paste past the visible rows.");
   });
 
   it("allows a paste that ends on the last displayed row", () => {
-    const settings = { sort: { field: "c-name", direction: "asc" as const }, filters: [{ field: "c-name", kind: "contains" as const, text: "a" }] };
+    const settings = { filters: [{ field: "c-name", kind: "contains" as const, text: "a" }] };
     expect(rowViewPasteRefusal(settings, 0, 2, 2)).toBe(null);
     expect(rowViewPasteRefusal(settings, 1, 2, 3)).toBe(null);
   });
@@ -180,7 +144,7 @@ describe("rowViewPasteRefusal", () => {
 });
 
 describe("rowViewRecordForOccurrence", () => {
-  const installed = { occurrence: "occ-1", byCollection: { items: { sort: { field: "c-name", direction: "asc" as const } } } };
+  const installed = { occurrence: "occ-1", byCollection: { items: { freezeFirstColumn: true } } };
 
   it("keeps settings while the projection is temporarily missing", () => {
     expect(rowViewRecordForOccurrence(installed, undefined)).toBe(installed);
@@ -196,17 +160,15 @@ describe("rowViewRecordForOccurrence", () => {
 
 describe("rowViewSettingsForColumns", () => {
   it("drops settings that reference a removed column", () => {
-    const settings = { sort: { field: "c-name", direction: "asc" as const }, filters: [{ field: "c-price", kind: "contains" as const, text: "1" }], kept: new Set(["alpha"]) };
-    expect(rowViewSettingsForColumns(settings, new Set(["c-price"]))).toEqual({
-      sort: undefined, filters: [{ field: "c-price", kind: "contains" as const, text: "1" }], kept: new Set(["alpha"]),
-    });
+    const settings = { filters: [{ field: "c-price", kind: "contains" as const, text: "1" }], kept: new Set(["alpha"]) };
+    expect(rowViewSettingsForColumns(settings, new Set(["c-price"]))).toBe(settings);
     expect(rowViewSettingsForColumns(settings, new Set(["c-name"]))).toEqual({
-      sort: { field: "c-name", direction: "asc" }, filters: undefined, kept: undefined,
+      filters: undefined, kept: undefined,
     });
   });
 
   it("keeps settings through a rename, which leaves the id unchanged", () => {
-    const settings = { sort: { field: "c-name", direction: "asc" as const }, filters: [{ field: "c-price", kind: "contains" as const, text: "1" }], kept: new Set(["alpha"]) };
+    const settings = { filters: [{ field: "c-price", kind: "contains" as const, text: "1" }], kept: new Set(["alpha"]) };
     expect(rowViewSettingsForColumns(settings, new Set(["c-name", "c-price"]))).toBe(settings);
   });
 });
@@ -231,7 +193,7 @@ describe("confirmed insertion visibility", () => {
 
   it("survives a table switch and back", () => {
     const tableA = rowViewKeepingRows(filtered, ["added"]);
-    const record = { occurrence: "occ-1", byCollection: { a: tableA, b: { sort: { field: "c-name", direction: "asc" as const } } } };
+    const record = { occurrence: "occ-1", byCollection: { a: tableA, b: { freezeFirstColumn: true } } };
     // Switching tables and returning to the same occurrence keeps A's entry.
     const returned = rowViewRecordForOccurrence(record, "occ-1");
     expect(rowViewOrder([alpha, added], columns, returned.byCollection.a!).map(row => row.id)).toEqual(["alpha", "added"]);
@@ -248,28 +210,17 @@ describe("confirmed insertion visibility", () => {
 });
 
 describe("rowViewDisplaySignature", () => {
-  it("changes when the sort field or direction changes, so a selection is cleared", () => {
-    const ascending = rowViewDisplaySignature({ sort: { field: "c-name", direction: "asc" } });
-    expect(rowViewDisplaySignature({ sort: { field: "c-name", direction: "desc" } })).not.toBe(ascending);
-    expect(rowViewDisplaySignature({ sort: { field: "c-price", direction: "asc" } })).not.toBe(ascending);
-    expect(rowViewDisplaySignature({})).not.toBe(ascending);
-    expect(rowViewDisplaySignature({ sort: { field: "c-name", direction: "asc" } })).toBe(ascending);
-  });
-
-  it("changes with the filter and keeps the sort and filter apart", () => {
-    const filtered = rowViewDisplaySignature({ sort: { field: "c-name", direction: "asc" }, filters: [{ field: "c-name", kind: "contains" as const, text: "a" }] });
-    expect(rowViewDisplaySignature({ sort: { field: "c-name", direction: "asc" } })).not.toBe(filtered);
-    expect(rowViewDisplaySignature({ sort: { field: "c-name", direction: "asc" }, filters: [{ field: "c-name", kind: "contains" as const, text: "b" }] })).not.toBe(filtered);
-    expect(rowViewDisplaySignature({ sort: { field: "c-name", direction: "asc" }, filters: [{ field: "c-name", kind: "contains" as const, text: "a" }] })).toBe(filtered);
-    // Each part is delimited, so a filter text cannot impersonate a sort.
-    expect(rowViewDisplaySignature({ filters: [{ field: "c-name", kind: "contains" as const, text: "asc" }] }))
-      .not.toBe(rowViewDisplaySignature({ sort: { field: "c-name", direction: "asc" } }));
+  it("changes with the filter, so a selection is cleared", () => {
+    const filtered = rowViewDisplaySignature({ filters: [{ field: "c-name", kind: "contains", text: "a" }] });
+    expect(rowViewDisplaySignature({ filters: [{ field: "c-name", kind: "contains", text: "b" }] })).not.toBe(filtered);
+    expect(rowViewDisplaySignature({ filters: [{ field: "c-name", kind: "contains", text: "a" }] })).toBe(filtered);
+    expect(rowViewDisplaySignature({})).not.toBe(filtered);
   });
 
   it("ignores column widths, so resizing keeps the cell selection", () => {
-    const sorted: RowViewSettings = { sort: { field: "c-name", direction: "asc" } };
-    const sized: RowViewSettings = { ...sorted, widths: { "c-name": 240 } };
-    expect(rowViewDisplaySignature(sized)).toBe(rowViewDisplaySignature(sorted));
+    const filtered: RowViewSettings = { filters: [{ field: "c-name", kind: "contains", text: "a" }] };
+    const sized = rowViewWithWidth(filtered, "c-name", 240);
+    expect(rowViewDisplaySignature(sized)).toBe(rowViewDisplaySignature(filtered));
   });
 });
 
@@ -278,12 +229,11 @@ describe("rowViewBlockRows", () => {
     const a = row("a", { name: "Apple" });
     const b = row("b", { name: "Banana" });
     const c = row("c", { name: "Cherry" });
-    const sorted = rowViewOrder([c, a, b], columns, { sort: { field: "c-name", direction: "asc" } });
-    expect(sorted.map(row => row.id)).toEqual(["a", "b", "c"]);
+    const filtered = rowViewOrder([a, c, b], columns, { filters: [{ field: "c-name", kind: "values", values: ["Apple", "Banana"] }] });
+    expect(filtered.map(row => row.id)).toEqual(["a", "b"]);
     // Paste two rows from the first displayed row: targets A then B.
-    expect(rowViewBlockRows(sorted, 0, 2).map(row => row.id)).toEqual(["a", "b"]);
-    // Clearing the first displayed row targets A, never the stored first row C.
-    expect(rowViewBlockRows(sorted, 0, 1).map(row => row.id)).toEqual(["a"]);
+    expect(rowViewBlockRows(filtered, 0, 2).map(row => row.id)).toEqual(["a", "b"]);
+    expect(rowViewBlockRows(filtered, 0, 1).map(row => row.id)).toEqual(["a"]);
   });
 });
 
@@ -296,7 +246,7 @@ describe("column widths", () => {
   });
 
   it("sets one column width and keeps the same settings object for an unchanged width", () => {
-    const settings: RowViewSettings = { sort: { field: "c-name", direction: "asc" } };
+    const settings: RowViewSettings = {};
     const sized = rowViewWithWidth(settings, "c-name", 240);
     expect(sized.widths).toEqual({ "c-name": 240 });
     expect(settings.widths).toBeUndefined();

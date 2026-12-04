@@ -1,11 +1,8 @@
-/** Client-only ordering for the grid. Never changes the Work projection. */
+/** Table tab filters and their mapping to Work's stored sort request. */
+import type { ViewFilter } from "../../public/core-kit/runtime/protocol.js";
+import type { StoredSortRequest } from "../contracts.js";
 import { cellDisplay } from "./field-display.js";
 import { fieldForColumn, rowEntity, type TableColumn, type TableRow } from "./projection-access.js";
-
-export interface RowViewSort {
-  field: string;
-  direction: "asc" | "desc";
-}
 
 export type RowViewComparison = "=" | "<>" | "<" | "<=" | ">" | ">=";
 export type RowViewFilter =
@@ -15,7 +12,6 @@ export type RowViewFilter =
   | { field: string; kind: "date"; op: RowViewComparison; value: string };
 
 export interface RowViewSettings {
-  sort?: RowViewSort;
   filters?: readonly RowViewFilter[];
   /** Rows just added or edited while a filter is active; visible until it changes. */
   kept?: ReadonlySet<string>;
@@ -23,6 +19,29 @@ export interface RowViewSettings {
   widths?: Readonly<Record<string, number>>;
   /** Session-only per collection; never sent to Work or stored in .ro/XLSX. */
   freezeFirstColumn?: boolean;
+}
+
+export function storedSortRequest(
+  revision: string,
+  collection: string,
+  field: string,
+  direction: "asc" | "desc",
+  { filters, kept }: Pick<RowViewSettings, "filters" | "kept">,
+): StoredSortRequest {
+  return {
+    type: "sort_table",
+    expected_revision: revision,
+    collection,
+    sort: [{ field, direction, text_order: "natural" }],
+    ...(filters?.length ? { filters: filters.map((filter): ViewFilter => {
+      switch (filter.kind) {
+        case "contains": return { kind: "display_contains", field: filter.field, value: filter.text };
+        case "values": return { kind: "display_in", field: filter.field, values: [...filter.values] };
+        case "number": return { ...filter, kind: "number_compare" };
+        case "date": return { ...filter, kind: "date_compare" };
+      }
+    }), ...(kept?.size ? { keep_entities: [...kept] } : {}) } : {}),
+  };
 }
 
 /** The narrowest and widest a column may be dragged, in CSS px. */
@@ -53,7 +72,7 @@ export function rowViewWithWidth(settings: RowViewSettings, field: string, px: n
 }
 
 /**
- * The width a double-click fits: the header plus its sort/filter markers and
+ * The width a double-click fits: the header plus its filter marker and
  * menu, or the widest cell text, plus the cell padding and its border.
  */
 export function autoFitWidth(texts: readonly string[], header: string, measure: (text: string) => number): number {
@@ -71,14 +90,6 @@ export interface RowViewRecord {
 const COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const NO_KEPT: ReadonlySet<string> = new Set();
 
-interface SortableRow {
-  row: TableRow;
-  index: number;
-  blank: boolean;
-  number: number | null;
-  text: string;
-}
-
 /** True when the pasted block would run past the last row the filter shows. */
 export function pastePastVisibleRows(startRow: number, pastedRows: number, visibleRows: number): boolean {
   return startRow + pastedRows > visibleRows;
@@ -87,22 +98,16 @@ export function pastePastVisibleRows(startRow: number, pastedRows: number, visib
 /**
  * The publish/add-rows paste route addresses the stored order, so a paste that
  * would extend past the displayed rows cannot carry display-order mapping.
- * Refuse the whole paste whenever a sort or filter is active; null leaves the
- * unsorted, unfiltered paste exactly as it was.
+ * Refuse the whole paste whenever a filter is active.
  */
 export function rowViewPasteRefusal(
-  settings: Pick<RowViewSettings, "sort" | "filters">,
+  settings: Pick<RowViewSettings, "filters">,
   startRow: number,
   pastedRows: number,
   visibleRows: number,
 ): string | null {
   if (!pastePastVisibleRows(startRow, pastedRows, visibleRows)) return null;
-  const sorted = settings.sort !== undefined;
-  const filtered = Boolean(settings.filters?.length);
-  if (sorted && filtered) return "Clear the sort and filter to paste past the visible rows.";
-  if (sorted) return "Clear the sort to paste past the last row.";
-  if (filtered) return "Clear the filter to paste past the visible rows.";
-  return null;
+  return settings.filters?.length ? "Clear the filter to paste past the visible rows." : null;
 }
 
 /**
@@ -116,21 +121,19 @@ export function rowViewRecordForOccurrence(current: RowViewRecord, occurrence: s
 
 /**
  * Drop settings that point at a column which no longer exists, so restoring
- * the column (Undo) cannot silently revive a sort or filter. A renamed column
+ * the column (Undo) cannot silently revive a filter. A renamed column
  * keeps its id and therefore its settings.
  */
 export function rowViewSettingsForColumns(settings: RowViewSettings, columnIds: ReadonlySet<string>): RowViewSettings {
-  const dropSort = settings.sort !== undefined && !columnIds.has(settings.sort.field);
   const filters = settings.filters?.filter(filter => columnIds.has(filter.field));
   const dropFilter = filters?.length !== settings.filters?.length;
   const keptWidths = settings.widths
     ? Object.fromEntries(Object.entries(settings.widths).filter(([field]) => columnIds.has(field)))
     : undefined;
   const dropWidths = keptWidths !== undefined && Object.keys(keptWidths).length !== Object.keys(settings.widths!).length;
-  if (!dropSort && !dropFilter && !dropWidths) return settings;
+  if (!dropFilter && !dropWidths) return settings;
   return {
     ...settings,
-    sort: dropSort ? undefined : settings.sort,
     filters: dropFilter ? (filters?.length ? filters : undefined) : settings.filters,
     kept: dropFilter ? undefined : settings.kept,
     widths: dropWidths ? (Object.keys(keptWidths!).length > 0 ? keptWidths : undefined) : settings.widths,
@@ -148,14 +151,12 @@ export function rowViewSettingsForFilter(settings: RowViewSettings, field: strin
 }
 
 /**
- * Identity of the displayed order and membership. A different sort field or
- * direction, or a different filter, remaps display addresses, so anything
+ * Identity of the displayed membership. A different filter remaps display
+ * addresses, so anything
  * anchored to them (a rectangular selection) is invalid once this changes.
  */
-export function rowViewDisplaySignature(settings: Pick<RowViewSettings, "sort" | "filters">): string {
-  const sort = settings.sort ? `${settings.sort.field}\u0000${settings.sort.direction}` : "";
-  const filter = JSON.stringify([...(settings.filters ?? [])].sort((a, b) => a.field < b.field ? -1 : a.field > b.field ? 1 : 0).map(item => item.kind === "values" ? { ...item, values: [...item.values].sort() } : item));
-  return `${sort}\u0001${filter}`;
+export function rowViewDisplaySignature(settings: Pick<RowViewSettings, "filters">): string {
+  return JSON.stringify([...(settings.filters ?? [])].sort((a, b) => a.field < b.field ? -1 : a.field > b.field ? 1 : 0).map(item => item.kind === "values" ? { ...item, values: [...item.values].sort() } : item));
 }
 
 /**
@@ -170,8 +171,7 @@ export function rowViewKeepingRows(settings: RowViewSettings, entities: readonly
 }
 
 /**
- * The displayed rows a block addresses. Paste and clear targets follow the
- * displayed order, so a sorted grid must not fall back to the stored order.
+ * Paste and clear target the displayed rows, skipping filtered-out rows.
  */
 export function rowViewBlockRows(rows: readonly TableRow[], startRow: number, height: number): TableRow[] {
   return rows.slice(startRow, startRow + height);
@@ -193,9 +193,7 @@ export function rowViewFilterKeyAction(event: { key: string; composing?: boolean
 }
 
 /**
- * Display order for one table: filter, then stable sort, then the original
- * order. Blank and empty-text cells sort last in both directions. The draft
- * row is owned by the grid footer and never enters this function.
+ * Filter rows for display in their stored order. The grid owns the draft row.
  */
 export function rowViewOrder(
   rows: readonly TableRow[],
@@ -206,30 +204,8 @@ export function rowViewOrder(
     const column = columns.find(item => item.id === filter.field);
     return column ? [{ filter, column }] : [];
   });
-  const sort = settings.sort;
-  const sortColumn = sort ? columns.find((column) => column.id === sort.field) : undefined;
   const kept = settings.kept ?? NO_KEPT;
-
-  const entries: SortableRow[] = [];
-  rows.forEach((row, index) => {
-    if (!kept.has(rowEntity(row)) && !filters.every(({ filter, column }) => matchesFilter(row, column, filter))) return;
-    entries.push(sortColumn ? sortableRow(row, index, sortColumn) : { row, index, blank: false, number: null, text: "" });
-  });
-
-  if (!sortColumn || !sort) return entries.map((entry) => entry.row);
-
-  const direction = sort.direction;
-  entries.sort((a, b) => {
-    if (a.blank !== b.blank) return a.blank ? 1 : -1;
-    if (!a.blank) {
-      const compared = sortColumn.field_type === "number"
-        ? compareNumbers(a.number, b.number)
-        : COLLATOR.compare(a.text, b.text);
-      if (compared !== 0) return direction === "asc" ? compared : -compared;
-    }
-    return a.index - b.index;
-  });
-  return entries.map((entry) => entry.row);
+  return rows.filter(row => kept.has(rowEntity(row)) || filters.every(({ filter, column }) => matchesFilter(row, column, filter)));
 }
 
 export function rowViewValueChoices(rows: readonly TableRow[], column: TableColumn, limit = 200): { values: string[]; truncated: boolean } {
@@ -271,32 +247,10 @@ function matchesFilter(row: TableRow, column: TableColumn, filter: RowViewFilter
   }
 }
 
-function sortableRow(row: TableRow, index: number, column: TableColumn): SortableRow {
-  const display = cellDisplay(row, column);
-  const field = fieldForColumn(row, column.id);
-  const blank = isBlank(row, column, field === null);
-  if (column.field_type === "number") {
-    const number = field?.calculated?.status === "value"
-      ? field.calculated.value
-      : field?.stored?.kind === "number" ? field.stored.value : null;
-    return { row, index, blank: blank || number === null || !Number.isFinite(number), number, text: display.text };
-  }
-  const calculated = field?.calculated;
-  const result = calculated?.status === "value" ? calculated.result : field?.stored;
-  const text = column.field_type === "date" && result?.kind === "date" ? result.value : display.text;
-  return { row, index, blank: blank || display.text === "", number: null, text };
-}
-
 function isBlank(row: TableRow, column: TableColumn, missing: boolean): boolean {
   if (row.blank_fields?.includes(column.id)) return true;
   if (missing) return true;
   const field = fieldForColumn(row, column.id);
   if (field?.blank === true) return true;
   return !field?.formula && field?.stored?.kind === "text" && field.stored.value === "";
-}
-
-function compareNumbers(a: number | null, b: number | null): number {
-  if (a === null) return b === null ? 0 : 1;
-  if (b === null) return -1;
-  return a - b;
 }
