@@ -117,7 +117,7 @@ import { closeSaveUnavailableReason, copyFailureReason, savedCloseIsConfirmed } 
 import { dropAppliedNotesDraft, isNotesDraftBound, keepNotesDraft as keptNotesDraft, markNotesConflicts, upsertNotesDraft, type NotesDraft } from "./notes-drafts.js";
 import { chooseImportType, importColumnTypes, importConfirmationMessage, importRefusalMessage, largeImport, sourcePreviewText, suggestColumnType, type ImportColumnType, type ImportTypeChoice } from "./import-suggestions.js";
 import { GRID_WINDOW_THRESHOLD, gridPinnedRows, gridWindowAround, gridWindowRange, gridWindowScrollHeight, gridWindowSegments, measuredRowPitch, scrollTopToReveal, type GridWindowRange } from "./grid-window.js";
-import { autoFitWidth, clampColumnWidth, columnWidthToPx, columnWidthToUnits, COLUMN_WIDTH_MAX, COLUMN_WIDTH_MIN, rowViewBlockRows, rowViewDisplaySignature, rowViewChoicesAllChecked, rowViewConditionError, rowViewFilterKeyAction, rowViewKeepingRows, rowViewOrder, rowViewPasteRefusal, rowViewRecordForOccurrence, rowViewSettingsForColumns, rowViewSettingsForFilter, rowViewWithWidth, rowViewValueChoices, type RowViewComparison, type RowViewFilter, type RowViewRecord, type RowViewSettings } from "./row-view.js";
+import { autoFitWidth, clampColumnWidth, columnWidthToPx, columnWidthToUnits, COLUMN_WIDTH_MAX, COLUMN_WIDTH_MIN, rowViewBlockRows, rowViewDisplaySignature, rowViewChoicesAllChecked, rowViewConditionError, rowViewFilterKeyAction, rowViewKeepingRows, rowViewOrder, rowViewPasteRefusal, rowViewRecordForOccurrence, rowViewSettingsForColumns, rowViewSettingsForFilter, rowViewWithWidth, rowViewValueChoices, storedSortRequest, type RowViewComparison, type RowViewFilter, type RowViewRecord, type RowViewSettings } from "./row-view.js";
 import { ResultsPane, SalesTip } from "./ResultsPane.js";
 import { GroupTotalsPane, type GroupTotalsScopeChoice } from "./GroupTotalsPane.js";
 import { defaultGroupSetup, groupDimensions, groupScopeFor, groupableColumns, measureColumns, type GroupSetup } from "./group-totals.js";
@@ -285,18 +285,15 @@ export function salesCatalogLayoutEligible(view: WorkbookView, marker: SalesCata
   return keys.length === 3 && new Set(keys).size === 3 && ["code", "category", "price"].every((key) => keys.includes(key));
 }
 
-/** One-line view status; null when the grid is showing its untouched order. */
+/** One-line Table filter status. */
 export function rowViewStatusText(
-  columns: readonly Pick<TableColumn, "id" | "display_name">[],
-  settings: Pick<RowViewSettings, "sort" | "filters">,
+  columns: readonly Pick<TableColumn, "id">[],
+  settings: Pick<RowViewSettings, "filters">,
   shownRows: number,
   totalRows: number,
 ): string | null {
-  const parts: string[] = [];
-  const sortColumn = settings.sort ? columns.find((column) => column.id === settings.sort!.field) : undefined;
-  if (settings.sort && sortColumn) parts.push(`Sorted by ${sortColumn.display_name} ${settings.sort.direction === "asc" ? "↑" : "↓"}`);
-  if (settings.filters?.some(filter => columns.some(column => column.id === filter.field))) parts.push(`Showing ${shownRows} of ${totalRows} rows`);
-  return parts.length > 0 ? parts.join(" · ") : null;
+  return settings.filters?.some(filter => columns.some(column => column.id === filter.field))
+    ? `Showing ${shownRows} of ${totalRows} rows` : null;
 }
 
 function updateGridViewRecord(
@@ -320,16 +317,13 @@ function rowViewHistoryChange(
   previous: RowViewSettings,
   next: RowViewSettings,
 ) {
-  const sortChanged = previous.sort !== next.sort;
-  const filtersChanged = previous.filters !== next.filters;
   return (direction: "undo" | "redo") => {
     const settings = direction === "undo" ? previous : next;
     const kept = settings.filters && keptRowsByFilter.get(settings.filters);
     setGridViews(record => updateGridViewRecord(record, occurrence, collection, current => ({
       ...current,
-      sort: sortChanged ? settings.sort : current.sort,
-      filters: filtersChanged ? settings.filters : current.filters,
-      kept: filtersChanged ? kept : current.kept,
+      filters: settings.filters,
+      kept,
     })));
   };
 }
@@ -629,6 +623,7 @@ export function SheetShell(props: SheetShellProps) {
     onCopyFormula,
     onAutoSum,
     onRemoveRows,
+    onSortTable,
     onRenameTable,
     onAddTable,
     onRangeToTable,
@@ -927,7 +922,7 @@ export function SheetShell(props: SheetShellProps) {
   // after the user moved to another cell must not touch the editor it left.
   const focusedKeyRef = useRef<string | null>(null);
   useLayoutEffect(() => { focusedKeyRef.current = focusedKey; }, [focusedKey]);
-  // The active match is a cell, not an index, so sort/filter/edits re-resolve it.
+  // The active match is a cell, so publication and filter changes re-resolve it.
   const [replaceDraft, setReplaceDraft] = useState<string | null>(null);
   const [replacePreviewId, setReplacePreviewId] = useState<string | null>(null);
   const [replaceMessage, setReplaceMessage] = useState("");
@@ -970,7 +965,7 @@ export function SheetShell(props: SheetShellProps) {
   // completion may move focus only if the user has not acted since.
   const focusIntentRef = useRef(0);
   // A formula submit's Tab/Enter handoff. It carries the projection it started
-  // from and waits for the commit's own, because a filter or sort change makes
+  // from and waits for the commit's own, because a filter change makes
   // the pre-commit grid order the wrong place to look for the neighbour.
   const pendingFormulaHandoffRef = useRef<FormulaSubmitHandoff | null>(null);
   // The projection the grid was last asked to render, so a submit that
@@ -1384,7 +1379,6 @@ export function SheetShell(props: SheetShellProps) {
     const widths = rawGridSettings?.widths;
     const keptWidths = widths ? Object.entries(widths).filter(([field]) => ids.has(field)) : undefined;
     return {
-      sort: rawGridSettings?.sort && ids.has(rawGridSettings.sort.field) ? rawGridSettings.sort : undefined,
       filters: rawGridSettings?.filters?.filter(filter => ids.has(filter.field)),
       kept: rawGridSettings?.kept,
       freezeFirstColumn: rawGridSettings?.freezeFirstColumn,
@@ -1412,7 +1406,7 @@ export function SheetShell(props: SheetShellProps) {
   const sheetRows = useMemo<TableRow[]>(() => {
     if (!table) return [];
     const source = rowSource(table).allRowsForNow();
-    const stored = gridSettings.sort || gridSettings.filters?.length ? rowViewOrder(source, sheetColumns, gridSettings) : table.rows;
+    const stored = gridSettings.filters?.length ? rowViewOrder(source, sheetColumns, gridSettings) : table.rows;
     return worksheet ? [...stored, ...Array.from({ length: Math.max(30, stored.length + 1) - stored.length }, (_, offset) => ({
       id: `worksheet-row:${source.length + offset}`, key: "", fields: [],
     }))] : stored;
@@ -1733,7 +1727,7 @@ export function SheetShell(props: SheetShellProps) {
     });
   }, [columns, table, view]);
 
-  // A changed sort or filter remaps the displayed rows, so a rectangular
+  // A changed filter remaps the displayed rows, so a rectangular
   // selection over them would silently come to address different cells.
   useEffect(() => { setCellSelection(null); setCopiedArea(null); }, [displaySignature]);
 
@@ -1941,12 +1935,22 @@ export function SheetShell(props: SheetShellProps) {
     updateGridSettings(current => current.filters === filters ? { ...current, kept: next.kept } : current);
   }
 
-  function setGridSort(field: string, direction: "asc" | "desc"): void {
-    changeRowView((current) => ({ ...current, sort: { field, direction } }));
-  }
-
-  function clearGridSort(): void {
-    changeRowView((current) => ({ ...current, sort: undefined }));
+  async function sortGridRows(field: string, direction: "asc" | "desc"): Promise<void> {
+    if (!witness || !table || !onSortTable || columnChangesBlocked || editor !== null) return;
+    const row = displayRows[0];
+    const position = focusedEntityVisible ? focusedPosition : row ? { entity: rowEntity(row), field } : null;
+    if (position) focusCell(position.entity, position.field);
+    const intent = completionIntent();
+    const request = storedSortRequest(witness.revision, table.collection.key, field, direction, gridSettings);
+    if ((await onSortTable(witness, request)).kind === "confirmed" && completionMayUpdateUi(intent)) {
+      setCellSelection(null);
+      setCopiedArea(null);
+      requestAnimationFrame(() => {
+        if (!completionMayUpdateUi(intent)) return;
+        // Moving a focused row can detach its cell during React reconciliation.
+        withAppFocus(() => gridScrollRef.current?.querySelector<HTMLElement>("td[tabindex='0']")?.focus());
+      });
+    }
   }
 
   function clearGridFilters(): boolean {
@@ -2230,8 +2234,8 @@ export function SheetShell(props: SheetShellProps) {
       const singleUnallocatedRow = unallocated && cut.entities.length === 1;
       const viewRefusal = singleUnallocatedRow ? null : rowViewPasteRefusal(gridSettings, start.row, cut.entities.length, pasteRowCount);
       if (viewRefusal) { announceClipboard(viewRefusal, true, true); return; }
-      if (!singleUnallocatedRow && (gridSettings.sort || gridSettings.filters?.length)) {
-        announceClipboard("Clear the sort and filter to paste into unused worksheet cells.", true, true);
+      if (!singleUnallocatedRow && gridSettings.filters?.length) {
+        announceClipboard("Clear the filter to paste into unused worksheet cells.", true, true);
         return;
       }
       const storedStart = unallocated ?? {
@@ -2285,7 +2289,7 @@ export function SheetShell(props: SheetShellProps) {
       if (unallocated) { announceClipboard("Pasting a formula requires an existing cell. Nothing was pasted.", true, true); return; }
       const area = selectionRectangle ?? rectangle(at, at);
       try {
-        const plan = formulaPastePlan(displayRows, columns, area, copied, !gridSettings.sort && !gridSettings.filters?.length);
+        const plan = formulaPastePlan(displayRows, columns, area, copied, !gridSettings.filters?.length);
         if (plan) {
           if (plan.kind === "unchanged") { announceClipboard("The selected cells are unchanged.", false, true); return; }
           keepGridRows(rowViewBlockRows(displayRows, area.top, area.bottom - area.top + 1).map(rowEntity));
@@ -2309,8 +2313,8 @@ export function SheetShell(props: SheetShellProps) {
     const singleUnallocatedRow = unallocated && decoded.length === 1;
     const viewRefusal = draft || singleUnallocatedRow ? null : rowViewPasteRefusal(gridSettings, start.row, decoded.length, pasteRowCount);
     if (viewRefusal) { announceClipboard(viewRefusal, true); return; }
-    if (positional && !singleUnallocatedRow && (gridSettings.sort || gridSettings.filters?.length)) {
-      announceClipboard("Clear the sort and filter to paste into unused worksheet cells.", true);
+    if (positional && !singleUnallocatedRow && gridSettings.filters?.length) {
+      announceClipboard("Clear the filter to paste into unused worksheet cells.", true);
       return;
     }
     const routeColumns = positional ? sheetColumns : pasteColumns;
@@ -2567,7 +2571,7 @@ export function SheetShell(props: SheetShellProps) {
     }
     if (!table || !view || !witness) { announceClipboard("Filling cells is not available in this view.", true, true); return; }
     try {
-      const plan = fillDownPlan(displayRows, columns, area, Boolean(table.native_table_profile), !gridSettings.sort && !gridSettings.filters?.length, source, toggleSeries);
+      const plan = fillDownPlan(displayRows, columns, area, Boolean(table.native_table_profile), !gridSettings.filters?.length, source, toggleSeries);
       const intent = completionIntent();
       const anchor = boundSelection?.anchor ?? { entity: rowEntity(displayRows[source?.top ?? area!.top]!), field: columns[source?.left ?? area!.left]!.id };
       const endColumn = anchor.field === columns[area!.left]!.id ? area!.right : area!.left;
@@ -2784,8 +2788,8 @@ export function SheetShell(props: SheetShellProps) {
       { label: "Fill down", shortcut: menuShortcut("D", mac), disabled: blocked || rows < 2, run: command(() => fillDown()) },
       "separator",
       ...rowActions,
-      { label: "Sort A → Z", disabled: viewBlocked, run: command(() => setGridSort(position.field, "asc")) },
-      { label: "Sort Z → A", disabled: viewBlocked, run: command(() => setGridSort(position.field, "desc")) },
+      { label: "Sort A → Z", disabled: viewBlocked || !onSortTable, run: command(() => { void sortGridRows(position.field, "asc"); }) },
+      { label: "Sort Z → A", disabled: viewBlocked || !onSortTable, run: command(() => { void sortGridRows(position.field, "desc"); }) },
       { label: "Filter…", disabled: viewBlocked, run: command(() => openCellFilter(position)) },
     ];
   }
@@ -3436,8 +3440,8 @@ export function SheetShell(props: SheetShellProps) {
     if (area.top < 0 || area.left < 0 || area.bottom >= displayRows.length || area.right >= columns.length ||
       (area.bottom - area.top + 1) * (area.right - area.left + 1) < 2) return null;
     return { witness, area, rows: displayRows, columns, collection: table.collection.key,
-      storedOrder: !gridSettings.sort && !gridSettings.filters?.length };
-  }, [boundSelection, witness, table, currentness, tab, displayRows, columns, gridSettings.sort, gridSettings.filters]);
+      storedOrder: !gridSettings.filters?.length };
+  }, [boundSelection, witness, table, currentness, tab, displayRows, columns, gridSettings.filters]);
   const [selectionStatistics, setSelectionStatistics] = useState<{
     selection: NonNullable<typeof statisticsSelection>; statistics: SelectionStatisticsProjection | "too-large";
   } | null>(null);
@@ -3461,7 +3465,7 @@ export function SheetShell(props: SheetShellProps) {
       void (async () => {
         try {
           const result = await statisticsQuery.current!(selection.witness,
-            // Range anchors use stored order; sorted/filtered views need exact displayed targets.
+            // Range anchors use stored order; filtered views need exact displayed targets.
             selection.storedOrder
               ? selectionStatisticsRange(selection.collection, selection.rows, selection.columns, selection.area)
               : selectionStatisticsTargets(selection.rows, selection.columns, selection.area));
@@ -3920,7 +3924,7 @@ export function SheetShell(props: SheetShellProps) {
     }
     setFormulaDraft(null);
     setFormulaRefusal(null);
-    // The commit's publication can change what the filter or sort displays, so
+    // The commit's publication can change what the filter displays, so
     // the order captured above is not a destination: queue the handoff and
     // resolve it from the projection the grid renders once the commit settles.
     if (position) {
@@ -4169,19 +4173,6 @@ export function SheetShell(props: SheetShellProps) {
       announceClipboard("Unhide the row or column before going to that cell.", true, true);
       return false;
     }
-    if (gridSettings.sort && target.top !== target.bottom) {
-      const first = rowIndexByEntity.get(anchor.entity)!;
-      const last = rowIndexByEntity.get(end.entity)!;
-      const matches = displayRows.every((row, index) => {
-        const stored = a1RowAxis.indices.get(rowEntity(row))!;
-        return (stored >= target.top && stored <= target.bottom) ===
-          (index >= Math.min(first, last) && index <= Math.max(first, last));
-      });
-      if (!matches) {
-        announceClipboard("Clear the view sort before selecting that range.", true, true);
-        return false;
-      }
-    }
     focusCell(anchor.entity, anchor.field);
     if (target.top === target.bottom && target.left === target.right) {
       setCellSelection(null);
@@ -4379,7 +4370,7 @@ export function SheetShell(props: SheetShellProps) {
       if (input === null) { setLocalError("Enter true or false for this boolean cell. The draft was kept."); return false; }
       setCommitPending(true);
       try {
-        // Positional allocation follows source order, even when existing rows are sorted.
+        // Positional allocation follows stored order.
         const row = unallocated?.row ?? (storedRow ? rowSource(table).indexOf(editor.entity) : Number(editor.entity.slice("worksheet-row:".length)));
         const column = unallocated?.column ?? columnAxis.indices.get(editor.field)!;
         const outcome = await onWriteCellAt(witness, table.collection.key, row, column, input);
@@ -6547,7 +6538,6 @@ export function SheetShell(props: SheetShellProps) {
     const focusedColumnName = focusedColumn ? focusedColumn.display_name : "";
     const viewActionsBlocked = columnChangesBlocked || editor !== null;
     const viewStatus = rowViewStatusText(columns, gridSettings, displayRows.length, rowSource(table).total);
-    const sortColumnName = columns.find(column => column.id === gridSettings.sort?.field)?.display_name;
     const hasResults = j4DefinitionIds.length > 0;
     const visibleSalesTip = hasResults && !resultsHidden && salesEntryTip?.occurrence === view?.occurrence
       ? salesEntryTip
@@ -6579,7 +6569,6 @@ export function SheetShell(props: SheetShellProps) {
                 if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); event.stopPropagation(); const header = event.currentTarget.closest("th")!; const rect = header.getBoundingClientRect(); openColumnMenu(rect.left, rect.bottom, index, header); }
                 else if (renameAvailable && (event.key === "F2" || event.key === "Enter")) { event.preventDefault(); openColumnDialog("rename", event.currentTarget, column.id); }
               } : undefined}>{column.display_name}</span>
-              {gridSettings.sort?.field === column.id ? <span className="ts-column-view-marker" aria-hidden="true" title={`Sorted ${gridSettings.sort.direction === "asc" ? "A to Z" : "Z to A"}${sortColumnName ? ` by ${sortColumnName}` : ""}`}>{gridSettings.sort.direction === "asc" ? "↑" : "↓"}</span> : null}
               {gridSettings.filters?.filter(filter => filter.field === column.id).map(filter => <span key={filter.field} className="ts-column-view-marker" aria-hidden="true" title={`Filtered: ${filter.kind === "contains" ? `contains "${filter.text}"` : filter.kind === "values" ? `${filter.values.length} values` : `${filter.op} ${filter.value}`}`}>▽</span>)}
               {!compactColumnActions ? <>
                 <details className="ts-column-overflow" onToggle={event => {
@@ -6651,17 +6640,15 @@ export function SheetShell(props: SheetShellProps) {
                       disclosure.open = false;
                       disclosure.querySelector<HTMLElement>("summary")?.focus();
                     }} />{freezeRequested && firstColumnTooWide ? <span className="ts-column-freeze-hint">Column A is too wide to freeze in this window.</span> : null}</> : null}
-                    <button type="button" className="ts-button" aria-label="Sort A → Z" data-column-action="Sort A → Z" disabled={viewActionsBlocked} onClick={event => {
+                    <button type="button" className="ts-button" aria-label="Sort A → Z" data-column-action="Sort A → Z" disabled={viewActionsBlocked || !onSortTable} onClick={event => {
                       const disclosure = event.currentTarget.closest("details")!;
                       disclosure.open = false;
-                      setGridSort(column.id, "asc");
-                      disclosure.querySelector<HTMLElement>("summary")?.focus();
+                      void sortGridRows(column.id, "asc");
                     }} />
-                    <button type="button" className="ts-button" aria-label="Sort Z → A" data-column-action="Sort Z → A" disabled={viewActionsBlocked} onClick={event => {
+                    <button type="button" className="ts-button" aria-label="Sort Z → A" data-column-action="Sort Z → A" disabled={viewActionsBlocked || !onSortTable} onClick={event => {
                       const disclosure = event.currentTarget.closest("details")!;
                       disclosure.open = false;
-                      setGridSort(column.id, "desc");
-                      disclosure.querySelector<HTMLElement>("summary")?.focus();
+                      void sortGridRows(column.id, "desc");
                     }} />
                     <button type="button" className="ts-button" aria-label="Filter…" data-column-action="Filter…" disabled={viewActionsBlocked} onClick={() => startGridFilter(column)} />
                     {onQueryGroupTotals && hasMeasureColumns && groupableColumnIds.has(column.id) ? <button type="button" className="ts-button" aria-label="Totals by this column…" data-column-action="Totals by this column…" disabled={viewActionsBlocked} onClick={event => {
@@ -6771,7 +6758,6 @@ export function SheetShell(props: SheetShellProps) {
             {viewStatus ? <div className="ts-row-view-status" data-testid="row-view-status">
               <span className="ts-row-view-status-text" role="status" aria-live="polite">{viewStatus}</span>
               {blankRowsFiltered ? <span className="ts-hint" role="status">Clear the filter to edit blank grid rows.</span> : null}
-              {gridSettings.sort ? <button type="button" className="ts-button ts-button--ghost" disabled={controlsLocked || currentness !== "current"} onClick={clearGridSort}>Clear sort</button> : null}
               {gridSettings.filters?.length ? <button type="button" className="ts-button ts-button--ghost" disabled={controlsLocked || currentness !== "current"} onClick={clearGridFilters}>{gridSettings.filters.length === 1 ? "Clear filter" : `Clear ${gridSettings.filters.length} filters`}</button> : null}
             </div> : null}
             {find ? <div className="ts-find-bar" role="search" data-testid="find-bar" onKeyDown={(event) => {
@@ -6952,17 +6938,15 @@ export function SheetShell(props: SheetShellProps) {
                 closeColumnToolbar(disclosure);
                 setAlignmentDialog({ field: focusedColumn.id, trigger, collection: table.collection.id, occurrence: view!.occurrence });
               }}>{`Alignment for “${focusedColumnName}”…`}</button> : null}
-              <button type="button" className="ts-button" disabled={viewActionsBlocked} onClick={event => {
+              <button type="button" className="ts-button" disabled={viewActionsBlocked || !onSortTable} onClick={event => {
                 const disclosure = event.currentTarget.closest("details")!;
                 closeColumnToolbar(disclosure);
-                setGridSort(focusedColumn.id, "asc");
-                disclosure.querySelector<HTMLElement>("summary")?.focus();
+                void sortGridRows(focusedColumn.id, "asc");
               }}>Sort A → Z</button>
-              <button type="button" className="ts-button" disabled={viewActionsBlocked} onClick={event => {
+              <button type="button" className="ts-button" disabled={viewActionsBlocked || !onSortTable} onClick={event => {
                 const disclosure = event.currentTarget.closest("details")!;
                 closeColumnToolbar(disclosure);
-                setGridSort(focusedColumn.id, "desc");
-                disclosure.querySelector<HTMLElement>("summary")?.focus();
+                void sortGridRows(focusedColumn.id, "desc");
               }}>Sort Z → A</button>
               <button type="button" className="ts-button" disabled={viewActionsBlocked} onClick={() => startGridFilter(focusedColumn)}>Filter…</button>
               {onQueryGroupTotals && hasMeasureColumns && groupableColumnIds.has(focusedColumn.id) ? <button type="button" className="ts-button" disabled={viewActionsBlocked} onClick={event => {

@@ -1517,8 +1517,8 @@ describe("keyboard history queue", () => {
     else { expect(onCommit).not.toHaveBeenCalled(); expect(input.value).toBe("=SUM("); }
   });
 
-  it.each(["sort", "filter"])("clears the copied outline after local %s", async change => {
-    const ui = await mount();
+  it.each(["sort", "filter"])("clears the copied outline after a %s", async change => {
+    const ui = await mount({ onSortTable: async () => ({ kind: "confirmed" }) });
     const data = new DataTransfer();
     await act(async () => { ui.cell().dispatchEvent(new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData: data })); });
     expect(ui.container.querySelector('[class*="ts-cell--copied"]')).not.toBeNull();
@@ -2872,17 +2872,12 @@ describe("SheetShell static rendering", () => {
     expect(markup).not.toContain("Decision notes");
   });
 
-  it("describes the client-only sort and filter status in one line", () => {
+  it("describes the Table filter status in one line", () => {
     const columns = tableColumns(makeView().table);
     expect(rowViewStatusText(columns, {}, 2, 2)).toBe(null);
-    expect(rowViewStatusText(columns, { sort: { field: "c-impact", direction: "desc" } }, 2, 2))
-      .toBe("Sorted by impact ↓");
     expect(rowViewStatusText(columns, { filters: [{ field: "c-title", kind: "contains", text: "alpha" }] }, 12, 40))
       .toBe("Showing 12 of 40 rows");
-    expect(rowViewStatusText(columns, {
-      sort: { field: "c-title", direction: "asc" },
-      filters: [{ field: "c-title", kind: "contains", text: "alpha" }],
-    }, 12, 40)).toBe("Sorted by title ↑ · Showing 12 of 40 rows");
+
   });
 
   it.each([false, true])("keeps sort and filter on a table without native editing (compact=%s)", compact => {
