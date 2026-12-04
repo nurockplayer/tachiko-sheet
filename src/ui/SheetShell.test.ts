@@ -197,7 +197,7 @@ function render(props: Partial<SheetShellProps>): string {
   return renderToStaticMarkup(createElement(SheetShell, makeProps(props)));
 }
 
-it("lets an XLSX import explicitly choose Text from the Auto suggestion", async () => {
+it("shows the selectable Keep as in Excel choice for an XLSX import", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const container = document.createElement("div");
   document.body.append(container);
@@ -217,15 +217,12 @@ it("lets an XLSX import explicitly choose Text from the Auto suggestion", async 
       metadata: null, ledger: [], cleanupPreview: null, downloadStatus: "idle", downloadError: null,
     } }))));
     const selectors = container.querySelectorAll<HTMLSelectElement>(".ts-import-column select");
-    expect(Array.from(selectors, select => select.selectedOptions[0]?.textContent)).toEqual(["Auto (Text fallback)", "Auto (Text fallback)"]);
-    await act(async () => {
-      selectors[0]!.value = "text";
-      selectors[0]!.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    expect(selectors[0]!.selectedOptions[0]?.textContent).toBe("Text");
+    expect(Array.from(selectors, select => select.selectedOptions[0]?.textContent)).toEqual(["Keep as in Excel", "Keep as in Excel"]);
+    expect(selectors[0]!.querySelector<HTMLOptionElement>('option[value="auto"]')?.disabled).toBe(false);
+    expect(container.textContent).toContain("Numbers stay numbers and text stays text, as in your file.");
     const importButton = Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Import file")!;
     await act(async () => importButton.click());
-    expect(onImportCandidate).toHaveBeenCalledExactlyOnceWith({ column_types: [["text", "auto"]], extra_columns: [[]] });
+    expect(onImportCandidate).toHaveBeenCalledExactlyOnceWith({ column_types: [["auto", "auto"]], extra_columns: [[]] });
   } finally {
     await act(async () => root.unmount());
     container.remove();
