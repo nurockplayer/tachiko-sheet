@@ -110,6 +110,14 @@ Architecture import graph、cycle、forbidden host globals、TypeScript diagnost
 
 現有工具鏈不是本次升級對象。Formatting／lint 採 repository 一致設定；若需新工具或 TS config 政策，先對實際支援版本與影響取得符合 live policy 的決策，分批消除違規，不做無關 lockfile churn。
 
-## 6. 參考
+## 6. TypeScript 與 CSS 檔案行數
+
+CI 與本機使用 `pnpm clean-code`。新檔案和未列入基線的檔案以 TypeScript（`.ts`／`.tsx`）800 行、CSS 1,000 行為上限。每個實體行都計入，包含空行和註解。建置產物、相依套件與產生的 Work kit 和範例不計入。
+
+`scripts/clean-code-baseline.tsv` 記錄導入時超標檔案各自的上限。某個檔案縮短後，執行 `pnpm clean-code --update` 並提交基線變更。更新會降低既有上限，並移除已回到一般上限或已刪除的檔案。提高上限須手動編輯該列，在第三欄填寫理由，並由 PR reviewer 審查。
+
+需要在大型檔案新增行為時，沿 [既有責任邊界](terra-playbook.md#3-現有程式如何搬不只是改名字) 將新程式放進對應模組，例如把 SheetShell 的功能 UI 與相關 CSS 放在 grid、workbook、summary 或 interop 模組，把 App 的工作流程政策放在 application 層，或把 session 的 runtime 對應放在 runtime adapter。
+
+## 7. 參考
 
 [Clean Code 官方出版資訊](https://www.informit.com/store/clean-code-a-handbook-of-agile-software-craftsmanship-9780132350884) 所列命名、函式、錯誤處理、測試與重構面向，是本文件的原則來源；具體 CC 規則為 Sheet-specific adaptation。[Clean Architecture](https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html) 支持依賴方向；[React state structure](https://react.dev/learn/choosing-the-state-structure) 支持避免重複與矛盾 state。這些參考不取代本專案的語意及驗收 authority。

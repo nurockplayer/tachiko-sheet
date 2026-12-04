@@ -1,0 +1,9 @@
+# Path	Lines	Reason (for reviewed increases)
+src/App.tsx	2752
+src/acceptance/sheet-foundation.ts	2386
+src/runtime/session.test.ts	3284
+src/runtime/session.ts	2057
+src/ui/SheetShell.test.ts	3396
+src/ui/SheetShell.tsx	8575
+src/ui/sheet-shell.css	3489
+tests/product/acceptance-wiring.test.ts	2165
