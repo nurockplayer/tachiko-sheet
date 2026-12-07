@@ -163,8 +163,9 @@ tools show an unknown-publisher warning, and there is no code signing.
   enabled: a command that can't run does nothing or says why on the page.
 
 Imports use Work’s working-size profile: up to 32 columns of Text,
-finite Number, Date (1900-01-01 through 9999-12-31) or Yes/No columns, at most
-10,000 data rows and 100,000 logical cells (including missing cells). Byte/XML/ZIP
+finite Number, Date (1900-01-01 through 9999-12-31) or Yes/No columns, and at most
+100,000 logical cells (including missing cells). A single headered, formula-free
+table can have up to 20,000 data rows. Byte/XML/ZIP
 limits and unsupported-feature checks also apply. Work owns admission and the
 formula, constraint, saved-definition and Dedup capabilities of that profile.
 

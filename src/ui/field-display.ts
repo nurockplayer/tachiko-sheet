@@ -86,7 +86,7 @@ function baseDisplay(field: FieldProjection, format?: NumberFormat): FieldDispla
     if (calculated.status === "value") {
       if (calculated.result) return storedDisplay(field, format, calculated.result);
       return {
-        text: formatNumberFor(calculated.value, format),
+        text: (format?.kind.type === "time" ? field.display : undefined) ?? formatNumberFor(calculated.value, format),
         tone: field.formula ? "computed" : "plain",
         title: field.formula ? "Calculated value" : null,
       };
@@ -122,7 +122,7 @@ function storedDisplay(field: FieldProjection, format: NumberFormat | undefined,
         return { text: UNAVAILABLE_TEXT, tone: "muted", title: "The stored number is not finite." };
       }
       return {
-        text: formatNumberFor(stored.value, format),
+        text: (format?.kind.type === "time" ? field.display : undefined) ?? formatNumberFor(stored.value, format),
         tone: field.formula ? "computed" : "plain",
         title: formulaTitle(field),
       };
