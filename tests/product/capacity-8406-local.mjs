@@ -313,10 +313,10 @@ try {
     // Over-limit and malformed sources are refused without touching saved work.
     await closeToHome(page);
     const refusals = {};
-    for (const file of [`source-10001.${format}`, `malformed.${format}`]) {
+    for (const file of [`source-20001.${format}`, `malformed.${format}`]) {
       refusals[file] = await refusedImport(page, path.join(fixtures, file), file);
     }
-    assert.match(refusals[`source-10001.${format}`], /^This file is outside what this beta can open:/, "plain-language size refusal");
+    assert.match(refusals[`source-20001.${format}`], /^This file is outside what this beta can open:/, "plain-language size refusal");
     assert.match(refusals[`malformed.${format}`], /^This file could not be read\./, "plain-language damaged-file refusal");
     await page.getByRole("button", { name: `Open saved ${name}`, exact: true }).click();
     await ready(page);

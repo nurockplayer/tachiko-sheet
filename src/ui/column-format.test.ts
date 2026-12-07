@@ -18,6 +18,14 @@ describe("column number format", () => {
     expect(columnFormatSettlement({ kind: "recovery" })).toEqual({ close: true, error: null, confirmed: false });
   });
 
+  it("requires an explicit replacement for an existing time format", () => {
+    const draft = columnFormatDraft({ decimals: 0, kind: { type: "time", pattern: "[h]:mm" }, thousands_separator: false });
+    expect(draft.type).toBe("time");
+    expect(columnFormatInput(draft)).toEqual({ error: "Choose Number, Percent, or Currency." });
+    expect(columnFormatInput({ ...draft, type: "plain" }))
+      .toEqual({ input: { decimals: 0, kind: { type: "plain" }, thousands_separator: false } });
+  });
+
   it("formats numbers with the declared locale options", () => {
     expect(formatNumberFor(1234.5, { decimals: 2, kind: { type: "plain" }, thousands_separator: true })).toBe("1,234.50");
     expect(formatNumberFor(0.25, { decimals: 0, kind: { type: "percent" }, thousands_separator: true })).toBe("25%");

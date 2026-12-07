@@ -9,3 +9,6 @@ uses the locale-specific pattern `[$-411]yyyy-mm-dd` to exercise working-size ov
 
 `mixed-score.xlsx` (Sheet #688) was generated with openpyxl 3.1.5: sheet `Scores`, header `Name | Score`,
 rows Ann 90, Ben 85, Cy `n/a` (text), Di 70 — a column mixing numbers and text.
+
+`time-hhmm.xlsx` (Work #1244 re-pin, Sheet #281) was generated with openpyxl 3.1.5: sheet `Shifts`, header `Name | Start`,
+rows Ann 0.375 and Ben 13/24, both formatted `hh:mm` (09:00 and 13:00) — Excel clock times stored as day fractions.

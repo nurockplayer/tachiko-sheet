@@ -33,6 +33,7 @@ const FORMULA_FAILURE_CODES = [
     "formula_unknown_reference",
     "formula_type_mismatch",
     "formula_cycle",
+    "authored_formula_mismatch",
 ];
 export function isFormulaFailure(failure) {
     return FORMULA_FAILURE_CODES.includes(failure.code);

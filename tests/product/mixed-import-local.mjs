@@ -256,7 +256,7 @@ try {
       // Home is the ordinary import entry. Refusals protect the saved copy;
       // native-parity separately proves a resident occurrence/history unchanged.
       const refusals = {};
-      for (const file of [`source-320x33.${format}`, `source-10001x2.${format}`, `source-6251x16.${format}`, `malformed.${format}`]) {
+      for (const file of [`source-320x33.${format}`, `source-20001x2.${format}`, `source-6251x16.${format}`, `malformed.${format}`]) {
         refusals[file] = await refusedImport(page, path.join(fixtures, file), file);
         assert.match(refusals[file], file.startsWith("malformed") ? /file could not be read/ : /outside what this beta can open/);
       }

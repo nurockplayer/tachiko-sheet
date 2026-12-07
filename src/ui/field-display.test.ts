@@ -84,4 +84,18 @@ describe("field display", () => {
     };
     expect(cellDisplay(row, column).text).toBe("1,234.50");
   });
+
+  it.each([[0.375, "09:00"], [13 / 24, "13:00"]] as const)("shows Work's time display for %s", (value, display) => {
+    const field: FieldProjection = {
+      target: { entity: "e1", field: "start" }, address: "e1.start",
+      stored: { kind: "number", value }, formula: null, calculated: null,
+      diagnostics: [], editable_scalar: "number", display,
+    };
+    const row: TableRow = { id: "e1", key: "e1", fields: [field] };
+    const column: TableColumn = {
+      id: "start", key: "start", display_name: "Start", field_type: "number", required: true,
+      number_format: { decimals: 0, kind: { type: "time", pattern: "hh:mm" }, thousands_separator: false },
+    };
+    expect(cellDisplay(row, column).text).toBe(display);
+  });
 });

@@ -31,3 +31,20 @@ Sheet `8fcf8c9` / Work `8c4ec975`:
 | CSV files opened | 5/5 |
 
 Sheet #697 keeps each layout headline denominator as all XLSX inputs whose source contains that feature, including files not opened; it now reports `not opened` and `lost on write` separately, and counts a loss only when a property was removed or changed (additions alone are not losses). The baseline predates those loss-counting details, so compare layout rows only where the definitions match.
+
+## 2026-12-07 JST — re-pin to Work 64f201e2 (#709)
+
+Sheet re-pin branch at `fd4d832` / Work `64f201e2`, full 30-file corpus run by the lead (2026-12-07 20:49 JST):
+
+| Measure | Re-pin |
+|---|---:|
+| Files opened | 27/30 |
+| Files refused at open | 13, 23, 25 |
+| Opened XLSX saved in place | 22/22 |
+| Formula cells retained | 70/70 |
+| Merges retained | 4/4 |
+| Explicit column widths retained | 8/8 |
+| Number formats retained | 13/14 (1 not opened) |
+| CSV files opened | 5/5 |
+
+File 14 (timesheet) now opens through Work #1244. File 25 (20,000 rows) is refused at inspect with "The runtime did not report a trustworthy result for the dispatched operation." — Work admits it since #1248; the Sheet-side 20,000-row adoption is the next corpus 25 step.

@@ -21,7 +21,7 @@
  *   an unknown outcome and is never replayed.
  */
 import type { CoreKit, KitLoader } from "../contracts.js";
-import { PUBLIC_CLIENT_ENTRY } from "../core-loader.js";
+import { adaptWorkerCapacityReplies, PUBLIC_CLIENT_ENTRY } from "../core-loader.js";
 import type { CanonicalProjectTransferEntry } from "../../public/core-kit/host/project-transfer.js";
 import type { DesignerWorkerFactory, WorkerDesignerClient } from "../../public/core-kit/runtime/worker-client.js";
 
@@ -359,7 +359,7 @@ export function createNativeKitLoader(transport: NativeRuntimeTransport): KitLoa
       }
     }
     const createExperimentalDesignerClient = () => new NativeExperimentalDesignerClient(
-      () => new NativeRuntimeChannel(transport, projectTransferToEntries) as unknown as Worker,
+      () => adaptWorkerCapacityReplies(new NativeRuntimeChannel(transport, projectTransferToEntries) as unknown as Worker),
     ) as unknown as ReturnType<CoreKit["createExperimentalDesignerClient"]>;
     return { ...kit, createExperimentalDesignerClient };
   };

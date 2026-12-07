@@ -129,7 +129,7 @@ export type FieldConstraintInput = FieldConstraint | {
     kind: "none";
 };
 export type DateFormat = "iso" | "mdy" | "dmy" | "ymd_slash" | "ymd_cjk" | "month_day_year" | "day_month_year";
-/** Display-only number formatting stored on a Number field. */
+/** Display-only number formatting stored on a Number or Auto column or cell. */
 export type NumberFormat = {
     decimals: number;
     kind: {
@@ -139,6 +139,9 @@ export type NumberFormat = {
         code: string;
     } | {
         type: "percent";
+    } | {
+        type: "time";
+        pattern: "h:mm" | "hh:mm" | "hh:mm:ss" | "[h]:mm" | "[h]:mm:ss";
     };
     thousands_separator: boolean;
 };
@@ -603,7 +606,7 @@ export type AutoSumRefusalCode = "stale_revision" | "auto_sum_cross_table" | "au
  * fact; a cycle failure carries the authoritative validation diagnostics,
  * whose location is the cycle's canonical member.
  */
-export type FormulaFailureCode = "formula_syntax" | "formula_unknown_reference" | "formula_type_mismatch" | "formula_cycle";
+export type FormulaFailureCode = "formula_syntax" | "formula_unknown_reference" | "formula_type_mismatch" | "formula_cycle" | "authored_formula_mismatch";
 export type FormulaFailureProjection = FailureProjection & {
     code: FormulaFailureCode;
 };
@@ -888,8 +891,24 @@ export type TranslateA1FormulaInput = {
     geometry: A1Geometry;
 };
 export type RenderA1FormulaInput = Omit<TranslateA1FormulaInput, "text">;
+/** Original A1 text and its geometry at the update's expected revision. */
+export type AuthoredFormulaInput = {
+    text: string;
+    geometry: A1Geometry;
+};
+type A1WireGeometry = {
+    header_row: number;
+    rows: string[];
+    columns: string[];
+    sheets?: Record<string, {
+        collection_id: string;
+        header_row: number;
+        rows: string[];
+        columns: string[];
+    }>;
+};
 export type A1TranslationNote = "relative_copy_semantics_changed" | "range_tracks_collection";
-export type A1RefusalCode = "unknown_sheet" | "out_of_bounds" | "header_reference" | "unsupported_range" | "unsupported_criterion" | "unsupported_function" | "unsupported_operator" | "formula_syntax" | "formula_type_mismatch" | "formula_cycle" | "invalid_geometry" | "stale_revision";
+export type A1RefusalCode = "unknown_sheet" | "out_of_bounds" | "header_reference" | "unsupported_range" | "unsupported_criterion" | "unsupported_function" | "unsupported_operator" | "formula_syntax" | "formula_type_mismatch" | "formula_cycle" | "invalid_geometry" | "stale_revision" | "authored_formula_mismatch";
 export type A1Translation = {
     revision: string;
     source: string;
@@ -901,17 +920,7 @@ export type DesignerRequest = {
     collection_id: string;
     row_entity_id: string;
     target_field_id: string;
-    geometry: {
-        header_row: number;
-        rows: string[];
-        columns: string[];
-        sheets?: Record<string, {
-            collection_id: string;
-            header_row: number;
-            rows: string[];
-            columns: string[];
-        }>;
-    };
+    geometry: A1WireGeometry;
 } | {
     type: "translate_a1_formula";
     expected_revision: string;
@@ -919,17 +928,7 @@ export type DesignerRequest = {
     row_entity_id: string;
     target_field_id: string;
     text: string;
-    geometry: {
-        header_row: number;
-        rows: string[];
-        columns: string[];
-        sheets?: Record<string, {
-            collection_id: string;
-            header_row: number;
-            rows: string[];
-            columns: string[];
-        }>;
-    };
+    geometry: A1WireGeometry;
 } | {
     type: "preview_cleanup";
     expected_revision: string;
@@ -1076,6 +1075,10 @@ export type DesignerRequest = {
     expected_revision: string;
     target: FieldTarget;
     source: string;
+    authored?: {
+        text: string;
+        geometry: A1WireGeometry;
+    };
 } | {
     type: "create_keyed_grouped_sum";
     expected_revision: string;
@@ -1282,3 +1285,4 @@ export type WorkerReply = {
     error: FailureProjection;
 };
 export declare const fieldTargetKey: (target: FieldTarget) => string;
+export {};

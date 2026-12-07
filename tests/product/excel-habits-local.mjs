@@ -4091,6 +4091,25 @@ sys.stdout.buffer.write(target.getvalue())
     assert.match(xml, /<c r="B4"[^>]*\bt="(?:s|inlineStr|str)"/, "B4 is not a text cell in the exported XLSX");
     assert.match(xml, /<t[^>]*>n\/a<\/t>/, "the text n/a is missing from the exported XLSX");
   } },
+  // Work #1244 re-pin: an Excel clock time stays a time in the grid and a number in the file.
+  { id: "X18", name: "An imported hh:mm time shows as 09:00 in the grid and stays the number 0.375 in the exported XLSX", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
+    await home(page);
+    await (await homeImportInput(page)).setInputFiles(fileURLToPath(new URL("../fixtures/excel/time-hhmm.xlsx", import.meta.url)));
+    const preview = page.getByRole("dialog", { name: "Review import preview", exact: true });
+    await preview.waitFor();
+    await preview.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(page);
+    const table = await projection(page);
+    await waitForCellText(page, cellIdFor(table, 0, 1), "09:00");
+    await waitForCellText(page, cellIdFor(table, 1, 1), "13:00");
+    await page.getByRole("tab", { name: "Import & export", exact: true }).click();
+    await page.getByRole("button", { name: "Prepare XLSX", exact: true }).click();
+    const download = page.waitForEvent("download");
+    await page.getByRole("dialog", { name: "Confirm download", exact: true }).getByRole("button", { name: "Download", exact: true }).click();
+    const xml = sheetXml(await (await download).path());
+    // A number cell has no t attribute or t="n"; the clock format travels as a style.
+    assert.match(xml, /<c r="B2"(?![^>]*\bt="(?!n")[^"]*")[^>]*\bs="\d+"[^>]*>\s*<v>0\.375<\/v>/, "B2 is not the styled number 0.375 in the exported XLSX");
+  } },
   // Work #814 PR1 (typed vertical ranges). Runs in Sheet after the re-pin that brings PR1.
   { id: "X11", name: "SUM and AVERAGE over part of a column follow edits inside the range only", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
     await newTable(page, "Ranges", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Calc", type: "number" }]);
@@ -4148,7 +4167,7 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X14b", "X13", "X15", "X15b", "X15c", "X16", "X16b", "X16c", "X17", "X11", "X11b"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X14b", "X13", "X15", "X15b", "X15c", "X16", "X16b", "X16c", "X17", "X18", "X11", "X11b"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
   console.error(`HARNESS: expected this case order: ${expectedIds.join(", ")} (got ${cases.length} cases).`);
   await browser.close();

@@ -22,7 +22,7 @@ Sheet UI / application (unchanged)
 - Each channel attaches a fresh host **generation**; older frames are refused.
   A transport failure or runtime panic is terminal: the resident work is
   discarded and the in-flight operation is an unknown outcome, never replayed.
-- The Rust dependency is pinned to an immutable Work revision: the same `8c4ec9752ab9be4f71eab9d3837f5761faf20ad3` source as the
+- The Rust dependency is pinned to an immutable Work revision: the same `64f201e24214a8067655fdbfcc2a5a37d3b317d0` source as the
   Web kit. Each re-pin's reproducible exports and hashes are recorded on
   [#246](https://github.com/nurockplayer/tachiko-sheet/issues/246) (the first
   in [the #160 handback](160-kit-handback.md)). Re-pin only together with a
@@ -163,8 +163,9 @@ tools show an unknown-publisher warning, and there is no code signing.
   enabled: a command that can't run does nothing or says why on the page.
 
 Imports use Work’s working-size profile: up to 32 columns of Text,
-finite Number, Date (1900-01-01 through 9999-12-31) or Yes/No columns, at most
-10,000 data rows and 100,000 logical cells (including missing cells). Byte/XML/ZIP
+finite Number, Date (1900-01-01 through 9999-12-31) or Yes/No columns, and at most
+100,000 logical cells (including missing cells). A single headered, formula-free
+table can have up to 20,000 data rows. Byte/XML/ZIP
 limits and unsupported-feature checks also apply. Work owns admission and the
 formula, constraint, saved-definition and Dedup capabilities of that profile.
 

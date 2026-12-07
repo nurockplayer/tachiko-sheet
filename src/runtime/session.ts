@@ -431,7 +431,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
     if (!openingWindow) {
       try {
         const table = await afterUsable(expected, dispatch(kit, () => client.queryTable(key)));
-        if (!table.columns.some(column => column.field_type === "date" && column.date_format && column.date_format !== "iso")) {
+        if (!table.columns.some(column => column.number_format?.kind.type === "time" || (column.field_type === "date" && column.date_format && column.date_format !== "iso"))) {
           const window = await afterUsable(expected, dispatch(kit, () => client.queryTableWindow(table.revision, key, {}, 0, 0)));
           return { table, columnsRevision: window.revision === table.revision && window.collection.key === key
             ? window.columns_revision : null, display: false };

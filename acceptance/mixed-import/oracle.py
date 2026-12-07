@@ -102,7 +102,7 @@ def generate(directory):
     folder = Path(directory)
     folder.mkdir()
     # Main journeys plus accepted row/cell edges and each dimension just beyond.
-    for rows, cols in [(320, 2), (1000, 16), (1576, 16), (8406, 1), (10000, 1), (320, 33), (10001, 2), (6251, 16)]:
+    for rows, cols in [(320, 2), (1000, 16), (1576, 16), (8406, 1), (10000, 1), (320, 33), (20001, 2), (6251, 16)]:
         data = values(rows, cols)
         for suffix, encode in [('csv', csv_bytes), ('xlsx', xlsx_bytes)]:
             file = folder / f'source-{rows}x{cols}.{suffix}'
