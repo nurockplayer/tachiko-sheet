@@ -17,14 +17,14 @@ Regenerate with `node scripts/generate-third-party-licenses.mjs`.
 
 | Package | Version | Declared license | Source |
 | --- | --- | --- | --- |
-| `tachiko-designer-runtime` | `0.1.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 8c4ec9752ab9be4f71eab9d3837f5761faf20ad3 |
-| `tachiko-diff-engine` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 8c4ec9752ab9be4f71eab9d3837f5761faf20ad3 |
-| `tachiko-formula-engine` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 8c4ec9752ab9be4f71eab9d3837f5761faf20ad3 |
-| `tachiko-merge-engine` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 8c4ec9752ab9be4f71eab9d3837f5761faf20ad3 |
-| `tachiko-semantic-core` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 8c4ec9752ab9be4f71eab9d3837f5761faf20ad3 |
+| `tachiko-designer-runtime` | `0.1.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 64f201e24214a8067655fdbfcc2a5a37d3b317d0 |
+| `tachiko-diff-engine` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 64f201e24214a8067655fdbfcc2a5a37d3b317d0 |
+| `tachiko-formula-engine` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 64f201e24214a8067655fdbfcc2a5a37d3b317d0 |
+| `tachiko-merge-engine` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 64f201e24214a8067655fdbfcc2a5a37d3b317d0 |
+| `tachiko-semantic-core` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 64f201e24214a8067655fdbfcc2a5a37d3b317d0 |
 | `tachiko-sheet-desktop` | `1.0.0` | MIT OR Apache-2.0 | This repository (src-tauri) |
-| `tachiko-storage` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 8c4ec9752ab9be4f71eab9d3837f5761faf20ad3 |
-| `tachiko-workspace-engine` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 8c4ec9752ab9be4f71eab9d3837f5761faf20ad3 |
+| `tachiko-storage` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 64f201e24214a8067655fdbfcc2a5a37d3b317d0 |
+| `tachiko-workspace-engine` | `1.0.0` | Apache-2.0 OR MIT | Git https://github.com/nurockplayer/tachiko-work at 64f201e24214a8067655fdbfcc2a5a37d3b317d0 |
 
 Their license texts are the MIT and Apache-2.0 files carried with the kit notices.
 
