@@ -85,6 +85,7 @@ export function FormatCellsDialog({ numberFormat, numberUnavailable, numberColum
         <legend>Number format</legend>
         <label>Format <select value={number.type} onChange={event => setNumber({ ...number, type: event.currentTarget.value as typeof number.type })}>
           <option value="plain">Number</option><option value="percent">Percent</option><option value="currency">Currency</option>
+          {numberFormat?.kind.type === "time" ? <option value="time">Time (current)</option> : null}
         </select></label>
         {number.type === "currency" ? <label>Currency code <input value={number.code} onChange={event => setNumber({ ...number, code: event.currentTarget.value })} /></label> : null}
         <label>Decimal places <input type="number" min="0" max="10" value={number.decimals} onChange={event => setNumber({ ...number, decimals: event.currentTarget.value })} /></label>

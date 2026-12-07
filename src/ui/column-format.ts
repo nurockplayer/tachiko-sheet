@@ -1,7 +1,7 @@
 import type { NumberFormat } from "../../public/core-kit/runtime/protocol.js";
 import type { RowCommandOutcome } from "../contracts.js";
 
-export interface ColumnFormatDraft { type: "plain" | "currency" | "percent"; code: string; decimals: string; thousandsSeparator: boolean }
+export interface ColumnFormatDraft { type: NumberFormat["kind"]["type"]; code: string; decimals: string; thousandsSeparator: boolean }
 
 export function columnFormatDraft(format?: NumberFormat): ColumnFormatDraft {
   return {
@@ -13,6 +13,7 @@ export function columnFormatDraft(format?: NumberFormat): ColumnFormatDraft {
 }
 
 export function columnFormatInput(draft: ColumnFormatDraft): { input: NumberFormat } | { error: string } {
+  if (draft.type === "time") return { error: "Choose Number, Percent, or Currency." };
   // Number("") is 0, so an emptied field must be refused before conversion.
   const decimals = draft.decimals.trim() === "" ? Number.NaN : Number(draft.decimals);
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 10) return { error: "Enter 0 to 10 decimal places." };
