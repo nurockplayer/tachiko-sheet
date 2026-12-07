@@ -1,9 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { WorkerDesignerClient } from "../../public/core-kit/runtime/worker-client.js";
 import { startDesignerWorker } from "../../public/core-kit/runtime/worker-runtime.js";
 import * as kit from "../../public/core-kit/experimental-client.js";
+import { adaptWorkerCapacityReplies } from "../core-loader.js";
+import { importRefusalMessage } from "../ui/import-suggestions.js";
 import { createSheetRuntime } from "./session.js";
 
 // Keep the actual public worker protocol, importer and WASM; only the Worker
@@ -25,18 +28,47 @@ async function realClient() {
       postMessage: (data: unknown, transfer?: Transferable[]) => send(clientEvents, data, transfer),
     };
     try { startDesignerWorker(url); } finally { global.self = saved; }
-    return {
+    return adaptWorkerCapacityReplies({
       addEventListener: (type: string, listener: EventListener) => clientEvents.addEventListener(type, listener),
       postMessage: (data: unknown, transfer?: Transferable[]) => send(scopeEvents, data, transfer),
       terminate: () => undefined,
-    } as unknown as Worker;
+    } as unknown as Worker);
   });
 }
 
 const options = { delimiter: ",", header: true };
 const selection = { column_types: [["text", "number", "number"]] as ("text" | "number")[][], extra_columns: [[]] };
 
+function largeXlsx(rows: number, columns: number) {
+  const oracle = fileURLToPath(new URL("../../acceptance/mixed-import/oracle.py", import.meta.url));
+  const bytes = execFileSync("python3", ["-c", `
+import runpy, sys
+oracle = runpy.run_path(sys.argv[1])
+sys.stdout.buffer.write(oracle["xlsx_bytes"](oracle["values"](int(sys.argv[2]), int(sys.argv[3]))))
+`, oracle, String(rows), String(columns)]);
+  return Uint8Array.from(bytes).buffer;
+}
+
 describe("working-size imported sessions with the vendored kit", () => {
+  it.each([[20_000, 3], [20_001, 2]])("inspects a plain XLSX with %i rows and %i columns", async (rows, columns) => {
+    const client = await realClient();
+    const runtime = createSheetRuntime(async () => ({ ...kit, createExperimentalDesignerClient: () => client }));
+    try {
+      await client.newTracker();
+      const before = await client.observeOccurrence();
+      const inspection = runtime.inspectSpreadsheet(largeXlsx(rows, columns), "xlsx", options);
+      if (rows === 20_001) {
+        const error: unknown = await inspection.catch((failure: unknown) => failure);
+        if (!(error instanceof kit.DesignerRuntimeError) || !kit.isCapacityFailure(error.failure)) throw error;
+        expect(error.failure).toMatchObject({ limit: "table_rows", maximum: 20_000, attempted: 20_001 });
+        expect(importRefusalMessage(error)).toMatch(/This file is outside what this beta can open: .*at least 20,001 rows.*The workbook was not imported\./);
+      } else {
+        expect((await inspection).sheets[0]!.rows).toHaveLength(20_000);
+      }
+      expect(await client.observeOccurrence()).toEqual(before);
+    } finally { client.close(); }
+  }, 30_000);
+
   it("exports the renamed CSV worksheet and retains its name when the addition is undone", async () => {
     const client = await realClient();
     const runtime = createSheetRuntime(async () => ({ ...kit, createExperimentalDesignerClient: () => client }));
