@@ -1,6 +1,19 @@
 import { projectTransferFromEntries } from "../host/project-transfer.js";
 import { isCapacityFailure } from "./protocol.js";
 import { DesignerRuntimeError, } from "./client.js";
+function a1WireGeometry(geometry) {
+    return {
+        header_row: geometry.headerRow,
+        rows: geometry.rows,
+        columns: geometry.columns,
+        ...(geometry.sheets === undefined ? {} : {
+            sheets: Object.fromEntries(Object.entries(geometry.sheets).map(([name, sheet]) => [
+                name,
+                { collection_id: sheet.collectionId, header_row: sheet.headerRow, rows: sheet.rows, columns: sheet.columns },
+            ])),
+        }),
+    };
+}
 export class WorkerDesignerClient {
     #worker;
     #pending = new Map();
@@ -139,19 +152,15 @@ export class WorkerDesignerClient {
         return expectResponse("a1_translation", await this.#command({ type: "translate_a1_formula",
             expected_revision: input.expectedRevision, collection_id: input.collectionId,
             row_entity_id: input.rowEntityId, target_field_id: input.targetFieldId,
-            text: input.text, geometry: {
-                header_row: input.geometry.headerRow, rows: input.geometry.rows, columns: input.geometry.columns,
-                ...(input.geometry.sheets === undefined ? {} : { sheets: Object.fromEntries(Object.entries(input.geometry.sheets).map(([name, sheet]) => [name, { collection_id: sheet.collectionId, header_row: sheet.headerRow, rows: sheet.rows, columns: sheet.columns }])) }),
-            } }));
+            text: input.text, geometry: a1WireGeometry(input.geometry),
+        }));
     }
     async renderA1Formula(input) {
         return expectResponse("a1_translation", await this.#command({ type: "render_a1_formula",
             expected_revision: input.expectedRevision, collection_id: input.collectionId,
             row_entity_id: input.rowEntityId, target_field_id: input.targetFieldId,
-            geometry: {
-                header_row: input.geometry.headerRow, rows: input.geometry.rows, columns: input.geometry.columns,
-                ...(input.geometry.sheets === undefined ? {} : { sheets: Object.fromEntries(Object.entries(input.geometry.sheets).map(([name, sheet]) => [name, { collection_id: sheet.collectionId, header_row: sheet.headerRow, rows: sheet.rows, columns: sheet.columns }])) }),
-            } }));
+            geometry: a1WireGeometry(input.geometry),
+        }));
     }
     async previewCleanup(expectedRevision, operation) {
         return expectResponse("cleanup_preview", await this.#command({ type: "preview_cleanup", expected_revision: expectedRevision, operation }));
@@ -580,8 +589,11 @@ export class WorkerDesignerClient {
     async copyFormula(expectedRevision, request) {
         return expectResponse("published", await this.#command({ ...request, type: "copy_formula", expected_revision: expectedRevision }));
     }
-    async updateFormula(expectedRevision, target, source) {
-        return expectResponse("published", await this.#command({ type: "formula_update", expected_revision: expectedRevision, target, source }));
+    async updateFormula(expectedRevision, target, source, authored) {
+        return expectResponse("published", await this.#command({
+            type: "formula_update", expected_revision: expectedRevision, target, source,
+            ...(authored === undefined ? {} : { authored: { text: authored.text, geometry: a1WireGeometry(authored.geometry) } }),
+        }));
     }
     close() {
         this.#worker.terminate();
@@ -848,8 +860,12 @@ function validateColumnNumberFormat(column) {
     const exactKeys = (value, keys) => Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
     const validKind = kind !== null && typeof kind === "object" && (((kind.type === "plain" || kind.type === "percent") && exactKeys(kind, ["type"])) ||
         (kind.type === "currency" && exactKeys(kind, ["type", "code"]) &&
-            typeof kind.code === "string" && /^[A-Z]{3}$/.test(kind.code)));
-    if (column.field_type !== "number" || !exactKeys(format, ["decimals", "kind", "thousands_separator"]) ||
+            typeof kind.code === "string" && /^[A-Z]{3}$/.test(kind.code)) ||
+        (kind.type === "time" && exactKeys(kind, ["type", "pattern"]) &&
+            typeof kind.pattern === "string" && ["h:mm", "hh:mm", "hh:mm:ss", "[h]:mm", "[h]:mm:ss"].includes(kind.pattern) &&
+            format.decimals === 0 && format.thousands_separator === false));
+    if ((column.field_type !== "number" && column.field_type !== "auto") ||
+        !exactKeys(format, ["decimals", "kind", "thousands_separator"]) ||
         !Number.isInteger(format.decimals) ||
         format.decimals < 0 || format.decimals > 10 || typeof format.thousands_separator !== "boolean" || !validKind) {
         throw new Error("Invalid Worker column number format.");

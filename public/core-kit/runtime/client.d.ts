@@ -1,4 +1,4 @@
-import type { A1Translation, RenderA1FormulaInput, TranslateA1FormulaInput } from "./protocol.ts";
+import type { A1Translation, AuthoredFormulaInput, RenderA1FormulaInput, TranslateA1FormulaInput } from "./protocol.ts";
 import type { CleanupOperation, CleanupPreview, ImportedProjection, ImportedWindowProjection, ImportOptions, ImportSelection, InteropMetadata, NativeBudgetExportPresentation, NativeTrackerExportPresentation, SourceWorkbook, SpreadsheetExport, SpreadsheetFormat } from "./interop-protocol.ts";
 import type { FormulaCopy, TrackerCommand, ScalarEditInput, PasteCellInput, PositionalCellMove, AutoSumProjection, AutoSumSelection, BootstrapProjection, ProjectInspectionProjection, CapacityProjection, FieldBatchProjection, FieldExplanationProjection, CellStyleChange, FieldTarget, CanonicalTreeExport, CanonicalProjectFile, OccurrenceProjection, OpenedProjection, OpenedWindowProjection, ProjectExport, PublicationProjection, DuplicateCollectionProjection, KeyedGroupedSumDefinitionInput, KeyedGroupedSumProjection, KeyedGroupedSumPublishedProjection, NewTableColumnInput, TableProjection, TableView, TableWindowProjection, LocatedInViewProjection, DistinctValuesProjection, FindDirection, FindInViewProjection, FindPosition, ColumnTotalsProjection, SelectionStatisticsProjection, SelectionStatisticsRange, GroupDimension, GroupScope, GroupTotalsProjection, FailureProjection, FieldConstraintInput, NumberFormat, DateFormat } from "./protocol.ts";
 export interface DesignerClient {
@@ -121,7 +121,7 @@ export interface DesignerClient {
     editText(expectedRevision: string, target: FieldTarget, value: string): Promise<PublicationProjection>;
     editBoolean(expectedRevision: string, target: FieldTarget, value: boolean): Promise<PublicationProjection>;
     editDate(expectedRevision: string, target: FieldTarget, value: string): Promise<PublicationProjection>;
-    updateFormula?(expectedRevision: string, target: FieldTarget, source: string): Promise<PublicationProjection>;
+    updateFormula?(expectedRevision: string, target: FieldTarget, source: string, authored?: AuthoredFormulaInput): Promise<PublicationProjection>;
     createKeyedGroupedSum?(expectedRevision: string, definition: KeyedGroupedSumDefinitionInput): Promise<KeyedGroupedSumPublishedProjection>;
     queryKeyedGroupedSum?(definitionId: string): Promise<KeyedGroupedSumProjection>;
     close(): void | Promise<void>;
