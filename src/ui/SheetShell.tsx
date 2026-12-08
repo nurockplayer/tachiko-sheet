@@ -49,7 +49,7 @@ import type {
 } from "../contracts.js";
 import type { InterfaceProfileV1 } from "../application/interface-profile-contract.js";
 import { LOCAL_RUNTIME_RELOAD_REQUIRED_MESSAGE, reportPresentationTextLimitViolation, savedCopiesAreVisible } from "../contracts.js";
-import { EDIT_CELLS_MAX, cutBlockRefusal, cutValueEdits, ClipboardRefusal, decodeTsv, encodeTsv, NATIVE_INSERTION_LIMIT_MESSAGE, pasteRefusal, rectangle, routePaste, stepAddress, transposeClipboardRows, type CellAddress, type CellRectangle } from "./clipboard.js";
+import { EDIT_CELLS_MAX, cutBlockRefusal, cutValueEdits, ClipboardRefusal, decodeTsv, encodeTsv, nativeInsertionLimitMessage, pasteRefusal, rectangle, routePaste, stepAddress, transposeClipboardRows, type CellAddress, type CellRectangle } from "./clipboard.js";
 import { SelectionStatisticsBar } from "./SelectionStatisticsBar.js";
 import { selectionStatisticsRange, selectionStatisticsTargets } from "./selection-statistics.js";
 import type { SelectionStatisticsProjection, SelectionStatisticsRange } from "../../public/core-kit/runtime/protocol.js";
@@ -57,7 +57,7 @@ import { copiedEdges } from "./copied-area.js";
 import { CSV_DELIMITER_LABELS, CSV_ENCODING_LABELS, type CsvDelimiter, type CsvEncoding } from "./csv-text.js";
 import { edgeAddress, homeEndAddress, pageAddress, todayIsoDate, tabRunAfterMove, tabRunEnterTarget } from "./grid-navigation.js";
 import { rowInsertFocusTarget } from "./row-insert-focus.js";
-import { NATIVE_INSERTION_ROW_LIMIT, nativeInsertionLimitReached } from "../runtime/native-insertion-limit.js";
+import { DEFAULT_NATIVE_INSERTION_ROW_LIMIT, nativeInsertionFits, nativeInsertionLimitReached } from "../runtime/native-insertion-limit.js";
 import { isTableSwitchShortcut, tableTabIndex, tableTabName } from "./workbook-tabs.js";
 import { historyCommandForKey } from "./history-keyboard.js";
 import { Modal } from "./Modal.js";
@@ -1361,7 +1361,8 @@ export function SheetShell(props: SheetShellProps) {
   const columnAxis = useMemo(() => visibilityAxis(sheetColumns, column => column.id), [sheetColumns]);
   const columns = columnAxis.visible;
   const storedRowCount = openingWindowRows ?? (table ? rowSource(table).total : 0);
-  const insertionLimitReached = Boolean(table?.native_table_profile && nativeInsertionLimitReached(storedRowCount));
+  const insertionRowLimit = props.capacity?.maximum ?? DEFAULT_NATIVE_INSERTION_ROW_LIMIT;
+  const insertionLimitReached = Boolean(table?.native_table_profile && nativeInsertionLimitReached(storedRowCount, insertionRowLimit));
   const hasDraftRow = Boolean(table?.native_table_profile && onInsertRow && !insertionLimitReached);
   const tableSpace = Boolean(table?.native_table_profile && onWriteCellAt && !worksheet && !importedSourceName && !interop?.metadata);
   const storedRows = table?.rows;
@@ -1433,7 +1434,7 @@ export function SheetShell(props: SheetShellProps) {
   const firstBlankRow = gridRowCount + Number(hasDraftRow);
   const blankRowsFiltered = tableSpace && hasDraftRow && Boolean(gridSettings.filters?.length);
   const blankRowCount = tableSpace && hasDraftRow && !blankRowsFiltered
-    ? Math.max(0, Math.min(NATIVE_INSERTION_ROW_LIMIT - storedRowCount - 1, Math.max(1, gridViewportRows - firstBlankRow)))
+    ? Math.max(0, Math.min(insertionRowLimit - storedRowCount - 1, Math.max(1, gridViewportRows - firstBlankRow)))
     : 0;
   const blankRowEntity = (offset: number) => `table-space-row:${offset}`;
 
@@ -2320,7 +2321,7 @@ export function SheetShell(props: SheetShellProps) {
     }
     const routeColumns = positional ? sheetColumns : pasteColumns;
     const route = routePaste(decoded, { native: Boolean(table.native_table_profile), draft,
-      positional,
+      positional, insertionRowLimit,
       blocked: pasteBlocked,
       pendingDraft: rowDraftActive, start: storedStart, rowCount: pasteRowCount, storedRowCount: rowSource(table).allRowsForNow().length, columnTypes: routeColumns.map(column => column.field_type), columnRequired: routeColumns.map(column => column.required),
       editable: (r, c) => {
@@ -2768,7 +2769,7 @@ export function SheetShell(props: SheetShellProps) {
     const rowActions: CellMenuItem[] = [];
     if (wholeRowRange && rowInsertAvailable) rowActions.push({
       label: rows > 1 ? `Insert ${rows} rows` : "Insert row",
-      disabled: !rowInsertAnchor || columnChangesBlocked || insertionLimitReached,
+      disabled: !rowInsertAnchor || columnChangesBlocked || !nativeInsertionFits(storedRowCount, rows, insertionRowLimit),
       run: command(() => { void insertSelectedRows(); }),
     });
     if (rowDeleteAvailable) rowActions.push({
@@ -5939,12 +5940,13 @@ export function SheetShell(props: SheetShellProps) {
   }
 
   async function insertSelectedRows(): Promise<void> {
-    if (!view || !witness || !onInsertRow || !wholeRowRange || !rowInsertAnchor || insertionLimitReached || columnChangesBlocked || rowInsertBlocked()) return;
+    if (!view || !witness || !onInsertRow || !wholeRowRange || !rowInsertAnchor || columnChangesBlocked || rowInsertBlocked()) return;
+    const count = wholeRowRange.bottom - wholeRowRange.top + 1;
+    if (!nativeInsertionFits(storedRowCount, count, insertionRowLimit)) return;
     rowCommandPendingRef.current = true;
     setCommitPending(true);
     setRowError(null);
     try {
-      const count = wholeRowRange.bottom - wholeRowRange.top + 1;
       const result = await onInsertRow(witness, view.table.collection.key, [], rowInsertAnchor, count);
       if (result.kind === "confirmed") keepGridRows(result.addedEntities ?? []);
       else if (result.kind === "refused") setRowError({ message: result.message });
@@ -6844,7 +6846,7 @@ export function SheetShell(props: SheetShellProps) {
         <p className="ts-hint ts-column-status" role="status" aria-live="polite">{columnAnnouncement}</p>
         <p className="ts-hint ts-clipboard-status" role="status" aria-live="polite" aria-atomic="true">{clipboardMessage && (!clipboardMessage.refused || clipboardMessage.polite) ? clipboardMessage.text : null}</p>
         {clipboardMessage?.refused && !clipboardMessage.polite ? <p className="ts-dialog-error ts-row-error ts-clipboard-status" role="alert" aria-live="assertive" aria-atomic="true">{clipboardMessage.text}</p> : null}
-        {insertionLimitReached ? <p className="ts-hint ts-native-insertion-limit" role="status">{NATIVE_INSERTION_LIMIT_MESSAGE}</p> : null}
+        {insertionLimitReached ? <p className="ts-hint ts-native-insertion-limit" role="status">{nativeInsertionLimitMessage(insertionRowLimit)}</p> : null}
         {table.native_table_profile ? <p className="ts-hint ts-table-row-note">{saveStatus === "saved" ? "A copy of this work is saved on this device." : "Nothing is saved until you choose Save a copy."}</p> : null}
         <div className="ts-actions ts-row-actions ts-table-row-actions">
           {focusedColumn ? <div role="toolbar" aria-label="Format" className="ts-format-strip">

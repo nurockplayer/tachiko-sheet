@@ -2539,8 +2539,8 @@ describe("SheetShell static rendering", () => {
   it.each([127, 128, 8406, 19_999, 20_000])("offers drafts only below the insertion gate (%i stored rows)", count => {
     const view = makeView();
     view.table.native_table_profile = true;
-    view.table.rows = Array.from({ length: count }, (_, i) => ({ ...view.table.rows[0]!, id: `row-${i}`, key: `row-${i}` }));
-    const markup = render({ view, onInsertRow: async () => ({ kind: "confirmed", view }) });
+    view.table.rows = Array.from({ length: count }, (_, i) => ({ ...view.table.rows[1]!, id: `row-${i}`, key: `row-${i}` }));
+    const markup = render({ view, capacity: { rows: count, maximum: 20_000 }, onInsertRow: async () => ({ kind: "confirmed", view }) });
     expect(markup.includes('aria-label="New row"')).toBe(count < 20_000);
     expect(markup.includes("This table has reached the 20,000-row limit for adding rows here. Nothing was changed.")).toBe(count >= 20_000);
     if (count > 200) expect(markup).toContain(`aria-rowcount="${count + 1 + Number(count < 20_000)}"`);
@@ -3212,18 +3212,28 @@ describe("formula bar presentation", () => {
 });
 
 describe("native insertion limit presentation", () => {
+  it("removes insertion at Work's 10,000-row bound for a native table with a Number formula", () => {
+    const view = makeView();
+    view.table.native_table_profile = true;
+    const [formulaRow, plainRow] = view.table.rows;
+    view.table.rows = [formulaRow!, ...Array.from({ length: 9_999 }, (_, i) => ({ ...plainRow!, id: `row-${i}`, key: `row-${i}` }))];
+    const markup = render({ view, capacity: { rows: 10_000, maximum: 10_000 }, onInsertRow: async () => ({ kind: "confirmed" }) });
+    expect(markup).not.toContain('aria-label="New row"');
+    expect(markup).toContain("This table has reached the 10,000-row limit for adding rows here. Nothing was changed.");
+  });
+
   it("removes the draft and Add row at 20,000 stored records and exposes the limit as a status", () => {
     const view = makeView();
     view.table.native_table_profile = true;
-    const row = view.table.rows[0]!;
+    const row = view.table.rows[1]!;
     const record = (id: string) => ({ ...row, id, fields: row.fields.map(field => ({ ...field, target: { ...field.target, entity: id } })) });
     view.table.rows = Array.from({ length: 19_999 }, (_, index) => record(`row-${index}`));
-    const before = render({ view, onInsertRow: async () => ({ kind: "confirmed" }) });
+    const before = render({ view, capacity: { rows: 19_999, maximum: 20_000 }, onInsertRow: async () => ({ kind: "confirmed" }) });
     expect(before).toContain('class="ts-entry-row"');
     expect(before).toContain('>Add row</button>');
     expect(before).not.toContain('ts-native-insertion-limit');
     view.table.rows.push(record("inserted"));
-    const after = render({ view, onInsertRow: async () => ({ kind: "confirmed" }) });
+    const after = render({ view, capacity: { rows: 20_000, maximum: 20_000 }, onInsertRow: async () => ({ kind: "confirmed" }) });
     expect(after).not.toContain('class="ts-entry-row"');
     expect(after).not.toContain('>Add row</button>');
     expect(after).toContain('class="ts-hint ts-native-insertion-limit" role="status">This table has reached the 20,000-row limit for adding rows here. Nothing was changed.</p>');

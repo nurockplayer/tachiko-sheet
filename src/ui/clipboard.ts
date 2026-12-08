@@ -1,6 +1,6 @@
 /** Clipboard transport and grid geometry only; Work owns value validation. */
 import type { CellEdit, CellMove, PasteCellInput } from "../contracts.js";
-import { NATIVE_INSERTION_ROW_LIMIT, nativeInsertionFits, nativeInsertionLimitReached } from "../runtime/native-insertion-limit.js";
+import { DEFAULT_NATIVE_INSERTION_ROW_LIMIT, nativeInsertionFits, nativeInsertionLimitReached } from "../runtime/native-insertion-limit.js";
 import { supportsOptional } from "./column-requiredness.js";
 import { cellKey } from "./projection-access.js";
 
@@ -16,7 +16,9 @@ export function cutValueEdits(moves: CellMove[], values: CellEdit["input"][]): C
   return [...edits.values()];
 }
 
-export const NATIVE_INSERTION_LIMIT_MESSAGE = `This table has reached the ${NATIVE_INSERTION_ROW_LIMIT.toLocaleString("en-US")}-row limit for adding rows here. Nothing was changed.`;
+export function nativeInsertionLimitMessage(maximum: number): string {
+  return `This table has reached the ${maximum.toLocaleString("en-US")}-row limit for adding rows here. Nothing was changed.`;
+}
 export interface CellAddress { row: number; column: number }
 export interface CellRectangle { top: number; left: number; bottom: number; right: number }
 export function rectangle(anchor: CellAddress, end: CellAddress): CellRectangle {
@@ -95,6 +97,7 @@ export interface PasteContext {
   start: CellAddress; rowCount: number; columnTypes: readonly string[]; columnRequired: readonly boolean[];
   /** Every stored row, when a filter shows fewer than `rowCount` counts. */
   storedRowCount?: number;
+  insertionRowLimit?: number;
   editable(row: number, column: number): boolean;
   /** Optional attribution: a refusal for a Work formula names its real editor. */
   formula?(row: number, column: number): boolean;
@@ -109,6 +112,15 @@ export function routePaste(rows: string[][], context: PasteContext): PasteRoute 
   if (!rows.length || !rows[0]?.length || rows.some(row => row.length !== rows[0]!.length)) return refuse(RAGGED_BLOCK);
   const { row, column } = context.start, width = rows[0].length;
   if (row < 0 || column < 0) return refuse("Select a current cell before pasting.");
+  if (!context.positional && column + width > context.columnTypes.length) return refuse("The pasted block is too wide for this table. Nothing was pasted.");
+  if (!context.positional && !context.native && (context.draft || row + rows.length > context.rowCount)) return refuse("Imported tables can't gain rows by paste. Nothing was pasted.");
+  const stored = context.storedRowCount ?? context.rowCount;
+  const addedRows = row + rows.length - (context.positional ? stored : context.rowCount);
+  const insideExistingRows = !context.draft && addedRows <= 0;
+  const maximum = context.insertionRowLimit ?? DEFAULT_NATIVE_INSERTION_ROW_LIMIT;
+  if (!insideExistingRows && !nativeInsertionFits(stored, Math.max(1, addedRows), maximum)) {
+    return refuse(nativeInsertionLimitReached(stored, maximum) ? nativeInsertionLimitMessage(maximum) : `Pasting would exceed the ${maximum.toLocaleString("en-US")}-row limit. Nothing was pasted.`);
+  }
   if (context.positional) {
     return { kind: "publish", rows: rows.map(values => values.map((value, c): PasteCellInput => {
       const type = context.columnTypes[column + c] ?? "auto";
@@ -116,14 +128,7 @@ export function routePaste(rows: string[][], context: PasteContext): PasteRoute 
         ? { kind: "clear" } : clipboardBoolean(value, type);
     })) };
   }
-  if (column + width > context.columnTypes.length) return refuse("The pasted block is too wide for this table. Nothing was pasted.");
-  if (!context.native && (context.draft || row + rows.length > context.rowCount)) return refuse("Imported tables can't gain rows by paste. Nothing was pasted.");
-  const insideExistingRows = !context.draft && row + rows.length <= context.rowCount;
   if (insideExistingRows && rows.length * width > EDIT_CELLS_MAX) return refuse(`The pasted block exceeds the ${EDIT_CELLS_MAX.toLocaleString("en-US")}-cell limit. Nothing was pasted.`);
-  const stored = context.storedRowCount ?? context.rowCount;
-  if (!insideExistingRows && !nativeInsertionFits(stored, Math.max(1, row + rows.length - context.rowCount))) {
-    return refuse(nativeInsertionLimitReached(stored) ? NATIVE_INSERTION_LIMIT_MESSAGE : `Pasting would exceed the ${NATIVE_INSERTION_ROW_LIMIT.toLocaleString("en-US")}-row limit. Nothing was pasted.`);
-  }
   if (context.draft) {
     // Several rows pasted into the new row append to the table, as in other
     // spreadsheets; the block must cover every column so each row is whole.

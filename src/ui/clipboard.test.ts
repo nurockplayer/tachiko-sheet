@@ -31,7 +31,7 @@ describe("quoted TSV", () => {
   });
 });
 const context = (overrides: Partial<PasteContext> = {}): PasteContext => ({ native: true, draft: false, blocked: false, pendingDraft: false,
-  start: { row: 0, column: 0 }, rowCount: 2, columnTypes: ["text", "number", "boolean"], columnRequired: [true, true, true], editable: () => true, ...overrides });
+  start: { row: 0, column: 0 }, rowCount: 2, insertionRowLimit: 20_000, columnTypes: ["text", "number", "boolean"], columnRequired: [true, true, true], editable: () => true, ...overrides });
 const block = [["a", "1,300", "TRUE"], ["b", "", "false"], ["c", "$5", "FaLsE"]];
 describe("paste routing", () => {
   it("overwrites and appends one block; only exact Boolean tokens are case-folded", () => {
@@ -121,6 +121,15 @@ describe("paste routing", () => {
     }
     expect(routePaste([["a", "1", "true"], ["b", "2", "false"]], context({ rowCount, start: { row: rowCount - 1, column: 0 } })))
       .toMatchObject({ kind: "refused", message: expect.stringContaining("20,000-row limit") });
+  });
+  it("refuses a paste that adds a row at Work's 10,000-row formula table bound", () => {
+    const rowCount = 10_000;
+    const ctx = context({ rowCount, insertionRowLimit: 10_000, start: { row: rowCount - 1, column: 0 } });
+    expect(routePaste(block.slice(0, 2), ctx))
+      .toMatchObject({ kind: "refused", message: expect.stringContaining("10,000-row limit") });
+    expect(routePaste(block.slice(0, 2), { ...ctx, positional: true }))
+      .toMatchObject({ kind: "refused", message: expect.stringContaining("10,000-row limit") });
+    expect(routePaste(block.slice(0, 1), ctx).kind).toBe("edit");
   });
   it("passes raw Number and Date input to Work", () => {
     expect(routePaste([["", "10/19/2026"]], context({ columnTypes: ["number", "date"] }))).toEqual({ kind: "edit", rows: [["", "10/19/2026"]] });
