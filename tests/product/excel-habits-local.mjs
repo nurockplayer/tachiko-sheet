@@ -4092,7 +4092,7 @@ sys.stdout.buffer.write(target.getvalue())
     assert.match(xml, /<t[^>]*>n\/a<\/t>/, "the text n/a is missing from the exported XLSX");
   } },
   // Work #1244 re-pin: an Excel clock time stays a time in the grid and a number in the file.
-  { id: "X18", name: "An imported hh:mm time shows as 09:00 in the grid and stays the number 0.375 in the exported XLSX", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
+  { id: "X18", name: "An imported hh:mm time shows as 09:00, sums as 22:00 with decimals and thousands disabled, and stays the number 0.375 in the exported XLSX", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
     await home(page);
     await (await homeImportInput(page)).setInputFiles(fileURLToPath(new URL("../fixtures/excel/time-hhmm.xlsx", import.meta.url)));
     const preview = page.getByRole("dialog", { name: "Review import preview", exact: true });
@@ -4102,6 +4102,22 @@ sys.stdout.buffer.write(target.getvalue())
     const table = await projection(page);
     await waitForCellText(page, cellIdFor(table, 0, 1), "09:00");
     await waitForCellText(page, cellIdFor(table, 1, 1), "13:00");
+    // Sheet #710: the time column keeps its format in the toolbar, the status bar and the totals row.
+    await page.getByTestId(cellIdFor(table, 0, 1)).click();
+    for (const label of ["Fewer decimals", "More decimals", "Thousands separator"]) {
+      assert.ok(await page.getByRole("button", { name: label, exact: true }).isDisabled(), `${label} is enabled on a time column`);
+    }
+    await dragCells(page, cellIdFor(table, 0, 1), cellIdFor(table, 1, 1));
+    const statistics = page.getByTestId("selection-statistics");
+    await statistics.waitFor();
+    for (const [key, expected] of [["count", "2"], ["sum", "22:00"], ["average", "11:00"]]) {
+      const value = statistics.getByTestId(`selection-${key}`);
+      await value.waitFor();
+      assert.equal((await value.textContent()).trim(), expected, `selection ${key} is not ${expected} for 09:00 and 13:00`);
+    }
+    const total = page.locator('[data-testid^="total:"]').filter({ hasText: ":" });
+    await total.first().waitFor();
+    assert.equal((await total.first().textContent()).trim(), "22:00", "the Start total is not 22:00");
     await page.getByRole("tab", { name: "Import & export", exact: true }).click();
     await page.getByRole("button", { name: "Prepare XLSX", exact: true }).click();
     const download = page.waitForEvent("download");
