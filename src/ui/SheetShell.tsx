@@ -2320,9 +2320,7 @@ export function SheetShell(props: SheetShellProps) {
       return;
     }
     const routeColumns = positional ? sheetColumns : pasteColumns;
-    const route = routePaste(decoded, { native: Boolean(table.native_table_profile), draft,
-      positional, insertionRowLimit,
-      blocked: pasteBlocked,
+    const route = routePaste(decoded, { native: Boolean(table.native_table_profile), draft, positional, insertionRowLimit, blocked: pasteBlocked,
       pendingDraft: rowDraftActive, start: storedStart, rowCount: pasteRowCount, storedRowCount: rowSource(table).allRowsForNow().length, columnTypes: routeColumns.map(column => column.field_type), columnRequired: routeColumns.map(column => column.required),
       editable: (r, c) => {
         const row = displayRows[r], column = columns[c];

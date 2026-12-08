@@ -3212,31 +3212,21 @@ describe("formula bar presentation", () => {
 });
 
 describe("native insertion limit presentation", () => {
-  it("removes insertion at Work's 10,000-row bound for a native table with a Number formula", () => {
+  it.each([[10_000, 0], [20_000, 1]])("removes the draft and Add row at Work's %i-row limit and exposes the status", (maximum, seedIndex) => {
     const view = makeView();
     view.table.native_table_profile = true;
-    const [formulaRow, plainRow] = view.table.rows;
-    view.table.rows = [formulaRow!, ...Array.from({ length: 9_999 }, (_, i) => ({ ...plainRow!, id: `row-${i}`, key: `row-${i}` }))];
-    const markup = render({ view, capacity: { rows: 10_000, maximum: 10_000 }, onInsertRow: async () => ({ kind: "confirmed" }) });
-    expect(markup).not.toContain('aria-label="New row"');
-    expect(markup).toContain("This table has reached the 10,000-row limit for adding rows here. Nothing was changed.");
-  });
-
-  it("removes the draft and Add row at 20,000 stored records and exposes the limit as a status", () => {
-    const view = makeView();
-    view.table.native_table_profile = true;
-    const row = view.table.rows[1]!;
+    const row = view.table.rows[seedIndex]!;
     const record = (id: string) => ({ ...row, id, fields: row.fields.map(field => ({ ...field, target: { ...field.target, entity: id } })) });
-    view.table.rows = Array.from({ length: 19_999 }, (_, index) => record(`row-${index}`));
-    const before = render({ view, capacity: { rows: 19_999, maximum: 20_000 }, onInsertRow: async () => ({ kind: "confirmed" }) });
+    view.table.rows = Array.from({ length: maximum - 1 }, (_, index) => record(`row-${index}`));
+    const before = render({ view, capacity: { rows: maximum - 1, maximum }, onInsertRow: async () => ({ kind: "confirmed" }) });
     expect(before).toContain('class="ts-entry-row"');
     expect(before).toContain('>Add row</button>');
     expect(before).not.toContain('ts-native-insertion-limit');
     view.table.rows.push(record("inserted"));
-    const after = render({ view, capacity: { rows: 20_000, maximum: 20_000 }, onInsertRow: async () => ({ kind: "confirmed" }) });
-    expect(after).not.toContain('class="ts-entry-row"');
+    const after = render({ view, capacity: { rows: maximum, maximum }, onInsertRow: async () => ({ kind: "confirmed" }) });
+    expect(after).not.toMatch(/class="ts-entry-row"|aria-label="New row"/);
     expect(after).not.toContain('>Add row</button>');
-    expect(after).toContain('class="ts-hint ts-native-insertion-limit" role="status">This table has reached the 20,000-row limit for adding rows here. Nothing was changed.</p>');
+    expect(after).toContain(`class="ts-hint ts-native-insertion-limit" role="status">This table has reached the ${maximum.toLocaleString("en-US")}-row limit for adding rows here. Nothing was changed.</p>`);
   });
 });
 
