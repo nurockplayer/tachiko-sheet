@@ -444,7 +444,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
           const active = viewRef.current;
           if (!current || !projection || !active || active.occurrence !== occurrence ||
             active.revision !== revision || active.table.collection.id !== collectionId) return;
-          const usage = projection.usage.tables[collectionId];
+          const usage = projection.usage.tables[active.table.collection.key];
           setCapacity(usage ? { occurrence, revision, collectionId, rows: usage.rows, maximum: projection.limits.table_rows } : null);
         }).catch(() => {
           if (current) setCapacity(null);

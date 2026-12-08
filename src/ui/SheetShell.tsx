@@ -5940,7 +5940,7 @@ export function SheetShell(props: SheetShellProps) {
   async function insertSelectedRows(): Promise<void> {
     if (!view || !witness || !onInsertRow || !wholeRowRange || !rowInsertAnchor || columnChangesBlocked || rowInsertBlocked()) return;
     const count = wholeRowRange.bottom - wholeRowRange.top + 1;
-    if (!nativeInsertionFits(storedRowCount, count, insertionRowLimit)) return;
+    if (!nativeInsertionFits(storedRowCount, count, insertionRowLimit)) return setRowError({ message: nativeInsertionLimitMessage(insertionRowLimit) });
     rowCommandPendingRef.current = true;
     setCommitPending(true);
     setRowError(null);
