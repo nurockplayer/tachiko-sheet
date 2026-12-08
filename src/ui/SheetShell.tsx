@@ -6864,7 +6864,8 @@ export function SheetShell(props: SheetShellProps) {
             {table.native_table_profile && onSetColumnNumberFormat && focusedColumn.field_type === "number" ? ([ ["currency", "Currency", "$"], ["percent", "Percent", "%"], ["separator", "Thousands separator", ","], ["fewer", "Fewer decimals", ".0←"], ["more", "More decimals", "→.0"] ] as const).map(([action, label, glyph]) => {
               const format = focusedColumn.number_format ?? { decimals: 2, kind: { type: "plain" as const }, thousands_separator: false };
               const pressed = action === "currency" || action === "percent" ? format.kind.type === action : action === "separator" ? format.thousands_separator : undefined;
-              return <button key={action} type="button" className="ts-button" aria-label={label} title={label} aria-pressed={pressed} aria-disabled={stripPending || undefined} disabled={(columnChangesBlocked && !stripPending) || !witness || (action === "fewer" && format.decimals <= 0) || (action === "more" && format.decimals >= 10)} onClick={() => {
+              const timeActionDisabled = format.kind.type === "time" && (action === "separator" || action === "fewer" || action === "more");
+              return <button key={action} type="button" className="ts-button" aria-label={label} title={label} aria-pressed={pressed} aria-disabled={stripPending || undefined} disabled={(columnChangesBlocked && !stripPending) || !witness || timeActionDisabled || (action === "fewer" && format.decimals <= 0) || (action === "more" && format.decimals >= 10)} onClick={() => {
                 if (!witness) return;
                 void runStripCommand(() => onSetColumnNumberFormat(witness, table.collection.key, focusedColumn.id, nextStripNumberFormat(focusedColumn.number_format, action as StripNumberAction)), focusedColumnName);
               }}>{glyph}</button>;

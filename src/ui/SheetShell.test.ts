@@ -2521,6 +2521,15 @@ describe("SheetShell static rendering", () => {
     expect(markup).toContain(">1800</td>");
   });
 
+  it("renders a time column's total in the column's time format", () => {
+    const view = makeView();
+    view.table.native_table_profile = true;
+    const column = view.table.columns.find(column => column.id === "c-impact")!;
+    column.number_format = { kind: { type: "time", pattern: "hh:mm" }, decimals: 0, thousands_separator: false };
+    view.table.column_totals = { "c-impact": 22 / 24 };
+    expect(render({ view })).toMatch(/data-testid="total:c-impact"[^>]*>22:00<\/td>/);
+  });
+
   it("renders unavailable column totals with an explanation", () => {
     const view = makeView();
     view.table.native_table_profile = true;
@@ -3232,6 +3241,23 @@ describe("native insertion limit presentation", () => {
 
 
 describe("format strip", () => {
+  it.each(["time", "plain"] as const)("disables decimals and grouping only for time formats (%s)", kind => {
+    const view = makeView();
+    view.table.native_table_profile = true;
+    const column = view.table.columns[0]!;
+    column.field_type = "number";
+    column.number_format = kind === "time"
+      ? { kind: { type: "time", pattern: "hh:mm" }, decimals: 0, thousands_separator: false }
+      : { kind: { type: "plain" }, decimals: 2, thousands_separator: false };
+    const container = document.createElement("div");
+    container.innerHTML = render({ view, onSetColumnNumberFormat: async () => ({ kind: "confirmed" }) });
+    for (const label of ["Fewer decimals", "More decimals", "Thousands separator"]) {
+      const button = container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+      expect(button.disabled, label).toBe(kind === "time");
+      expect(button.title).toBe(label);
+    }
+  });
+
   it("shows controls for the focused column type and blocks changes when busy", () => {
     const view = makeView();
     view.table.native_table_profile = true;
