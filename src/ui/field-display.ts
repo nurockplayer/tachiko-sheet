@@ -161,6 +161,7 @@ const numberFormatterCache = new Map<string, Intl.NumberFormat>();
 
 export function formatNumberFor(value: number, format: NumberFormat | undefined): string {
   if (!format) return formatNumber(value);
+  if (format.kind.type === "time") return formatTime(value, format.kind.pattern);
   const key = JSON.stringify(format);
   let formatter = numberFormatterCache.get(key);
   if (!formatter) {
@@ -178,6 +179,24 @@ export function formatNumberFor(value: number, format: NumberFormat | undefined)
     numberFormatterCache.set(key, formatter);
   }
   return formatter.format(value);
+}
+
+// Work supplies display text for time cells, but its aggregate projections
+// contain only numbers. Render those using Work's day fractions and patterns.
+function formatTime(value: number, pattern: Extract<NumberFormat["kind"], { type: "time" }>["pattern"]): string {
+  const elapsed = pattern === "[h]:mm" || pattern === "[h]:mm:ss";
+  const showSeconds = pattern === "hh:mm:ss" || pattern === "[h]:mm:ss";
+  const remainder = value % 1;
+  const fraction = elapsed ? Math.abs(remainder) : remainder < 0 ? remainder + 1 : remainder;
+  // Match Work's rounding to whole seconds, including for minute-only patterns.
+  const seconds = Math.round(fraction * 86_400);
+  const hours = Math.floor(seconds / 3_600);
+  const hoursText = elapsed
+    ? String(BigInt(Math.trunc(Math.abs(value))) * 24n + BigInt(hours))
+    : String(hours % 24).padStart(pattern === "h:mm" ? 1 : 2, "0");
+  const sign = elapsed && value < 0 && (value <= -1 || seconds >= (showSeconds ? 1 : 60)) ? "-" : "";
+  const minutes = String(Math.floor(seconds / 60) % 60).padStart(2, "0");
+  return `${sign}${hoursText}:${minutes}${showSeconds ? `:${String(seconds % 60).padStart(2, "0")}` : ""}`;
 }
 
 /**

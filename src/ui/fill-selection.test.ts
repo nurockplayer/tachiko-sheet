@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fillSelectionPlan, FillSelectionRefusal } from "./fill-selection.js";
 import { rectangle } from "./clipboard.js";
 import type { TableColumn, TableRow } from "./projection-access.js";
@@ -62,11 +62,16 @@ describe("fill selection request planning", () => {
     ]);
   });
 
-  it("refuses a formula entry", () => {
+  it.each([["MacIntel", "⌘D"], ["Win32", "Ctrl+D"]])("refuses a formula entry on %s", (platform, shortcut) => {
     const rows = [row(0, { a: "x" })];
-    expect(() => fillSelectionPlan(rows, columns, area(0, 0, 0, 0), "=1+1", true))
-      .toThrow("Enter the formula in one cell, then fill it with Ctrl+D. Nothing was filled.");
-    expect(() => fillSelectionPlan(rows, columns, area(0, 0, 0, 0), "=1+1", true)).toThrow(FillSelectionRefusal);
+    vi.stubGlobal("navigator", { platform });
+    try {
+      const plan = () => fillSelectionPlan(rows, columns, area(0, 0, 0, 0), "=1+1", true);
+      expect(plan).toThrow(`Enter the formula in one cell, then fill it with ${shortcut}. Nothing was filled.`);
+      expect(plan).toThrow(FillSelectionRefusal);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("refuses a range above 100,000 cells", () => {

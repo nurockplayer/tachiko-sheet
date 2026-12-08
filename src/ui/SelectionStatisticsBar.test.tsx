@@ -61,4 +61,12 @@ describe("SelectionStatisticsBar", () => {
     expect(html).toContain('selection-count">4<');
     expect(render()).toContain('selection-sum">6<');
   });
+  it("formats time aggregates and leaves counts as plain numbers", () => {
+    const times = { ...statistics, count: 2, sum: 22 / 24, average: 11 / 24, min: 9 / 24, max: 13 / 24 };
+    const html = renderToStaticMarkup(<SelectionStatisticsBar statistics={times}
+      format={{ kind: { type: "time", pattern: "hh:mm" }, decimals: 0, thousands_separator: false }} />);
+    for (const [key, value] of [["sum", "22:00"], ["average", "11:00"], ["min", "09:00"], ["max", "13:00"], ["count", "2"], ["numerical-count", "2"]]) {
+      expect(html).toContain(`data-testid="selection-${key}">${value}</span>`);
+    }
+  });
 });

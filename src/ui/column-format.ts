@@ -33,6 +33,11 @@ export function columnFormatSettlement(result: RowCommandOutcome): ColumnFormatS
 }
 
 export type StripNumberAction = "currency" | "percent" | "separator" | "fewer" | "more";
+export function stripNumberActionDisabled(format: NumberFormat, action: StripNumberAction): boolean {
+  if (format.kind.type === "time" && (action === "separator" || action === "fewer" || action === "more")) return true;
+  return (action === "fewer" && format.decimals <= 0) || (action === "more" && format.decimals >= 10);
+}
+
 export function nextStripNumberFormat(format: NumberFormat | null | undefined, action: StripNumberAction): NumberFormat | null {
   const current: NumberFormat = format ?? { decimals: 2, kind: { type: "plain" }, thousands_separator: false };
   if (action === "fewer") return { ...current, decimals: Math.max(0, current.decimals - 1) };

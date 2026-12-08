@@ -78,7 +78,7 @@ import { ColumnRuleDialog } from "./ColumnRuleDialog.js";
 import { ColumnAlignmentDialog } from "./ColumnAlignmentDialog.js";
 import { ColumnFormatDialog } from "./ColumnFormatDialog.js";
 import { FormatCellsDialog } from "./FormatCellsDialog.js";
-import { columnFormatSettlement, nextStripAlignment, nextStripNumberFormat, type StripNumberAction } from "./column-format.js";
+import { columnFormatSettlement, nextStripAlignment, nextStripNumberFormat, stripNumberActionDisabled, type StripNumberAction } from "./column-format.js";
 import type { CellStyleChange, DateFormat, NumberFormat } from "../../public/core-kit/runtime/protocol.js";
 import { columnRuleKind } from "./column-rule.js";
 import { duplicateLanding, supportsDuplicateTable } from "./duplicate-table.js";
@@ -6864,7 +6864,7 @@ export function SheetShell(props: SheetShellProps) {
             {table.native_table_profile && onSetColumnNumberFormat && focusedColumn.field_type === "number" ? ([ ["currency", "Currency", "$"], ["percent", "Percent", "%"], ["separator", "Thousands separator", ","], ["fewer", "Fewer decimals", ".0←"], ["more", "More decimals", "→.0"] ] as const).map(([action, label, glyph]) => {
               const format = focusedColumn.number_format ?? { decimals: 2, kind: { type: "plain" as const }, thousands_separator: false };
               const pressed = action === "currency" || action === "percent" ? format.kind.type === action : action === "separator" ? format.thousands_separator : undefined;
-              return <button key={action} type="button" className="ts-button" aria-label={label} title={label} aria-pressed={pressed} aria-disabled={stripPending || undefined} disabled={(columnChangesBlocked && !stripPending) || !witness || (action === "fewer" && format.decimals <= 0) || (action === "more" && format.decimals >= 10)} onClick={() => {
+              return <button key={action} type="button" className="ts-button" aria-label={label} title={label} aria-pressed={pressed} aria-disabled={stripPending || undefined} disabled={(columnChangesBlocked && !stripPending) || !witness || stripNumberActionDisabled(format, action)} onClick={() => {
                 if (!witness) return;
                 void runStripCommand(() => onSetColumnNumberFormat(witness, table.collection.key, focusedColumn.id, nextStripNumberFormat(focusedColumn.number_format, action as StripNumberAction)), focusedColumnName);
               }}>{glyph}</button>;
