@@ -1,5 +1,5 @@
 // Sheet's early insertion bound for Work's working-size profile.
-export const NATIVE_INSERTION_ROW_LIMIT = 10_000;
+export const NATIVE_INSERTION_ROW_LIMIT = 20_000;
 
 export function nativeInsertionLimitReached(storedRows: number): boolean {
   return storedRows >= NATIVE_INSERTION_ROW_LIMIT;

@@ -48,13 +48,13 @@ describe("paste routing", () => {
     [context({ pendingDraft: true }), block, /discard/],
     [context(), [["a"], ["b", "c"]], /different widths/],
     [context(), [["a", "b", "c", "d"]], /too wide/],
-    [context({ start: { row: 9_999, column: 0 }, rowCount: 10_000 }), [["a"], ["b"]], /10,000-row/],
+    [context({ start: { row: 19_999, column: 0 }, rowCount: 20_000 }), [["a"], ["b"]], /20,000-row/],
     [context({ editable: () => false }), [["a"]], /calculated or non-editable/],
     [context({ start: { row: 1, column: 1 } }), [["1", "true"], ["2", "false"]], /every column/],
     [context(), [["a"], ["b"], ["c"]], /every column/],
     [context({ draft: true, start: { row: 2, column: 1 } }), [["1", "true"], ["2", "false"]], /add several rows, paste from the first column/],
     [context({ draft: true, pendingDraft: true, start: { row: 2, column: 0 } }), block, /Add or discard the new row first/],
-    [context({ draft: true, rowCount: 1, storedRowCount: 9_999, start: { row: 1, column: 0 } }), block, /exceed the 10,000-row limit/],
+    [context({ draft: true, rowCount: 1, storedRowCount: 19_999, start: { row: 1, column: 0 } }), block, /exceed the 20,000-row limit/],
     [context({ start: { row: -1, column: 0 } }), [["a"]], /current cell/],
   ] as const)("refuses whole blocks", (ctx, values, message) => {
     expect(routePaste(values as string[][], ctx)).toMatchObject({ kind: "refused", message: expect.stringMatching(message) });
@@ -111,16 +111,16 @@ describe("paste routing", () => {
     expect(routePaste([["2", "TRUE"]], context({ draft: true, pendingDraft: true, start: { row: 2, column: 1 } })))
       .toEqual({ kind: "draft", rows: [["2", "true"]] });
   });
-  it("permits exactly row 128 and a partial existing-row overwrite", () => {
-    expect(routePaste([["a", "1", "true"]], context({ rowCount: 127, start: { row: 127, column: 0 } })).kind).toBe("publish");
+  it.each([128, 20_000])("permits exactly row %i and a partial existing-row overwrite", row => {
+    expect(routePaste([["a", "1", "true"]], context({ rowCount: row - 1, start: { row: row - 1, column: 0 } })).kind).toBe("publish");
     expect(routePaste([["2"]], context({ start: { row: 1, column: 1 } }))).toEqual({ kind: "edit", rows: [["2"]] });
   });
-  it.each([10_000, 10_001])("refuses append and draft paste at %i stored rows while preserving existing-row edits", rowCount => {
+  it.each([20_000, 20_001])("refuses append and draft paste at %i stored rows while preserving existing-row edits", rowCount => {
     for (const draft of [false, true]) {
       expect(routePaste([["a", "1", "true"]], context({ rowCount, draft, start: { row: draft ? rowCount : rowCount - 1, column: 0 } })).kind).toBe(draft ? "refused" : "edit");
     }
     expect(routePaste([["a", "1", "true"], ["b", "2", "false"]], context({ rowCount, start: { row: rowCount - 1, column: 0 } })))
-      .toMatchObject({ kind: "refused", message: expect.stringContaining("10,000-row limit") });
+      .toMatchObject({ kind: "refused", message: expect.stringContaining("20,000-row limit") });
   });
   it("passes raw Number and Date input to Work", () => {
     expect(routePaste([["", "10/19/2026"]], context({ columnTypes: ["number", "date"] }))).toEqual({ kind: "edit", rows: [["", "10/19/2026"]] });
