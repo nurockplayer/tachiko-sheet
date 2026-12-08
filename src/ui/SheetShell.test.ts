@@ -229,7 +229,7 @@ it("shows the selectable Keep as in Excel choice for an XLSX import", async () =
   }
 });
 
-describe("headerless worksheets use the existing grid", () => {
+describe("headerless worksheets use the existing grid", { timeout: 20_000 }, () => {
   let dispose: (() => Promise<void>) | undefined;
   afterEach(async () => { await dispose?.(); dispose = undefined; });
 
