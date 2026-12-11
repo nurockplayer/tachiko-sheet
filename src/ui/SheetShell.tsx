@@ -5940,13 +5940,8 @@ export function SheetShell(props: SheetShellProps) {
   async function insertSelectedRows(): Promise<void> {
     if (!view || !witness || !onInsertRow || !wholeRowRange || !rowInsertAnchor || columnChangesBlocked || rowInsertBlocked()) return;
     const count = wholeRowRange.bottom - wholeRowRange.top + 1;
-    if (!nativeInsertionFits(storedRowCount, count)) {
-      setRowError({ message: NATIVE_INSERTION_LIMIT_MESSAGE, aboveGrid: true });
-      return;
-    }
-    rowCommandPendingRef.current = true;
-    setCommitPending(true);
-    setRowError(null);
+    if (!nativeInsertionFits(storedRowCount, count)) { setRowError({ message: NATIVE_INSERTION_LIMIT_MESSAGE, aboveGrid: true }); return; }
+    rowCommandPendingRef.current = true; setCommitPending(true); setRowError(null);
     try {
       const result = await onInsertRow(witness, view.table.collection.key, [], rowInsertAnchor, count);
       if (result.kind === "confirmed") keepGridRows(result.addedEntities ?? []);
