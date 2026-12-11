@@ -3438,19 +3438,26 @@ sys.stdout.buffer.write(target.getvalue())
     await waitForColdHome(page);
     await seed(refused);
     table = await open();
-    await replaceCell(page, cellIdFor(table, 0, 0), "Must stay unsaved");
-    // A scalar edit can preserve the opaque part. A sheet addition requires
-    // regenerating the workbook, which cannot prove its preservation.
+    await replaceCell(page, cellIdFor(table, 0, 0), "Edited with a new sheet");
+    // Since Work 5328a632 (#1152) adding a sheet to an opened XLSX saves in
+    // place and keeps untouched parts byte for byte, including the opaque
+    // docProps/custom.xml that earlier forced Save a copy.
     await page.getByRole("button", { name: "Add sheet", exact: true }).click();
     await settle(page);
     await save.click();
-    await page.getByRole("alert").filter({ hasText: /docProps\/custom\.xml.*Use Save a copy/ }).waitFor();
-    assert.deepEqual(await originalPathBytes(), refused, "a refused overwrite changed the original");
-    await copy.click();
-    await copyDialog.waitFor();
-    await copyDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByTestId("save-status").filter({ hasText: /^Saved on this device$/ }).waitFor();
+    assert.equal(await copyDialog.isVisible(), false, "Save in place opened a copy dialog");
+    const grown = await originalPathBytes();
+    assert.notDeepEqual(grown, refused, "Save in place did not update the opened file");
+    const parts = execFileSync("python3", ["-I", "-c", String.raw`
+import io, json, sys, zipfile
+z = zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))
+print(json.dumps({"custom": z.read("docProps/custom.xml").decode(), "sheets": sum(1 for n in z.namelist() if n.startswith("xl/worksheets/sheet"))}))
+`], { input: grown, encoding: "utf8" });
+    const { custom, sheets } = JSON.parse(parts);
+    assert.equal(custom, "<Properties/>", "Save in place changed the untouched docProps/custom.xml");
+    assert.ok(sheets >= 2, `the added sheet was written (worksheets: ${sheets})`);
     await close();
-    await discard();
     await waitForColdHome(page);
     await open(false);
     await save.click();
