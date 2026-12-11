@@ -41,10 +41,10 @@ it.each([
   const onTranslateA1Formula: NonNullable<SheetShellProps["onTranslateA1Formula"]> = async witness => ({
     kind: "translated", revision: witness.revision, source, notes: [],
   });
-  const onRenderA1Formula: NonNullable<SheetShellProps["onRenderA1Formula"]> = async (witness, request) => {
+  const onRenderA1Formula = vi.fn<NonNullable<SheetShellProps["onRenderA1Formula"]>>(async (witness, request) => {
     expect(request.geometry.rows).toEqual(rows.map(row => row.id));
     return { kind: "translated", revision: witness.revision, source: editableText, notes: [] };
-  };
+  });
   const onCommit = vi.fn<SheetShellProps["onCommit"]>(async () => {
     const [first, ...rest] = rows;
     view = { ...view, revision: "saved", table: { ...view.table, revision: "saved",
@@ -92,10 +92,14 @@ it.each([
     await focus("total");
     expect(input().value).toBe(typed);
     await focus("a");
+    onRenderA1Formula.mockClear();
     await act(async () => {
       view = { ...view, occurrence: "reopened" };
       draw();
     });
+    expect(onRenderA1Formula).toHaveBeenCalledWith({ occurrence: "reopened", revision: "saved" }, expect.objectContaining({
+      rowEntityId: target.entity, targetFieldId: target.field,
+    }));
     await focus("total");
     expect(input().value).toBe(typed);
 

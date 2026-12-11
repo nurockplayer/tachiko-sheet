@@ -1562,14 +1562,14 @@ export function SheetShell(props: SheetShellProps) {
   }, [table, onRenderA1Formula, currentness, worksheet, sheetColumns, requestByteLimit, headerRow]);
   const formulaTarget = projectedFormulaState.target;
   const formulaKey = formulaTarget ? cellKey(formulaTarget.entity, formulaTarget.field) : "";
-  // Start reads for formulas in the first rendered rows, before a selection.
+  // Load Work's editable text for visible formulas before selection.
   // Offscreen cells use the same read when focused.
   const warmFormulaTargets = useMemo(() => {
     if (!formulaGeometry) return [];
     return sheetRows.slice(gridRange.start, gridRange.start + gridViewportRows).flatMap(row =>
-      row.fields.filter(field => field.formula && (importedXlsx || hasPositionalAggregate(field.formula.source)))
+      row.fields.filter(field => field.formula)
         .map(field => field.target));
-  }, [formulaGeometry, sheetRows, gridRange.start, gridViewportRows, importedXlsx]);
+  }, [formulaGeometry, sheetRows, gridRange.start, gridViewportRows]);
   // Authored text is available only through Work's editable A1 read.
   const readFocusedFormula = Boolean(projectedFormulaState.source &&
     !warmFormulaTargets.some(target => cellKey(target.entity, target.field) === formulaKey));
