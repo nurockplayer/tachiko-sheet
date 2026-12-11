@@ -2821,6 +2821,32 @@ const cases = [
     await assertStyles(true);
     assert.equal((await projection(page)).columns[numberColumn].number_format?.kind.type, "percent", "Number format did not survive reopen");
   } },
+  { id: "47b", name: "Format Cells resets the number format of several selected columns", tier: "B", budgetMs: 60_000, waitMs: 10_000, run: async (page) => {
+    // Sheet #613: Reset to default was offered only for a single selected column.
+    await newTable(page, "Reset formats", [{ name: "Qty", type: "number" }, { name: "Price", type: "number" }]);
+    await addRow(page, ["2", "3"], 1);
+    const table = await projection(page);
+    const dialog = page.getByRole("dialog", { name: "Format Cells", exact: true });
+    const selectBoth = async () => {
+      await page.getByTestId(cellIdFor(table, 0, 0)).click();
+      await page.keyboard.press("Control+Space");
+      await page.locator('th[data-column-letter="B"]').click({ modifiers: ["Shift"] });
+      await page.keyboard.press("Control+1");
+      await dialog.waitFor();
+    };
+    const formats = async () => (await projection(page)).columns.slice(0, 2).map(column => column.number_format?.kind.type ?? null);
+    await selectBoth();
+    await dialog.getByRole("combobox", { name: "Format", exact: true }).selectOption("percent");
+    await dialog.getByRole("button", { name: "Apply number format" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await settle(page);
+    assert.deepEqual(await formats(), ["percent", "percent"], "Setup: both columns did not get a percent format");
+    await selectBoth();
+    await dialog.getByRole("button", { name: "Reset to default", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+    await settle(page);
+    assert.deepEqual(await formats(), [null, null], "Reset to default did not clear both column formats");
+  } },
   { id: "48", name: "Table creation", tier: "B", run: async (page) => {
     await newTable(page, "Produce", [{ name: "First" }, { name: "Second" }]);
     await addRow(page, ["Fruit", "Color"], 1);
@@ -4183,7 +4209,7 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X14b", "X13", "X15", "X15b", "X15c", "X16", "X16b", "X16c", "X17", "X18", "X11", "X11b"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40, 47), "47b", ...baseIds.slice(47), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X14b", "X13", "X15", "X15b", "X15c", "X16", "X16b", "X16c", "X17", "X18", "X11", "X11b"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
   console.error(`HARNESS: expected this case order: ${expectedIds.join(", ")} (got ${cases.length} cases).`);
   await browser.close();
