@@ -17,12 +17,13 @@ export class FormulaPasteRefusal extends Error {}
 
 export type FormulaPastePlan =
   | null
+  | { kind: "cross-column-value"; message: string }
   | { kind: "unchanged" }
   | { kind: "formula"; request: FormulaCopy; count: number };
 
 /**
- * Plans a paste of the last copied formula into its own column. `null` means an
- * ordinary value paste; `stored` is false while a sort or filter is active
+ * Plans a paste of the last copied formula. `null` leaves ordinary value paste
+ * handling to the caller; `stored` is false while a sort or filter is active
  * to preserve the existing stored-order restriction.
  */
 export function formulaPastePlan(
@@ -34,12 +35,13 @@ export function formulaPastePlan(
 ): FormulaPastePlan {
   if (!area || area.right !== area.left) return null;
   const column = columns[area.left];
-  if (!column || column.id !== copied.field) return null;
+  if (!column) return null;
   const sourceIndex = rows.findIndex(row => rowEntity(row) === copied.entity);
   const sourceRow = rows[sourceIndex];
   const sourceField = sourceRow ? fieldForColumn(sourceRow, copied.field) : null;
   // A deleted row or an edited formula leaves only the value to paste.
   if (!sourceRow || !sourceField || sourceField.formula?.source !== copied.formula) return null;
+  if (column.id !== copied.field) return { kind: "cross-column-value", message: "Pasted the value because the formula cannot be moved to that column." };
   if (!stored) throw new FormulaPasteRefusal("Clear the sort and filter to paste a formula. Nothing was pasted.");
 
   const destinations: FieldTarget[] = [];

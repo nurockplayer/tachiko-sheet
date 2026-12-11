@@ -2283,6 +2283,7 @@ export function SheetShell(props: SheetShellProps) {
     }
     const copied = copiedFormulaRef.current;
     const copiedFormulaMatches = copied && decoded.length === 1 && decoded[0]?.length === 1 && decoded[0][0] === copied.text;
+    let formulaValueMessage = "";
     if ((mode === "paste" || mode === "formulas") && copiedFormulaMatches &&
       !draft && (unallocated || onCopyFormula) && copied.identity === collectionIdentity && Boolean(table.native_table_profile)) {
       if (pasteBlocked) { announceClipboard("Finish the current edit or operation before pasting.", true); return; }
@@ -2291,7 +2292,8 @@ export function SheetShell(props: SheetShellProps) {
       const area = selectionRectangle ?? rectangle(at, at);
       try {
         const plan = formulaPastePlan(displayRows, columns, area, copied, !gridSettings.filters?.length);
-        if (plan) {
+        if (plan?.kind === "cross-column-value") formulaValueMessage = mode === "formulas" ? plan.message : "";
+        else if (plan) {
           if (plan.kind === "unchanged") { announceClipboard("The selected cells are unchanged.", false, true); return; }
           keepGridRows(rowViewBlockRows(displayRows, area.top, area.bottom - area.top + 1).map(rowEntity));
           const intent = completionIntent();
@@ -2307,10 +2309,7 @@ export function SheetShell(props: SheetShellProps) {
         // The plan is pure; anything else falls back to the ordinary value paste.
       }
     }
-    if (mode === "formulas" && copiedFormulaMatches) {
-      announceClipboard("No copied formula is available for this destination. Copy a formula cell and paste into its column in the same table. Nothing was pasted.", true, true);
-      return;
-    }
+    if (mode === "formulas" && copiedFormulaMatches && !formulaValueMessage) { announceClipboard("No copied formula is available for this destination. Copy a formula cell and paste into its column in the same table. Nothing was pasted.", true, true); return; }
     const singleUnallocatedRow = unallocated && decoded.length === 1;
     const viewRefusal = draft || singleUnallocatedRow ? null : rowViewPasteRefusal(gridSettings, start.row, decoded.length, pasteRowCount);
     if (viewRefusal) { announceClipboard(viewRefusal, true); return; }
@@ -2401,7 +2400,8 @@ export function SheetShell(props: SheetShellProps) {
           });
         } else revealPastedCell(pastedPosition, intent);
       }
-      announceClipboard(result.kind === "confirmed" ? `${draft ? "Added" : "Updated"} ${route.rows.length} row${route.rows.length === 1 ? "" : "s"}. Save to keep these changes.`
+      announceClipboard(result.kind === "confirmed"
+        ? `${formulaValueMessage || `${draft ? "Added" : "Updated"} ${route.rows.length} row${route.rows.length === 1 ? "" : "s"}.`} Save to keep these changes.`
         : result.kind === "refused" ? pasteRefusal(result.message, result.fieldType, result.refusalCode)
         : "The paste outcome needs review. Refresh to check it; the paste has not been retried.", result.kind !== "confirmed", mode === "transpose" || edits.some(edit => edit.input.kind === "clear"));
     }, () => {

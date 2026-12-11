@@ -59,9 +59,16 @@ describe("formula paste planning", () => {
     expect(formulaPastePlan(rows, [columns[0]!], cell(0), copied)).toEqual({ kind: "unchanged" });
   });
 
-  it("leaves an ordinary paste alone for another column, a wider area, a changed formula or an unknown row", () => {
+  it("routes a copied formula into another column as a value with an explanation", () => {
     const rows = [row(0, { a: "2", b: "x" }, ["a"]), row(1, { a: "3", b: "y" })];
-    expect(formulaPastePlan(rows, columns, cell(1, 1), copied)).toBeNull();
+    expect(formulaPastePlan(rows, columns, cell(1, 1), copied)).toEqual({
+      kind: "cross-column-value",
+      message: "Pasted the value because the formula cannot be moved to that column.",
+    });
+  });
+
+  it("leaves an ordinary paste alone for a wider area, a changed formula or an unknown row", () => {
+    const rows = [row(0, { a: "2", b: "x" }, ["a"]), row(1, { a: "3", b: "y" })];
     expect(formulaPastePlan(rows, columns, rectangle({ row: 1, column: 0 }, { row: 1, column: 1 }), copied)).toBeNull();
     expect(formulaPastePlan(rows, columns, cell(1), { ...copied, formula: "=b1*2" })).toBeNull();
     expect(formulaPastePlan(rows, columns, cell(1), { ...copied, entity: "entity-gone" })).toBeNull();
