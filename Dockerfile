@@ -23,5 +23,6 @@ USER node
 RUN pnpm install --frozen-lockfile
 
 COPY --chown=node:node . .
+RUN pnpm core-kit:fetch
 
 CMD ["pnpm", "dev", "--host", "0.0.0.0"]
