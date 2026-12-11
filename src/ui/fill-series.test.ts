@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { fillSeries } from "./fill-series.js";
+import { fillIndex, fillSeries } from "./fill-series.js";
 
 it("extends numeric seeds with more than 15 significant digits", () => {
   const series = fillSeries([
@@ -23,6 +23,17 @@ it("repeats large integer seeds that do not form a linear series", () => {
     { kind: "number", value: 2000000000000002 },
     { kind: "number", value: 2000000000000001 },
   ], false)).toBeUndefined();
+});
+
+it("repeats decimal seeds with mixed zero and nonzero intervals", () => {
+  const seeds = [
+    { kind: "number" as const, value: 9100.00000000001 },
+    { kind: "number" as const, value: 9100.00000000001 },
+    { kind: "number" as const, value: 9100.00000000003 },
+  ];
+  const index = seeds.length;
+  const series = fillSeries(seeds, false);
+  expect(series?.(index) ?? String(seeds[fillIndex(index, seeds.length)]!.value)).toBe("9100.00000000001");
 });
 
 it("extends large decimal seeds despite rounding in their intervals", () => {
