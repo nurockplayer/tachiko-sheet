@@ -353,7 +353,14 @@ const writeSummary = (result) => writeFile(
 
 let exitCode = 0;
 let status = "PASS";
-await fetchCoreKit(root);
+try {
+  await fetchCoreKit(root);
+} catch (error) {
+  const reason = `Core-kit setup failed: ${error.message}`;
+  console.error(`BLOCKED: ${reason}`);
+  await writeSummary({ status: 'BLOCKED', reason, summary });
+  process.exit(78);
+}
 const copyStep = await runStep('copy-example-fixture', [path.join(root, 'scripts', 'copy-example-fixture.mjs')]);
 const buildStep =
   copyStep === 0
