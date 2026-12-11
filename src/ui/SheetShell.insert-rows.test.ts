@@ -77,7 +77,7 @@ it.each([
     onDraftChange: () => {},
     onReportDraftChange: () => {},
     onInsertRow,
-  }));
+  } satisfies SheetShellProps));
 
   try {
     await act(async () => render(view));
