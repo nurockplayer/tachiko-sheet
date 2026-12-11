@@ -33,7 +33,13 @@ export function fillSeries(values: readonly FieldProjection["stored"][], toggle:
     if ((values.length === 1) !== toggle) return;
     const round = (value: number) => Number.isInteger(value) ? value : Number(value.toPrecision(15));
     const step = values.length > 1 ? values[1]!.value - first.value : 1;
+    const integerSeeds = values.every(value => Number.isInteger(value.value));
     const fits = values.every((value, index) => {
+      if (integerSeeds) {
+        const start = BigInt(first.value);
+        const interval = BigInt(values[1]?.value ?? first.value) - start;
+        return BigInt(value.value) === start + interval * BigInt(index);
+      }
       const expected = first.value + step * index;
       const magnitude = Math.max(Math.abs(first.value), Math.abs(value.value));
       return Math.abs(value.value - expected) <= magnitude * 1e-15;

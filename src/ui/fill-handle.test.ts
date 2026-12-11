@@ -25,6 +25,14 @@ it("extends a descending series when the interval has more than 15 significant d
   expect(Number(series?.(2))).toBeCloseTo(-1.003086421975309, 15);
 });
 
+it("repeats large integer seeds that do not form a linear series", () => {
+  expect(fillSeries([
+    { kind: "number", value: 2000000000000001 },
+    { kind: "number", value: 2000000000000002 },
+    { kind: "number", value: 2000000000000001 },
+  ], false)).toBeUndefined();
+});
+
 describe("fill handle drag", () => {
   it("returns the rectangle from the source's top to the pointer row", () => {
     expect(fillDragTarget(cell(2, 1), 5)).toEqual({ top: 2, left: 1, bottom: 5, right: 1 });
