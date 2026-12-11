@@ -1337,7 +1337,7 @@ export function SheetShell(props: SheetShellProps) {
 
   const table = view?.table ?? null;
   const cellStylingUnavailable = table?.cell_styling.status === "unsupported";
-  const cellStylingReason = cellStylingUnavailable ? "This table can't be formatted" : undefined;
+  const cellStylingReason = cellStylingUnavailable ? "This table doesn't support cell formatting" : undefined;
   const renameAvailable = Boolean(onRenameColumn && canRenameColumns(table, interop?.metadata ?? null));
   const importedXlsx = importOrigin ? importOrigin === "xlsx" || importOrigin === "imported" :
     /\.xlsx$/i.test(importedSourceName ?? "") || (!importedSourceName && !!interop?.metadata);
@@ -6850,29 +6850,29 @@ export function SheetShell(props: SheetShellProps) {
         {insertionLimitReached ? <p className="ts-hint ts-native-insertion-limit" role="status">{NATIVE_INSERTION_LIMIT_MESSAGE}</p> : null}
         {table.native_table_profile ? <p className="ts-hint ts-table-row-note">{saveStatus === "saved" ? "A copy of this work is saved on this device." : "Nothing is saved until you choose Save a copy."}</p> : null}
         <div className="ts-actions ts-row-actions ts-table-row-actions">
-          {focusedColumn ? <div role="toolbar" aria-label="Format" className="ts-format-strip" title={cellStylingReason}>
+          {focusedColumn ? <div role="toolbar" aria-label="Format" className="ts-format-strip">
             {onSetCellStyle ? <>
-              <button type="button" className="ts-button" aria-label="Bold" disabled={cellStylingUnavailable || columnChangesBlocked} onMouseDown={event => event.preventDefault()} onClick={() => formatSelection({ kind: "toggle_bold" })}><b>B</b></button>
-              <button type="button" className="ts-button" aria-label="Italic" disabled={cellStylingUnavailable || columnChangesBlocked} onMouseDown={event => event.preventDefault()} onClick={() => formatSelection({ kind: "toggle_italic" })}><i>I</i></button>
-              <label>Fill <input aria-label="Fill colour" type="color" value={fillColour.toLowerCase()} disabled={cellStylingUnavailable || columnChangesBlocked} onChange={event => formatSelection({ kind: "fill", color: event.currentTarget.value.toUpperCase() })} /></label>
-              <button type="button" className="ts-button" disabled={cellStylingUnavailable || columnChangesBlocked} onMouseDown={event => event.preventDefault()} onClick={() => formatSelection({ kind: "fill", color: fillColour.toUpperCase() })}>Apply fill</button>
-              <button type="button" className="ts-button" disabled={cellStylingUnavailable || columnChangesBlocked} onMouseDown={event => event.preventDefault()} onClick={() => formatSelection({ kind: "fill", color: null })}>No fill</button>
-              <button type="button" className="ts-button" disabled={cellStylingUnavailable || columnChangesBlocked} onMouseDown={event => event.preventDefault()} onClick={() => formatSelection({ kind: "border", target: "all", value: true })}>All borders</button>
-              <button type="button" className="ts-button" disabled={cellStylingUnavailable || columnChangesBlocked} onMouseDown={event => event.preventDefault()} onClick={() => formatSelection({ kind: "border", target: "all", value: false })}>No borders</button>
+              <button type="button" className="ts-button" aria-label="Bold" title={cellStylingReason} disabled={cellStylingUnavailable || columnChangesBlocked} onMouseDown={event => event.preventDefault()} onClick={() => formatSelection({ kind: "toggle_bold" })}><b>B</b></button>
+              <button type="button" className="ts-button" aria-label="Italic" title={cellStylingReason} disabled={cellStylingUnavailable || columnChangesBlocked} onMouseDown={event => event.preventDefault()} onClick={() => formatSelection({ kind: "toggle_italic" })}><i>I</i></button>
+              <label>Fill <input aria-label="Fill colour" type="color" value={fillColour.toLowerCase()} title={cellStylingReason} disabled={cellStylingUnavailable || columnChangesBlocked} onChange={event => formatSelection({ kind: "fill", color: event.currentTarget.value.toUpperCase() })} /></label>
+              <button type="button" className="ts-button" title={cellStylingReason} disabled={cellStylingUnavailable || columnChangesBlocked} onMouseDown={event => event.preventDefault()} onClick={() => formatSelection({ kind: "fill", color: fillColour.toUpperCase() })}>Apply fill</button>
+              <button type="button" className="ts-button" title={cellStylingReason} disabled={cellStylingUnavailable || columnChangesBlocked} onMouseDown={event => event.preventDefault()} onClick={() => formatSelection({ kind: "fill", color: null })}>No fill</button>
+              <button type="button" className="ts-button" title={cellStylingReason} disabled={cellStylingUnavailable || columnChangesBlocked} onMouseDown={event => event.preventDefault()} onClick={() => formatSelection({ kind: "border", target: "all", value: true })}>All borders</button>
+              <button type="button" className="ts-button" title={cellStylingReason} disabled={cellStylingUnavailable || columnChangesBlocked} onMouseDown={event => event.preventDefault()} onClick={() => formatSelection({ kind: "border", target: "all", value: false })}>No borders</button>
             </> : null}
-            {onSetColumnAlignment ? ([ ["left", "Align left", "≡←"], ["center", "Align center", "≡"], ["right", "Align right", "→≡"] ] as const).map(([value, label, glyph]) => <button key={value} type="button" className="ts-button" aria-label={label} title={cellStylingReason ?? label} aria-pressed={focusedColumn.style?.alignment === value} aria-disabled={stripPending || undefined} disabled={cellStylingUnavailable || (columnChangesBlocked && !stripPending) || !witness} onClick={() => {
+            {onSetColumnAlignment ? ([ ["left", "Align left", "≡←"], ["center", "Align center", "≡"], ["right", "Align right", "→≡"] ] as const).map(([value, label, glyph]) => <button key={value} type="button" className="ts-button" aria-label={label} title={label} aria-pressed={focusedColumn.style?.alignment === value} aria-disabled={stripPending || undefined} disabled={(columnChangesBlocked && !stripPending) || !witness} onClick={() => {
               if (!witness) return;
               void runStripCommand(() => onSetColumnAlignment(witness, table.collection.key, focusedColumn.id, nextStripAlignment(focusedColumn.style?.alignment, value)), focusedColumnName, true);
             }}>{glyph}</button>) : null}
             {table.native_table_profile && onSetColumnNumberFormat && focusedColumn.field_type === "number" ? ([ ["currency", "Currency", "$"], ["percent", "Percent", "%"], ["separator", "Thousands separator", ","], ["fewer", "Fewer decimals", ".0←"], ["more", "More decimals", "→.0"] ] as const).map(([action, label, glyph]) => {
               const format = focusedColumn.number_format ?? { decimals: 2, kind: { type: "plain" as const }, thousands_separator: false };
               const pressed = action === "currency" || action === "percent" ? format.kind.type === action : action === "separator" ? format.thousands_separator : undefined;
-              return <button key={action} type="button" className="ts-button" aria-label={label} title={cellStylingReason ?? label} aria-pressed={pressed} aria-disabled={stripPending || undefined} disabled={cellStylingUnavailable || (columnChangesBlocked && !stripPending) || !witness || stripNumberActionDisabled(format, action)} onClick={() => {
+              return <button key={action} type="button" className="ts-button" aria-label={label} title={label} aria-pressed={pressed} aria-disabled={stripPending || undefined} disabled={(columnChangesBlocked && !stripPending) || !witness || stripNumberActionDisabled(format, action)} onClick={() => {
                 if (!witness) return;
                 void runStripCommand(() => onSetColumnNumberFormat(witness, table.collection.key, focusedColumn.id, nextStripNumberFormat(focusedColumn.number_format, action as StripNumberAction)), focusedColumnName);
               }}>{glyph}</button>;
             }) : null}
-            {onSetColumnDateFormat && focusedColumn.field_type === "date" ? <select className="ts-button" aria-label="Date format" title={cellStylingReason ?? "Date format"} value={focusedColumn.date_format ?? "iso"} aria-disabled={stripPending || undefined} disabled={cellStylingUnavailable || (columnChangesBlocked && !stripPending) || !witness} onChange={event => {
+            {onSetColumnDateFormat && focusedColumn.field_type === "date" ? <select className="ts-button" aria-label="Date format" title="Date format" value={focusedColumn.date_format ?? "iso"} aria-disabled={stripPending || undefined} disabled={(columnChangesBlocked && !stripPending) || !witness} onChange={event => {
               if (!witness) return;
               const value = event.currentTarget.value as DateFormat;
               void runStripCommand(() => onSetColumnDateFormat(witness, table.collection.key, focusedColumn.id, value === "iso" ? null : value), focusedColumnName);
