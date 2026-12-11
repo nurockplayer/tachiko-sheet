@@ -69,9 +69,10 @@ describe("formula paste planning", () => {
   });
 
   it.each([
-    { formula: "=1/0", calculated: { status: "failure", code: "division_by_zero", message: "#DIV/0!" } },
-    { formula: '=""', calculated: { status: "value", value: 0, result: { kind: "text", value: "" } } },
-  ] as const)("refuses to overwrite a populated Number cell with the empty copy of $formula", ({ formula, calculated }) => {
+    { reason: "a calculation error", calculated: { status: "failure", code: "division_by_zero", message: "#DIV/0!" } },
+    { reason: "a missing calculation", calculated: null },
+  ] as const)("preserves a populated Number cell when the copied formula has $reason", ({ calculated }) => {
+    const formula = "=1/0";
     const source = row(0, { a: "" }, ["a"]);
     const sourceField = { ...source.fields[0]!, stored: null, formula: { source: formula }, calculated };
     const destination = row(1, { b: "9" });
@@ -82,8 +83,25 @@ describe("formula paste planning", () => {
     const destinationColumns = [columns[0]!, { ...columns[1]!, field_type: "number" }];
     const text = fieldClipboardText(sourceField);
     expect(text).toBe("");
-    expect(() => formulaPastePlan(rows, destinationColumns, cell(1, 1), { ...copied, formula, text }))
+    expect(() => formulaPastePlan(rows, destinationColumns, cell(1, 1), { ...copied, formula, text, calculationUnavailable: true }))
       .toThrow("The copied formula has no value to paste into that column. Nothing was pasted.");
+  });
+
+  it('pastes the successful result of ="" as empty Text over a populated Text cell', () => {
+    const formula = '=""';
+    const source = row(0, { a: "" }, ["a"]);
+    const sourceField = {
+      ...source.fields[0]!, stored: null, formula: { source: formula },
+      calculated: { status: "value", value: 0, result: { kind: "text", value: "" } } as const,
+    };
+    const rows = [{ ...source, fields: [sourceField] }, row(1, { b: "old text" })];
+    const text = fieldClipboardText(sourceField);
+    expect(text).toBe("");
+    expect(formulaPastePlan(rows, columns, cell(1, 1), { ...copied, formula, text })).toEqual({
+      kind: "cross-column-value",
+      message: "Pasted the value because the formula cannot be moved to that column.",
+      input: { kind: "text", value: "" },
+    });
   });
 
   it("leaves an ordinary paste alone for a wider area, a changed formula or an unknown row", () => {

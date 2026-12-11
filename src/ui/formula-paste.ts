@@ -11,13 +11,14 @@ export interface CopiedFormula {
   field: string;
   formula: string;
   text: string;
+  calculationUnavailable?: boolean;
 }
 
 export class FormulaPasteRefusal extends Error {}
 
 export type FormulaPastePlan =
   | null
-  | { kind: "cross-column-value"; message: string }
+  | { kind: "cross-column-value"; message: string; input?: { kind: "text"; value: "" } }
   | { kind: "unchanged" }
   | { kind: "formula"; request: FormulaCopy; count: number };
 
@@ -42,8 +43,12 @@ export function formulaPastePlan(
   // A deleted row or an edited formula leaves only the value to paste.
   if (!sourceRow || !sourceField || sourceField.formula?.source !== copied.formula) return null;
   if (column.id !== copied.field) {
-    if (copied.text === "") throw new FormulaPasteRefusal("The copied formula has no value to paste into that column. Nothing was pasted.");
-    return { kind: "cross-column-value", message: "Pasted the value because the formula cannot be moved to that column." };
+    if (copied.calculationUnavailable) throw new FormulaPasteRefusal("The copied formula has no value to paste into that column. Nothing was pasted.");
+    return {
+      kind: "cross-column-value",
+      message: "Pasted the value because the formula cannot be moved to that column.",
+      input: copied.text === "" ? { kind: "text", value: "" } : undefined,
+    };
   }
   if (!stored) throw new FormulaPasteRefusal("Clear the sort and filter to paste a formula. Nothing was pasted.");
 
