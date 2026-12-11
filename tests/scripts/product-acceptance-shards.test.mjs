@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +27,39 @@ test('--list exposes all 51 steps in the original runner order without setup', (
   assert.equal(names[names.indexOf('cell-editing-regression') + 1], 'component-review-followups-local');
   assert.equal(names.at(-1), 'dialog-operation-recovery-local-transport');
 });
+
+for (const [archiveUrl, reason] of [
+  ['data:application/gzip,tampered', /archive SHA-256 mismatch/],
+  ['file:///missing-core-kit.tar.gz', /fetch failed/],
+]) {
+  test(`runner replaces a previous PASS after ${reason.source}`, async (t) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'sheet-acceptance-summary-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const scripts = path.join(root, 'scripts');
+    const evidence = path.join(root, 'evidence', 'product-acceptance');
+    await mkdir(scripts);
+    await mkdir(evidence, { recursive: true });
+    for (const file of ['run-product-acceptance.mjs', 'core-kit-fetch.mjs',
+      'product-acceptance-step.mjs', 'product-acceptance-shards.mjs', 'product-acceptance-durations.json']) {
+      await copyFile(path.join(path.dirname(runner), file), path.join(scripts, file));
+    }
+    const summaryPath = path.join(evidence, 'summary.json');
+    await writeFile(summaryPath, JSON.stringify({ status: 'PASS' }));
+    await writeFile(path.join(root, 'core-kit.lock.json'), JSON.stringify({
+      archiveUrl, archiveSha256: '0'.repeat(64), artifactManifestSha256: '0'.repeat(64),
+    }));
+
+    const result = spawnSync(process.execPath, [path.join(scripts, path.basename(runner))], {
+      encoding: 'utf8', env: { ...process.env, TACHIKO_ACCEPTANCE_SHARD: '1/1' },
+    });
+    assert.ok(result.status > 0, result.stderr);
+    assert.match(result.stderr, reason);
+    const current = JSON.parse(await readFile(summaryPath, 'utf8'));
+    assert.equal(current.status, 'BLOCKED');
+    assert.match(current.reason, reason);
+    assert.deepEqual(current.summary, []);
+  });
+}
 
 test('greedy assignment is deterministic with name and shard-index ties', () => {
   const input = ['z', 'b', 'a', 'c'].map((name) => ({ name }));
