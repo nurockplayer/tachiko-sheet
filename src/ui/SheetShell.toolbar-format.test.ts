@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
 
-import { headerlessWorksheetMount, makeView } from "./sheet-shell-test-fixtures.js";
+import { headerlessWorksheetMount, makeView } from "./sheet-shell.test.fixtures.js";
 
 describe("cell formatting toolbar", () => {
   const mount = headerlessWorksheetMount();

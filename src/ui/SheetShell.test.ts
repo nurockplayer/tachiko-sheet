@@ -35,7 +35,7 @@ import { DRAFT_ROW } from "./row-entry-model.js";
 import { FORMULA_BAR_NO_CELL } from "./formula-bar.js";
 import { notesFieldFor, rowEntity, tableColumns } from "./projection-access.js";
 import { testColumnFormatReset } from "./column-format-reset-cases.js";
-import { appearancePreference, appearanceSnapshot, entityA, entityB, headerlessWorksheetMount, makeProps, makeView, projected } from "./sheet-shell-test-fixtures.js";
+import { appearancePreference, appearanceSnapshot, entityA, entityB, headerlessWorksheetMount, makeProps, makeView, projected } from "./sheet-shell.test.fixtures.js";
 const pasteRender = vi.hoisted(() => ({ capture: false, nodes: [] as React.ReactElement<Record<string, any>>[], occurrenceEffects: [] as React.EffectCallback[] }));
 vi.mock("react/jsx-runtime", async importOriginal => {
   const actual = await importOriginal<typeof import("react/jsx-runtime")>();
