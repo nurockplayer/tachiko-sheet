@@ -17,6 +17,14 @@ it("extends numeric seeds with more than 15 significant digits", () => {
   expect([series?.(2), series?.(3)]).toEqual(["3.234567890123456", "4.234567890123456"]);
 });
 
+it("extends a descending series when the interval has more than 15 significant digits", () => {
+  const series = fillSeries([
+    { kind: "number", value: 1.25 },
+    { kind: "number", value: 0.1234567890123456 },
+  ], false);
+  expect(Number(series?.(2))).toBeCloseTo(-1.003086421975309, 15);
+});
+
 describe("fill handle drag", () => {
   it("returns the rectangle from the source's top to the pointer row", () => {
     expect(fillDragTarget(cell(2, 1), 5)).toEqual({ top: 2, left: 1, bottom: 5, right: 1 });

@@ -32,11 +32,17 @@ export function fillSeries(values: readonly FieldProjection["stored"][], toggle:
   if (first.kind === "number" && values.every(value => value?.kind === "number")) {
     if ((values.length === 1) !== toggle) return;
     const round = (value: number) => Number.isInteger(value) ? value : Number(value.toPrecision(15));
-    const step = values.length > 1 ? round(values[1]!.value - first.value) : 1;
-    if (values.every((value, index) => round(value.value) === round(first.value + step * index))) {
+    const step = values.length > 1 ? values[1]!.value - first.value : 1;
+    const fits = values.every((value, index) => {
+      const expected = first.value + step * index;
+      const magnitude = Math.max(Math.abs(first.value), Math.abs(value.value));
+      return Math.abs(value.value - expected) <= magnitude * 1e-15;
+    });
+    if (fits) {
       const preservePrecision = values.some(value => value.value !== round(value.value));
+      const fillStep = preservePrecision ? step : round(step);
       return index => {
-        const value = first.value + step * index;
+        const value = first.value + fillStep * index;
         return String(preservePrecision ? value : round(value));
       };
     }
