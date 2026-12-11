@@ -32,8 +32,10 @@ export function fillSeries(values: readonly FieldProjection["stored"][], toggle:
   if (first.kind === "number" && values.every(value => value?.kind === "number")) {
     if ((values.length === 1) !== toggle) return;
     const round = (value: number) => Number.isInteger(value) ? value : Number(value.toPrecision(15));
-    const step = values.length > 1 ? values[1]!.value - first.value : 1;
     const integerSeeds = values.every(value => Number.isInteger(value.value));
+    // Span the decimal seeds so rounding in the first interval does not accumulate.
+    const stepIndex = integerSeeds && values.length > 1 ? 1 : values.length - 1;
+    const step = stepIndex ? (values[stepIndex]!.value - first.value) / stepIndex : 1;
     const fits = values.every((value, index) => {
       if (integerSeeds) {
         const start = BigInt(first.value);
@@ -47,9 +49,26 @@ export function fillSeries(values: readonly FieldProjection["stored"][], toggle:
     if (fits) {
       const preservePrecision = values.some(value => value.value !== round(value.value));
       const fillStep = preservePrecision ? step : round(step);
+      if (integerSeeds || preservePrecision) {
+        return index => {
+          const value = first.value + fillStep * index;
+          return String(preservePrecision ? value : round(value));
+        };
+      }
+      const decimalPlaces = values.reduce((places, { value }) => {
+        const [mantissa, exponent = "0"] = String(value).split("e");
+        const fraction = mantissa!.split(".")[1] ?? "";
+        return Math.max(places, fraction.length - Number(exponent));
+      }, 0);
       return index => {
         const value = first.value + fillStep * index;
-        return String(preservePrecision ? value : round(value));
+        const [mantissa, exponent = "0"] = value.toExponential().split("e");
+        // Convert the seeds' decimal place to significant digits at this magnitude.
+        const digits = decimalPlaces + Number(exponent) + 1;
+        if (digits >= 15) return String(round(value));
+        if (digits > 0) return String(Number(value.toPrecision(digits)));
+        const units = (Number(mantissa) * 10 ** (digits - 1)).toFixed(0);
+        return String(Number(`${units}e-${decimalPlaces}`));
       };
     }
   }
