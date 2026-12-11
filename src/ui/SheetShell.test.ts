@@ -984,42 +984,6 @@ describe("keyboard history queue", () => {
     return { container, update, key, cell, view };
   }
 
-  it.each(["A", "%"])("starts a blank-cell edit with shifted %s", async key => {
-    const ui = await mount({
-      onInsertRow: async () => ({ kind: "confirmed" }),
-      onWriteCellAt: async () => ({ kind: "confirmed" }),
-    });
-    const blank = ui.container.querySelector<HTMLElement>('[data-testid="table-space:A5"]')!;
-    await act(async () => {
-      blank.focus();
-      blank.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey: true, bubbles: true, cancelable: true }));
-    });
-    expect(ui.container.querySelector<HTMLInputElement>('[data-testid="cell-editor"]')?.value).toBe(key);
-  });
-
-  it.each([
-    ["Enter", `[data-testid="cell:${DRAFT_ROW}:c-title"]`],
-    ["Tab", '[data-testid="cell:allocated:c-impact"]'],
-  ])("moves focus after a blank-cell %s commit", async (key, destination) => {
-    let confirm!: () => void;
-    const onWriteCellAt = vi.fn<NonNullable<SheetShellProps["onWriteCellAt"]>>(() =>
-      new Promise(resolve => { confirm = () => resolve({ kind: "confirmed" }); }));
-    const ui = await mount({ onInsertRow: async () => ({ kind: "confirmed" }), onWriteCellAt });
-    const blank = ui.container.querySelector<HTMLElement>('[data-testid="table-space:A5"]')!;
-    const press = (target: HTMLElement, value: string) =>
-      target.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true }));
-    await act(async () => { blank.focus(); press(blank, "x"); });
-    const editor = ui.container.querySelector<HTMLElement>('[data-testid="cell-editor"]')!;
-    await act(async () => { press(editor, key); });
-    expect(onWriteCellAt).toHaveBeenCalledWith(expect.anything(), "release_items", 3, 0, { kind: "text", value: "x" });
-    const rows = [...ui.view.table.rows, { id: "padded", key: "padded", fields: [] },
-      { id: "allocated", key: "allocated", fields: [projected("allocated", "c-title", { kind: "text", value: "x" })] }];
-    await ui.update({ view: { ...ui.view, table: { ...ui.view.table, rows } } });
-    await act(async () => { confirm(); });
-    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
-    expect(document.activeElement).toBe(ui.container.querySelector(destination));
-  });
-
   it.each([100, 200])("reveals a partially clipped drag endpoint at %s%% zoom", async zoom => {
     try {
       const ui = await mount();

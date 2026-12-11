@@ -57,6 +57,7 @@ import { copiedEdges } from "./copied-area.js";
 import { CSV_DELIMITER_LABELS, CSV_ENCODING_LABELS, type CsvDelimiter, type CsvEncoding } from "./csv-text.js";
 import { edgeAddress, homeEndAddress, pageAddress, todayIsoDate, tabRunAfterMove, tabRunEnterTarget } from "./grid-navigation.js";
 import { rowInsertFocusTarget } from "./row-insert-focus.js";
+import { blankCellCommitOffset, focusWrittenCell, startBlankCellEdit } from "./blank-cell-keys.js";
 import { NATIVE_INSERTION_ROW_LIMIT, nativeInsertionLimitReached } from "../runtime/native-insertion-limit.js";
 import { isTableSwitchShortcut, tableTabIndex, tableTabName } from "./workbook-tabs.js";
 import { historyCommandForKey } from "./history-keyboard.js";
@@ -2913,20 +2914,9 @@ export function SheetShell(props: SheetShellProps) {
       setSelectedEntity(rowEntity(row));
       focusCell(rowEntity(row), column.id, rowIndex);
     };
-    focusWrittenCellRef.current = ({ row, column }, offset) => {
-      const record = table && rowSource(table).rowAt(row);
-      const field = sheetColumns[column];
-      if (record && field) {
-        const entity = rowEntity(record);
-        if (offset) {
-          const visibleRow = rowIndexByEntity.get(entity);
-          const visibleColumn = columns.findIndex(candidate => candidate.id === field.id);
-          if (visibleRow !== undefined && visibleColumn >= 0 &&
-              focusTableSpace(visibleRow + offset.row, visibleColumn + offset.column)) return;
-        }
-        focusCell(entity, field.id);
-      }
-    };
+    focusWrittenCellRef.current = (at, offset) => focusWrittenCell(at, offset, {
+      table, sheetColumns, columns, rowIndexByEntity, focusTableSpace, focusCell,
+    });
     settleFormulaHandoff();
   });
 
@@ -4728,11 +4718,7 @@ export function SheetShell(props: SheetShellProps) {
         const nextColumn = column + (event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0);
         if (focusTableSpace(nextRow, nextColumn) || unallocated) { event.preventDefault(); return; }
       }
-      const printable = event.key.length === 1 && event.key !== " ";
-      if (unallocated && (printable || (!event.shiftKey && (event.key === "Enter" || event.key === "F2")))) {
-        event.preventDefault();
-        beginEdit(entity, position.field, printable ? event.key : undefined);
-      }
+      if (unallocated) startBlankCellEdit(event, seed => beginEdit(entity, position.field, seed));
     }
     if (unallocated) return;
     if (onAutoSum && !draft && !editor && !cellDraftActive && !formulaDraftActive && !event.ctrlKey && clipboardPosition(event.target) && (
@@ -5093,7 +5079,7 @@ export function SheetShell(props: SheetShellProps) {
         if (accepted && completionMayUpdateUi(intent)) withAppFocus(() => {
           tabRunStartRef.current = nextRun;
           if (unallocated) {
-            const offset = event.key === "Enter" ? { row: direction, column: 0 } : { row: 0, column: direction };
+            const offset = blankCellCommitOffset(event.key, direction);
             requestAnimationFrame(() => {
               if (completionMayUpdateUi(intent)) withAppFocus(() => focusWrittenCellRef.current(unallocated, offset));
             });
