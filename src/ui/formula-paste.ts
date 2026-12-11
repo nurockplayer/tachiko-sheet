@@ -37,13 +37,14 @@ export function formulaPastePlan(
   if (!area || area.right !== area.left) return null;
   const column = columns[area.left];
   if (!column) return null;
+  // Checked before the source lookup: a filtered-out source must not fall back to pasting its empty text as a clear.
+  if (column.id !== copied.field && copied.calculationUnavailable) throw new FormulaPasteRefusal("The copied formula has no value to paste into that column. Nothing was pasted.");
   const sourceIndex = rows.findIndex(row => rowEntity(row) === copied.entity);
   const sourceRow = rows[sourceIndex];
   const sourceField = sourceRow ? fieldForColumn(sourceRow, copied.field) : null;
   // A deleted row or an edited formula leaves only the value to paste.
   if (!sourceRow || !sourceField || sourceField.formula?.source !== copied.formula) return null;
   if (column.id !== copied.field) {
-    if (copied.calculationUnavailable) throw new FormulaPasteRefusal("The copied formula has no value to paste into that column. Nothing was pasted.");
     return {
       kind: "cross-column-value",
       message: "Pasted the value because the formula cannot be moved to that column.",
