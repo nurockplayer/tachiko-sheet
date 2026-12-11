@@ -1,7 +1,18 @@
+import { execFileSync } from "node:child_process";
 import { expect } from "@playwright/test";
 import { chromium } from "playwright-core";
 import { LOCAL_ORIGIN, installDistRoutes } from "./dist-routes.mjs";
 import { waitForColdHome } from "./home-entry.mjs";
+
+let dist = process.env.WORK_DIST;
+if (!dist) {
+  // The product runner provides a build and Chromium. A standalone run starts fresh.
+  if (!process.env.WORK_CHROMIUM) {
+    execFileSync("pnpm", ["exec", "playwright", "install", "--with-deps", "--only-shell", "chromium"], { stdio: "inherit" });
+  }
+  execFileSync("pnpm", ["build:acceptance"], { stdio: "inherit" });
+  dist = "dist-acceptance";
+}
 
 const browser = await chromium.launch({ headless: true,
   ...(process.env.WORK_CHROMIUM ? { executablePath: process.env.WORK_CHROMIUM } : {}),
@@ -61,7 +72,7 @@ try {
   for (const [name, run] of cases) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     try {
-      await installDistRoutes(context, process.env.WORK_DIST ?? "dist-acceptance");
+      await installDistRoutes(context, dist);
       const page = await context.newPage();
       await page.goto(LOCAL_ORIGIN);
       await waitForColdHome(page);
