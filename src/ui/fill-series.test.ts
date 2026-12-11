@@ -25,6 +25,26 @@ it("repeats large integer seeds that do not form a linear series", () => {
   ], false)).toBeUndefined();
 });
 
+it.each([
+  [1000000000000.001, 1000000000000.002, 1000000000000.001],
+  [100000000000000.5, 100000000000000.5625, 100000000000000.640625],
+])("repeats three uneven high-precision seeds (%s, %s, %s)", (...numbers) => {
+  const seeds = numbers.map(value => ({ kind: "number" as const, value }));
+  const series = fillSeries(seeds, false);
+  const filled = [3, 4, 5].map(index => series?.(index) ?? String(numbers[fillIndex(index, numbers.length)]));
+  expect(filled).toEqual(numbers.map(String));
+});
+
+it("fills three cells using the complete step from zero", () => {
+  const series = fillSeries([
+    { kind: "number", value: 0 },
+    { kind: "number", value: 0.1234567890123456 },
+  ], false);
+  expect([series?.(2), series?.(3), series?.(4)]).toEqual([
+    "0.2469135780246912", "0.3703703670370368", "0.4938271560493824",
+  ]);
+});
+
 it("repeats decimal seeds with mixed zero and nonzero intervals", () => {
   const seeds = [
     { kind: "number" as const, value: 9100.00000000001 },

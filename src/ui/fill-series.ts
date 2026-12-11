@@ -33,6 +33,7 @@ export function fillSeries(values: readonly FieldProjection["stored"][], toggle:
     if ((values.length === 1) !== toggle) return;
     const round = (value: number) => Number.isInteger(value) ? value : Number(value.toPrecision(15));
     const integerSeeds = values.every(value => Number.isInteger(value.value));
+    const preservePrecision = values.some(value => value.value !== round(value.value));
     // Span the decimal seeds so rounding in the first interval does not accumulate.
     const stepIndex = integerSeeds && values.length > 1 ? 1 : values.length - 1;
     const step = stepIndex ? (values[stepIndex]!.value - first.value) / stepIndex : 1;
@@ -42,6 +43,9 @@ export function fillSeries(values: readonly FieldProjection["stored"][], toggle:
         const interval = BigInt(values[1]?.value ?? first.value) - start;
         return BigInt(value.value) === start + interval * BigInt(index);
       }
+      if (preservePrecision) {
+        return index === 0 || value.value - values[index - 1]!.value === values[1]!.value - first.value;
+      }
       // Exact repeats must agree with whether the fitted step is zero.
       if (index > 0 && (value.value === values[index - 1]!.value) !== (step === 0)) return false;
       const expected = first.value + step * index;
@@ -49,7 +53,6 @@ export function fillSeries(values: readonly FieldProjection["stored"][], toggle:
       return Math.abs(value.value - expected) <= magnitude * 1e-15;
     });
     if (fits) {
-      const preservePrecision = values.some(value => value.value !== round(value.value));
       const fillStep = preservePrecision ? step : round(step);
       if (integerSeeds || preservePrecision) {
         return index => {
