@@ -57,7 +57,7 @@ import { copiedEdges } from "./copied-area.js";
 import { CSV_DELIMITER_LABELS, CSV_ENCODING_LABELS, type CsvDelimiter, type CsvEncoding } from "./csv-text.js";
 import { edgeAddress, homeEndAddress, pageAddress, todayIsoDate, tabRunAfterMove, tabRunEnterTarget } from "./grid-navigation.js";
 import { rowInsertFocusTarget } from "./row-insert-focus.js";
-import { NATIVE_INSERTION_ROW_LIMIT, nativeInsertionLimitReached } from "../runtime/native-insertion-limit.js";
+import { NATIVE_INSERTION_ROW_LIMIT, nativeInsertionFits, nativeInsertionLimitReached } from "../runtime/native-insertion-limit.js";
 import { isTableSwitchShortcut, tableTabIndex, tableTabName } from "./workbook-tabs.js";
 import { historyCommandForKey } from "./history-keyboard.js";
 import { Modal } from "./Modal.js";
@@ -5938,12 +5938,16 @@ export function SheetShell(props: SheetShellProps) {
     finally { rowCommandPendingRef.current = false; setCommitPending(false); }
   }
   async function insertSelectedRows(): Promise<void> {
-    if (!view || !witness || !onInsertRow || !wholeRowRange || !rowInsertAnchor || insertionLimitReached || columnChangesBlocked || rowInsertBlocked()) return;
+    if (!view || !witness || !onInsertRow || !wholeRowRange || !rowInsertAnchor || columnChangesBlocked || rowInsertBlocked()) return;
+    const count = wholeRowRange.bottom - wholeRowRange.top + 1;
+    if (!nativeInsertionFits(storedRowCount, count)) {
+      setRowError({ message: NATIVE_INSERTION_LIMIT_MESSAGE, aboveGrid: true });
+      return;
+    }
     rowCommandPendingRef.current = true;
     setCommitPending(true);
     setRowError(null);
     try {
-      const count = wholeRowRange.bottom - wholeRowRange.top + 1;
       const result = await onInsertRow(witness, view.table.collection.key, [], rowInsertAnchor, count);
       if (result.kind === "confirmed") keepGridRows(result.addedEntities ?? []);
       else if (result.kind === "refused") setRowError({ message: result.message, aboveGrid: true });

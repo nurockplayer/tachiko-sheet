@@ -32,12 +32,15 @@ function makeView(rowCount: number): WorkbookView {
 }
 
 it.each([
-  { entry: "keyboard", refused: true },
-  { entry: "row menu", refused: true },
-  { entry: "keyboard", refused: false },
-])("handles Insert Rows from the $entry (refused: $refused)", async ({ entry, refused }) => {
-  const view = makeView(refused ? 9_999 : 100);
-  const message = "This table can hold up to 10,000 rows; this change would make 10,001. Nothing was changed.";
+  { entry: "keyboard", refused: true, exceedsEntryLimit: false },
+  { entry: "row menu", refused: true, exceedsEntryLimit: false },
+  { entry: "keyboard", refused: false, exceedsEntryLimit: false },
+  { entry: "keyboard", refused: false, exceedsEntryLimit: true },
+])("handles Insert Rows from the $entry (Work refusal: $refused, entry limit: $exceedsEntryLimit)", async ({ entry, refused, exceedsEntryLimit }) => {
+  const view = makeView(exceedsEntryLimit ? 9_999 : refused ? 9_998 : 100);
+  const message = exceedsEntryLimit
+    ? "This table has reached the 10,000-row limit for adding rows here. Nothing was changed."
+    : "This table can hold up to 10,000 rows; this change would make 10,001. Nothing was changed.";
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -46,7 +49,7 @@ it.each([
     if (refused) return { kind: "refused", message, refusalCode: "capacity_exceeded" };
     const revision = "rev-2";
     const added = ["inserted-a", "inserted-b"].map(id => ({ id, key: id, fields: [] }));
-    const collection = { ...view.table.collection, entity_count: 102 };
+    const collection = { ...view.table.collection, entity_count: view.table.collection.entity_count + added.length };
     render({
       ...view, revision, collections: [collection],
       table: { ...view.table, collection, revision, rows: [...added, ...view.table.rows] },
@@ -104,10 +107,11 @@ it.each([
       await act(async () => insert.click());
     }
 
-    expect(onInsertRow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ revision: "rev-1" }), "table", [], "row-0", 2);
+    if (exceedsEntryLimit) expect(onInsertRow).not.toHaveBeenCalled();
+    else expect(onInsertRow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ revision: "rev-1" }), "table", [], "row-0", 2);
     const firstCell = grid.querySelector("tbody tr.ts-row td");
     expect(grid.scrollTop).toBe(24);
-    if (refused) {
+    if (refused || exceedsEntryLimit) {
       expect(document.activeElement).toBe(anchor);
       expect(selectedRows()).toEqual(["row-0", "row-1"]);
       expect(firstCell).toBe(anchor);
