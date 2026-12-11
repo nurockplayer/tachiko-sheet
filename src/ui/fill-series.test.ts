@@ -64,6 +64,15 @@ it("retains a nonzero result after filling down across zero", () => {
   expect(Number(series?.(2))).toBe(-0.0000000000000002);
 });
 
+it("extends equal stored float intervals with unequal decimal intervals", () => {
+  const series = fillSeries([
+    { kind: "number", value: 0 },
+    { kind: "number", value: 0.16666666666666666 },
+    { kind: "number", value: 0.3333333333333333 },
+  ], false);
+  expect(series?.(3)).toBe("0.5");
+});
+
 it("repeats decimal seeds with mixed zero and nonzero intervals", () => {
   const seeds = [
     { kind: "number" as const, value: 9100.00000000001 },

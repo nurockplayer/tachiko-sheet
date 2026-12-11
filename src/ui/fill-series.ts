@@ -54,7 +54,13 @@ export function fillSeries(values: readonly FieldProjection["stored"][], toggle:
     if (scaled.every((value, index) => value === start + interval * BigInt(index))) {
       return index => String(Number(`${start + interval * BigInt(index)}e-${decimalPlaces}`));
     }
-    if (values.some(value => value.value !== round(value.value))) return;
+    if (values.some(value => value.value !== round(value.value))) {
+      const floatInterval = values[1]!.value - first.value;
+      if (values.every((value, index) => index === 0 || value.value - values[index - 1]!.value === floatInterval)) {
+        return index => String(first.value + floatInterval * index);
+      }
+      return;
+    }
 
     // Span ordinary decimal seeds to avoid accumulating rounding in the first interval.
     const stepIndex = values.length - 1;
