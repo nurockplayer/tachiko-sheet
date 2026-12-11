@@ -32,8 +32,10 @@ export function fillSeries(values: readonly FieldProjection["stored"][], toggle:
   if (first.kind === "number" && values.every(value => value?.kind === "number")) {
     if ((values.length === 1) !== toggle) return;
     const round = (value: number) => Number.isInteger(value) ? value : Number(value.toPrecision(15));
-    const step = values.length > 1 ? values[1]!.value - first.value : 1;
     const integerSeeds = values.every(value => Number.isInteger(value.value));
+    // Span the decimal seeds so rounding in the first interval does not accumulate.
+    const stepIndex = integerSeeds && values.length > 1 ? 1 : values.length - 1;
+    const step = stepIndex ? (values[stepIndex]!.value - first.value) / stepIndex : 1;
     const fits = values.every((value, index) => {
       if (integerSeeds) {
         const start = BigInt(first.value);
