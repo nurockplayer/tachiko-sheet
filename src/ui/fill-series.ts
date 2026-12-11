@@ -33,8 +33,12 @@ export function fillSeries(values: readonly FieldProjection["stored"][], toggle:
     if ((values.length === 1) !== toggle) return;
     const round = (value: number) => Number.isInteger(value) ? value : Number(value.toPrecision(15));
     const step = values.length > 1 ? round(values[1]!.value - first.value) : 1;
-    if (values.every((value, index) => value.value === round(first.value + step * index))) {
-      return index => String(round(first.value + step * index));
+    if (values.every((value, index) => round(value.value) === round(first.value + step * index))) {
+      const preservePrecision = values.some(value => value.value !== round(value.value));
+      return index => {
+        const value = first.value + step * index;
+        return String(preservePrecision ? value : round(value));
+      };
     }
   }
   if (toggle) return;
