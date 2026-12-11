@@ -829,7 +829,7 @@ export function SheetShell(props: SheetShellProps) {
   const [formatDialog, setFormatDialog] = useState<{ field: string; trigger: HTMLElement; collection: string; occurrence: string } | null>(null);
   const [formatCellsDialog, setFormatCellsDialog] = useState<{
     trigger: HTMLElement; position: GridPosition; identity: string | null; collection: string; witness: ViewWitness;
-    rows: CellStyleRows; fields: string[]; numberFields: string[]; numberFormat?: NumberFormat; numberUnavailable: string | null;
+    rows: CellStyleRows; fields: string[]; numberFields: string[]; numberResetFields: string[]; numberFormat?: NumberFormat; numberUnavailable: string | null;
   } | null>(null);
   const [rowDraft, setRowDraft] = useState<RowDraft | null>(null);
   const [rowError, setRowError] = useState<{ message: string; fields?: string[]; missing?: boolean } | null>(null);
@@ -4647,7 +4647,7 @@ export function SheetShell(props: SheetShellProps) {
       trigger, position, identity: collectionIdentity, collection: table.collection.key, witness, rows, fields,
       numberFields: numberUnavailable ? [] : fields,
       ...(selectedColumns.length === 1 ? { numberFormat: selectedColumns[0]?.number_format } : {}),
-      numberUnavailable,
+      numberUnavailable, numberResetFields: selectedColumns.filter(column => column.number_format).map(column => column.id),
     });
   }
 
@@ -8314,7 +8314,7 @@ export function SheetShell(props: SheetShellProps) {
         />;
       })() : null}
       {formatCellsDialog && formatCellsDialog.identity === collectionIdentity && onSetCellStyle ? (() => {
-        const { trigger, position, collection, witness: openedAt, rows, fields, numberFields, numberFormat, numberUnavailable } = formatCellsDialog;
+        const { trigger, position, collection, witness: openedAt, rows, fields, numberFields, numberResetFields, numberFormat, numberUnavailable } = formatCellsDialog;
         const close = () => {
           setFormatCellsDialog(null);
           requestAnimationFrame(() => withAppFocus(() => {
@@ -8323,12 +8323,12 @@ export function SheetShell(props: SheetShellProps) {
           }));
         };
         return <FormatCellsDialog
-          numberFormat={numberFormat}
+          numberFormat={numberFormat} canResetNumberFormat={numberResetFields.length > 0}
           numberUnavailable={numberUnavailable}
           numberColumnCount={numberFields.length}
           composing={() => props.appearancePreference.getSnapshot().composing}
           onStyles={changes => onSetCellStyle(openedAt, collection, rows, fields, changes)}
-          onNumber={format => onSetColumnNumberFormat!(openedAt, collection, numberFields, format)}
+          onNumber={format => onSetColumnNumberFormat!(openedAt, collection, format === null ? numberResetFields : numberFields, format)}
           onCancel={close}
           onSuccess={confirmed => {
             if (confirmed) {

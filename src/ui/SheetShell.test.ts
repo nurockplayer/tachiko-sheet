@@ -37,7 +37,7 @@ import { functionSuggestions } from "./formula-hints.js";
 import { DRAFT_ROW } from "./row-entry-model.js";
 import { FORMULA_BAR_NO_CELL } from "./formula-bar.js";
 import { notesFieldFor, rowEntity, tableColumns } from "./projection-access.js";
-
+import { testColumnFormatReset } from "./column-format-reset-cases.js";
 const pasteRender = vi.hoisted(() => ({ capture: false, nodes: [] as React.ReactElement<Record<string, any>>[], occurrenceEffects: [] as React.EffectCallback[] }));
 vi.mock("react/jsx-runtime", async importOriginal => {
   const actual = await importOriginal<typeof import("react/jsx-runtime")>();
@@ -278,7 +278,7 @@ describe("headerless worksheets use the existing grid", () => {
     };
     return { container, cell, focus, key, type, onWrite, onCommit, onEditCells, onSave, onCreateCopy, currentView: () => view };
   }
-
+  testColumnFormatReset(makeView, mount);
   it.each([["A1", "Hello", 0, 0], ["B4", "Apple", 3, 1]] as const)("writes unused %s through positional allocation", async (address, text, row, column) => {
     const ui = await mount();
     await ui.focus(address);
