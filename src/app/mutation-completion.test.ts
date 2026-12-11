@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import { UnknownOperationOutcomeError, type WorkbookView } from "../contracts.js";
-import { emptyLocalHistory } from "../application/local-history.js";
+import { emptyLocalHistory, groupLatestWorkSteps } from "../application/local-history.js";
 import { PublishedProjectionRecoveryError } from "../runtime/session.js";
 import { createMutationCompletion, type MutationCommand, type MutationCompletionPort, type MutationRecovery } from "./mutation-completion.js";
 
@@ -44,6 +44,36 @@ function refusal(failure: { code: string; message: string; position?: number; di
 }
 
 const witness = { occurrence: "occ-1", revision: "rev-1" };
+
+it("undoes and redoes both Work publications in one grouped history action", async () => {
+  const { port } = harness();
+  let current = view;
+  let history = emptyLocalHistory(view);
+  port.state = () => ({ view: current, history, currentness: "current", savedRevision: null, definitionIds: [], results: [] });
+  port.installHistory = next => { history = next; };
+  port.installView = next => { current = next!; };
+  port.readResults = async () => [];
+  const completion = createMutationCompletion(port);
+  const publish = (base: string, revision: string) => ({
+    view: { ...current, revision },
+    publication: { base_revision: base, resulting_revision: revision, entities: [], fields: [], affected_calculations: [], schemas: [], schema_fields: [] },
+  });
+  for (const revision of ["rev-2", "rev-3"]) {
+    const at = { occurrence: view.occurrence, revision: current.revision };
+    await completion.run({ kind: "rows", witness: at, dispatch: async () => publish(at.revision, revision) });
+  }
+  history = groupLatestWorkSteps(history);
+  for (const direction of ["undo", "redo"] as const) {
+    const bases: string[] = [];
+    await completion.runWorkHistory(direction, async at => {
+      bases.push(at.revision);
+      return publish(at.revision, `${direction}-${bases.length}`);
+    }, () => {});
+    expect(bases).toEqual([direction === "undo" ? "rev-3" : "undo-2", `${direction}-1`]);
+    expect(history[direction]).toHaveLength(0);
+    expect(history[direction === "undo" ? "redo" : "undo"]).toHaveLength(1);
+  }
+});
 
 describe("mutation completion formula refusal", () => {
   it("shows Work's refusal message verbatim with its position", async () => {
