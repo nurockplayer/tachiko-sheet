@@ -4,15 +4,17 @@
   "defaultKit": "public/core-kit",
   "sourceRepository": "nurockplayer/tachiko-work",
   "sourceCommit": "64f201e24214a8067655fdbfcc2a5a37d3b317d0",
+  "archiveUrl": "https://github.com/nurockplayer/tachiko-work/releases/download/core-kit-64f201e24214a8067655fdbfcc2a5a37d3b317d0/tachiko-core-kit-64f201e24214a8067655fdbfcc2a5a37d3b317d0.tar.gz",
+  "archiveSha256": "1d683fbbb3f017fa3dc6444a9c11bc410d53ce94e613d6d1a6f080eaa97a480c",
   "artifactManifest": "public/core-kit/artifact-manifest.json",
-  "artifactManifestSha256": "e9ed186683b1cdc34c84bb83c91b8855c0c307ab0d9e7a3a591780057840b6f7",
+  "artifactManifestSha256": "b5d91cfe7a77aa0f6e3d1bf47ea271954f66e8c33fd80cbe92bc60c4d7c8d132",
   "entry": "experimental-client.js",
   "playwrightVersion": "1.62.1",
-  "qualificationHandback": "https://github.com/nurockplayer/tachiko-sheet/commit/048fa02815500c9bc2c5cdb67203dfd0549e2610",
+  "qualificationHandback": "https://github.com/nurockplayer/tachiko-work/releases/tag/core-kit-64f201e24214a8067655fdbfcc2a5a37d3b317d0",
   "qualificationArtifactReview": {
     "sourceCommit": "64f201e24214a8067655fdbfcc2a5a37d3b317d0",
-    "artifactManifestSha256": "e9ed186683b1cdc34c84bb83c91b8855c0c307ab0d9e7a3a591780057840b6f7",
-    "url": "https://github.com/nurockplayer/tachiko-sheet/commit/048fa02815500c9bc2c5cdb67203dfd0549e2610"
+    "artifactManifestSha256": "b5d91cfe7a77aa0f6e3d1bf47ea271954f66e8c33fd80cbe92bc60c4d7c8d132",
+    "url": "https://github.com/nurockplayer/tachiko-work/releases/tag/core-kit-64f201e24214a8067655fdbfcc2a5a37d3b317d0"
   },
-  "notes": "Re-pin to Work 64f201e2 (XLSX times, finite lookups, invoice headers and 20,000-row plain lists). Two clean detached exports matched byte for byte. Product acceptance and independent PR review remain separate."
+  "notes": "Work's immutable CI-built snapshot at 64f201e2 replaces the local export. The release receipt binds this manifest to Work main CI run 47806358670. Sheet product acceptance and independent PR review remain separate."
 }

@@ -20,7 +20,7 @@ const fixture = Object.entries(fixtureText).sort(([a], [b]) => a.localeCompare(b
 const fixtureSha256 = createHash('sha256').update(JSON.stringify(Object.entries(fixtureText).sort())).digest('hex');
 const expectedFixtureSha256 = 'd8ab17b0bc84f89fbc996beb730f0842ec2bf848d1ab4afd315cc34fa1195d2b';
 const expectedCoreSourceCommit = '64f201e24214a8067655fdbfcc2a5a37d3b317d0';
-const expectedCoreManifestSha256 = 'e9ed186683b1cdc34c84bb83c91b8855c0c307ab0d9e7a3a591780057840b6f7';
+const expectedCoreManifestSha256 = 'b5d91cfe7a77aa0f6e3d1bf47ea271954f66e8c33fd80cbe92bc60c4d7c8d132';
 const expectedPersistedDefinition = [{
   id: definitionId,
   orders: {schema: salesSchema, lookup_key_field: fields.salesCode, quantity_field: fields.quantity},

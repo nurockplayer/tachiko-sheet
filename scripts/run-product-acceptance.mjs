@@ -10,6 +10,7 @@ import { chmod, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { fetchCoreKit } from './core-kit-fetch.mjs';
 import { runStep as runAcceptanceStep } from './product-acceptance-step.mjs';
 import { selectSteps } from './product-acceptance-shards.mjs';
 import durations from './product-acceptance-durations.json' with { type: 'json' };
@@ -352,6 +353,7 @@ const writeSummary = (result) => writeFile(
 
 let exitCode = 0;
 let status = "PASS";
+await fetchCoreKit(root);
 const copyStep = await runStep('copy-example-fixture', [path.join(root, 'scripts', 'copy-example-fixture.mjs')]);
 const buildStep =
   copyStep === 0
