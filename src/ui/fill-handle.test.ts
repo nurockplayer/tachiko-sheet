@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { adjacentFillBottom, fillDragTarget } from "./fill-handle.js";
+import { fillSeries } from "./fill-series.js";
 import { rectangle } from "./clipboard.js";
 
 const cell = (row: number, column: number) => rectangle({ row, column }, { row, column });
@@ -7,6 +8,30 @@ const filled = (...cells: string[]) => {
   const set = new Set(cells);
   return (row: number, column: number) => set.has(`${row}:${column}`);
 };
+
+it("extends numeric seeds with more than 15 significant digits", () => {
+  const series = fillSeries([
+    { kind: "number", value: 1.234567890123456 },
+    { kind: "number", value: 2.234567890123456 },
+  ], false);
+  expect([series?.(2), series?.(3)]).toEqual(["3.234567890123456", "4.234567890123456"]);
+});
+
+it("extends a descending series when the interval has more than 15 significant digits", () => {
+  const series = fillSeries([
+    { kind: "number", value: 1.25 },
+    { kind: "number", value: 0.1234567890123456 },
+  ], false);
+  expect(Number(series?.(2))).toBeCloseTo(-1.003086421975309, 15);
+});
+
+it("repeats large integer seeds that do not form a linear series", () => {
+  expect(fillSeries([
+    { kind: "number", value: 2000000000000001 },
+    { kind: "number", value: 2000000000000002 },
+    { kind: "number", value: 2000000000000001 },
+  ], false)).toBeUndefined();
+});
 
 describe("fill handle drag", () => {
   it("returns the rectangle from the source's top to the pointer row", () => {
