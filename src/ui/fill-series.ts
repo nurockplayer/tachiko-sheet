@@ -42,6 +42,8 @@ export function fillSeries(values: readonly FieldProjection["stored"][], toggle:
         const interval = BigInt(values[1]?.value ?? first.value) - start;
         return BigInt(value.value) === start + interval * BigInt(index);
       }
+      // Exact repeats must agree with whether the fitted step is zero.
+      if (index > 0 && (value.value === values[index - 1]!.value) !== (step === 0)) return false;
       const expected = first.value + step * index;
       const magnitude = Math.max(Math.abs(first.value), Math.abs(value.value));
       return Math.abs(value.value - expected) <= magnitude * 1e-15;
