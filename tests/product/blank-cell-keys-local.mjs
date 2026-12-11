@@ -1,18 +1,10 @@
-import { execFileSync } from "node:child_process";
 import { expect } from "@playwright/test";
 import { chromium } from "playwright-core";
 import { LOCAL_ORIGIN, installDistRoutes } from "./dist-routes.mjs";
 import { waitForColdHome } from "./home-entry.mjs";
 
-let dist = process.env.WORK_DIST;
-if (!dist) {
-  // The product runner provides a build and Chromium. A standalone run starts fresh.
-  if (!process.env.WORK_CHROMIUM) {
-    execFileSync("pnpm", ["exec", "playwright", "install", "--with-deps", "--only-shell", "chromium"], { stdio: "inherit" });
-  }
-  execFileSync("pnpm", ["build:acceptance"], { stdio: "inherit" });
-  dist = "dist-acceptance";
-}
+const dist = process.env.WORK_DIST;
+if (!dist) { console.error("BLOCKED: WORK_DIST must name a built product."); process.exit(78); }
 
 const browser = await chromium.launch({ headless: true,
   ...(process.env.WORK_CHROMIUM ? { executablePath: process.env.WORK_CHROMIUM } : {}),
