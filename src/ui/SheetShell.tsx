@@ -977,7 +977,7 @@ export function SheetShell(props: SheetShellProps) {
   // reveal always speak about the same projection.
   const settleFormulaHandoffRef = useRef<() => void>(() => {});
   const focusWorksheetCellRef = useRef<(row: number, column: number) => void>(() => {});
-  const focusWrittenCellRef = useRef<(at: CellAddress) => void>(() => {});
+  const focusWrittenCellRef = useRef<(at: CellAddress, offset?: CellAddress) => void>(() => {});
   const newTableFocusIntentRef = useRef<number | null>(null);
   const duplicateFocusIntentRef = useRef<number | null>(null);
   const [addSheetFocus, setAddSheetFocus] = useState<{ generation: number; occurrence: string; source: string } | null>(null);
@@ -2913,10 +2913,19 @@ export function SheetShell(props: SheetShellProps) {
       setSelectedEntity(rowEntity(row));
       focusCell(rowEntity(row), column.id, rowIndex);
     };
-    focusWrittenCellRef.current = ({ row, column }) => {
+    focusWrittenCellRef.current = ({ row, column }, offset) => {
       const record = table && rowSource(table).rowAt(row);
       const field = sheetColumns[column];
-      if (record && field) focusCell(rowEntity(record), field.id);
+      if (record && field) {
+        const entity = rowEntity(record);
+        if (offset) {
+          const visibleRow = rowIndexByEntity.get(entity);
+          const visibleColumn = columns.findIndex(candidate => candidate.id === field.id);
+          if (visibleRow !== undefined && visibleColumn >= 0 &&
+              focusTableSpace(visibleRow + offset.row, visibleColumn + offset.column)) return;
+        }
+        focusCell(entity, field.id);
+      }
     };
     settleFormulaHandoff();
   });
@@ -4709,19 +4718,20 @@ export function SheetShell(props: SheetShellProps) {
     if (event.defaultPrevented) return;
     const draft = entity === DRAFT_ROW;
     const unallocated = tableSpaceAddress(position);
-    if (tableSpace && !editor && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+    if (tableSpace && !editor && !event.ctrlKey && !event.metaKey && !event.altKey) {
       const row = draft ? displayRows.length : entity.startsWith("table-space-row:")
         ? firstBlankRow + Number(entity.slice("table-space-row:".length)) : rowIndexByEntity.get(entity) ?? -1;
       const column = position.field === adjacentColumn?.id ? columns.length : address(position).column;
-      if ((unallocated || (draft && event.key === "ArrowDown") || (adjacentColumn && column === columns.length - 1 && event.key === "ArrowRight")) &&
+      if (!event.shiftKey && (unallocated || (draft && event.key === "ArrowDown") || (adjacentColumn && column === columns.length - 1 && event.key === "ArrowRight")) &&
           ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
         const nextRow = row + (event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0);
         const nextColumn = column + (event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0);
         if (focusTableSpace(nextRow, nextColumn) || unallocated) { event.preventDefault(); return; }
       }
-      if (unallocated && (event.key === "Enter" || event.key === "F2" || (event.key.length === 1 && event.key !== " "))) {
+      const printable = event.key.length === 1 && event.key !== " ";
+      if (unallocated && (printable || (!event.shiftKey && (event.key === "Enter" || event.key === "F2")))) {
         event.preventDefault();
-        beginEdit(entity, position.field, event.key.length === 1 ? event.key : undefined);
+        beginEdit(entity, position.field, printable ? event.key : undefined);
       }
     }
     if (unallocated) return;
@@ -5072,7 +5082,8 @@ export function SheetShell(props: SheetShellProps) {
         return;
       }
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-      const step = (event.shiftKey ? -1 : 1) * (event.key === "Enter" ? columns.length : 1);
+      const direction = event.shiftKey ? -1 : 1;
+      const step = direction * (event.key === "Enter" ? columns.length : 1);
       const start = tabRunStartRef.current;
       const returnTarget = event.key === "Enter" && !event.shiftKey && start?.entity === position.entity
         ? tabRunEnterTarget(start, position, readGridOrder(), columns.length) : null;
@@ -5082,8 +5093,9 @@ export function SheetShell(props: SheetShellProps) {
         if (accepted && completionMayUpdateUi(intent)) withAppFocus(() => {
           tabRunStartRef.current = nextRun;
           if (unallocated) {
+            const offset = event.key === "Enter" ? { row: direction, column: 0 } : { row: 0, column: direction };
             requestAnimationFrame(() => {
-              if (completionMayUpdateUi(intent)) withAppFocus(() => focusWrittenCellRef.current(unallocated));
+              if (completionMayUpdateUi(intent)) withAppFocus(() => focusWrittenCellRef.current(unallocated, offset));
             });
           } else if (returnTarget) { setSelectedEntity(returnTarget.entity); focusCell(returnTarget.entity, returnTarget.field); }
           else if (worksheet) {
