@@ -415,6 +415,30 @@ describe("headerless worksheets use the existing grid", () => {
     expect(onAutoSum).not.toHaveBeenCalled();
   });
 
+  it("disables the format toolbar and shortcuts when Work reports styling unsupported", async () => {
+    const view = makeView();
+    view.table.cell_styling = { status: "unsupported", reason: "read_only_table" };
+    const onSetCellStyle = vi.fn(async () => ({ kind: "confirmed" as const }));
+    const onSetColumnAlignment = vi.fn(async () => ({ kind: "confirmed" as const }));
+    const ui = await mount(view, { importedSourceName: null, onSetCellStyle, onSetColumnAlignment });
+    await ui.focus("A2");
+
+    const toolbar = ui.container.querySelector<HTMLElement>('[role="toolbar"][aria-label="Format"]')!;
+    const bold = toolbar.querySelector<HTMLButtonElement>('[aria-label="Bold"]')!;
+    expect(bold.disabled).toBe(true);
+    expect(toolbar.title).toBe("This table can't be formatted");
+    for (const control of toolbar.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input")) {
+      expect(control.disabled).toBe(true);
+    }
+
+    for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+      for (const key of ["b", "i", "u", "1"]) await ui.key(key, modifier);
+    }
+    expect(onSetCellStyle).not.toHaveBeenCalled();
+    expect(onSetColumnAlignment).not.toHaveBeenCalled();
+    expect(ui.container.querySelector('[role="dialog"][aria-label="Format Cells"]')).toBeNull();
+  });
+
   it.each([false, true])("blocks number formats for unused columns (includes a stored column: %s)", async includesStoredColumn => {
     const view = makeView();
     view.table.columns = [{ ...view.table.columns[0]!, field_type: "auto" }];
