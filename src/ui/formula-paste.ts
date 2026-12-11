@@ -34,16 +34,24 @@ export function formulaPastePlan(
   copied: CopiedFormula,
   stored = true,
 ): FormulaPastePlan {
-  if (!area || area.right !== area.left) return null;
+  // A copied formula without a value has empty clipboard text; every fallback to
+  // ordinary paste would submit that as a clear, so refuse instead of returning null.
+  const valueless = copied.calculationUnavailable;
+  if (!area || area.right !== area.left) {
+    if (valueless) throw new FormulaPasteRefusal("The copied formula has no value to paste. Nothing was pasted.");
+    return null;
+  }
   const column = columns[area.left];
   if (!column) return null;
-  // Checked before the source lookup: a filtered-out source must not fall back to pasting its empty text as a clear.
-  if (column.id !== copied.field && copied.calculationUnavailable) throw new FormulaPasteRefusal("The copied formula has no value to paste into that column. Nothing was pasted.");
+  if (column.id !== copied.field && valueless) throw new FormulaPasteRefusal("The copied formula has no value to paste into that column. Nothing was pasted.");
   const sourceIndex = rows.findIndex(row => rowEntity(row) === copied.entity);
   const sourceRow = rows[sourceIndex];
   const sourceField = sourceRow ? fieldForColumn(sourceRow, copied.field) : null;
   // A deleted row or an edited formula leaves only the value to paste.
-  if (!sourceRow || !sourceField || sourceField.formula?.source !== copied.formula) return null;
+  if (!sourceRow || !sourceField || sourceField.formula?.source !== copied.formula) {
+    if (valueless) throw new FormulaPasteRefusal("The copied formula has no value to paste. Nothing was pasted.");
+    return null;
+  }
   if (column.id !== copied.field) {
     return {
       kind: "cross-column-value",

@@ -95,6 +95,15 @@ describe("formula paste planning", () => {
       .toThrow("The copied formula has no value to paste into that column. Nothing was pasted.");
   });
 
+  it("refuses a valueless copied formula across columns or in its own column when its source row is filtered out", () => {
+    const rows: TableRow[] = [row(1, { a: "9", b: "9" })];
+    const valueless = { ...copied, formula: "=1/0", text: "", calculationUnavailable: true };
+    expect(() => formulaPastePlan(rows, columns, rectangle({ row: 0, column: 0 }, { row: 0, column: 1 }), valueless, false))
+      .toThrow("The copied formula has no value to paste. Nothing was pasted.");
+    expect(() => formulaPastePlan(rows, columns, cell(0, 0), valueless, false))
+      .toThrow("The copied formula has no value to paste. Nothing was pasted.");
+  });
+
   it('pastes the successful result of ="" as empty Text over a populated Text cell', () => {
     const formula = '=""';
     const source = row(0, { a: "" }, ["a"]);
