@@ -3,7 +3,7 @@ import { COLUMN_SAVE_UNAVAILABLE, DUPLICATE_SAVE_UNAVAILABLE, columnSavePrefligh
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { AppearancePreferenceController } from "./application/appearance-preference.js";
-import { applyViewHistory, emptyLocalHistory, observeLocalHistory, recordViewHistory, type LocalHistorySnapshot, type ViewHistoryChange } from "./application/local-history.js";
+import { applyViewHistory, emptyLocalHistory, groupLatestWorkSteps, observeLocalHistory, recordViewHistory, type LocalHistorySnapshot, type ViewHistoryChange } from "./application/local-history.js";
 import { DetachedReportPresentations } from "./application/detached-report-presentations.js";
 import { readWorkFile, requireWorkFileName, sameWorkFileOmissions, workFileOmissions, WORK_FILE_SAVE_UNAVAILABLE } from "./application/work-file.js";
 import { createMutationCompletion, settledSaveStatus, salesRevisionHasChanged, type MutationRecovery } from "./app/mutation-completion.js";
@@ -1940,9 +1940,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
   }
 
   async function setColumnNumberFormat(witness: ViewWitness, collection: string, field: string | readonly string[], format: NumberFormat | null): Promise<RowCommandOutcome> {
-    if (typeof field === "string") {
-      return changeRows(witness, () => runtime.setColumnNumberFormat(witness, collection, field, format), "column");
-    }
+    if (typeof field === "string") return changeRows(witness, () => runtime.setColumnNumberFormat(witness, collection, field, format), "column");
     let target = witness;
     let changed = 0;
     for (const column of field) {
@@ -1953,6 +1951,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
         return changed === 0 ? result : { ...result, message: `Updated ${changed} of ${field.length} columns before Work refused a change. ${result.message}` };
       }
       changed += 1;
+      if (format === null && changed > 1) installLocalHistory(groupLatestWorkSteps(localHistoryRef.current));
       target = witnessOf(viewRef.current!);
     }
     return changed ? { kind: "confirmed" } : { kind: "refused", refusalCode: "no_change", message: "The selected columns already have this format." };
@@ -2084,8 +2083,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       return Promise.resolve(null);
     }
     if (!begin()) return Promise.resolve(null);
-    const witness = witnessOf(live);
-    return mutationCompletion.run({ kind: "history", witness, direction, dispatch: () => runtime.trackerHistory(witness, direction) }, result => result.kind === "published" ? result.focusTarget : null, end);
+    return mutationCompletion.runWorkHistory(direction, witness => runtime.trackerHistory(witness, direction), end);
   }
 
   async function saveOpenedXlsx(save: XlsxSaveTarget) {
