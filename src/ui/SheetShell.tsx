@@ -3096,6 +3096,7 @@ export function SheetShell(props: SheetShellProps) {
 
   const controlsLocked = busy || commitPending || currentness === "unknown";
   const openingRowsLoading = openingWindowRows !== undefined;
+  const openingLoadFailed = openingRowsLoading && currentness === "unknown";
   const [openingCommitPending, setOpeningCommitPending] = useState(false);
   function storedCellEditorLocked(position: GridPosition): boolean {
     return controlsLocked && !(openingRowsLoading && !commitPending && !openingCommitPending &&
@@ -3683,7 +3684,7 @@ export function SheetShell(props: SheetShellProps) {
   }
 
   function cancelEdit(): void {
-    if (controlsLocked || rowCommandPendingRef.current) return;
+    if ((controlsLocked && !openingLoadFailed) || rowCommandPendingRef.current) return;
     const cancelled = editor;
     if (cancelled?.entity === DRAFT_ROW) changeRowDraft(cancelled.field, cancelled.original);
     setEditor(null);
@@ -4310,22 +4311,21 @@ export function SheetShell(props: SheetShellProps) {
 
   const queuedOpeningEditor = useRef<{ instance: number; viewKey: string | null; resume: (commit: () => Promise<boolean>) => void } | null>(null);
   useEffect(() => {
-    if (openingRowsLoading || busy || !queuedOpeningEditor.current) return;
+    if (busy || (openingRowsLoading && !openingLoadFailed) || !queuedOpeningEditor.current) return;
     const queued = queuedOpeningEditor.current;
     queuedOpeningEditor.current = null;
     setOpeningCommitPending(false);
-    // Use the complete row geometry for every submission path, including
-    // formula translation and positional writes.
-    queued.resume(viewKey === queued.viewKey && editorRef.current?.instance === queued.instance
+    queued.resume(!openingRowsLoading && viewKey === queued.viewKey && editorRef.current?.instance === queued.instance
       ? commitEditor : async () => false);
   });
 
   async function commitEditor(): Promise<boolean> {
     const editor = editorRef.current;
-    if (editor && openingRowsLoading && !queuedOpeningEditor.current && !storedCellEditorLocked(editor)) {
+    if (editor && openingRowsLoading && !queuedOpeningEditor.current && (openingLoadFailed || !storedCellEditorLocked(editor))) {
       setOpeningCommitPending(true);
-      return new Promise((resolve, reject) => {
+      return new Promise<boolean>((resolve, reject) => {
         queuedOpeningEditor.current = { instance: editor.instance, viewKey, resume: commit => void commit().then(resolve, reject) };
+        if (openingLoadFailed) void refresh();
       });
     }
     if (!editor || commitPending || controlsLocked || rowCommandPendingRef.current) return false;
@@ -7847,7 +7847,7 @@ export function SheetShell(props: SheetShellProps) {
         </div> : null}
         {controlsLocked ? (
           <p className="ts-hint ts-operation-notice" id={lockNoteId} role="note">
-            {currentness === "unknown" ? "The current work is not confirmed. Use Refresh to recheck it before editing."
+            {currentness === "unknown" ? openingLoadFailed ? "Press Enter to refresh and apply your draft, or Escape to cancel it." : "The current work is not confirmed. Use Refresh to recheck it before editing."
               : openingRowsLoading ? "Loading the remaining rows. You can edit loaded cells."
               : "An operation is in progress; editing is disabled until it finishes."}
           </p>
