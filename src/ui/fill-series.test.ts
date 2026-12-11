@@ -33,3 +33,12 @@ it("extends large decimal seeds despite rounding in their intervals", () => {
   const series = fillSeries(seeds, false);
   expect([series?.(11), series?.(12)]).toEqual(["1234568.2", "1234568.3"]);
 });
+
+it("extends a descending decimal series to exactly zero", () => {
+  const series = fillSeries([
+    { kind: "number", value: 10.23 },
+    { kind: "number", value: 9.30 },
+    { kind: "number", value: 8.37 },
+  ], false);
+  expect(series?.(11)).toBe("0");
+});
