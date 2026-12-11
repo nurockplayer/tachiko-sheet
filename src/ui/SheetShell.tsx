@@ -106,7 +106,7 @@ import { adjacentFillBottom, fillDragTarget } from "./fill-handle.js";
 import { fillSelectionPlan, FillSelectionRefusal } from "./fill-selection.js";
 import { FormulaBar } from "./FormulaBar.js";
 import { CellContextMenu } from "./CellContextMenu.js";
-import { formulaPastePlan, FormulaPasteRefusal, type CopiedFormula } from "./formula-paste.js";
+import { formulaPastePlan, FormulaPasteRefusal, valuelessFormulaPasteRefusal, type CopiedFormula } from "./formula-paste.js";
 import { isMacPlatform, menuShortcut, type CellMenuItem } from "./cell-context-menu.js";
 import { cellEditorOwnsPointer, FORMULA_BAR_DRAFT_ROW_HINT, FORMULA_BAR_GUIDANCE, formulaBarDraftValue, formulaBarKeyAction, formulaBarSource, formulaBarState, formulaColumnNameHint, formulaHandoffSettlement, formulaReferenceInsertion, hasPositionalAggregate, hiddenRowTargetLabel, inCellFormulaSource, insertFormulaReference, isFormulaCell, rowLabel, tableAdmitsFormulas, type FormulaBarDraft, type FormulaHandoffGrid, type FormulaSubmitHandoff } from "./formula-bar.js";
 import { canChangeRequiredness, completeBlankCount, requirednessRefusal } from "./column-requiredness.js";
@@ -2313,6 +2313,8 @@ export function SheetShell(props: SheetShellProps) {
         // The plan is pure; anything else falls back to the ordinary value paste.
       }
     }
+    const valuelessRefusal = valuelessFormulaPasteRefusal(copied, Boolean(copiedFormulaMatches));
+    if (valuelessRefusal) { announceClipboard(valuelessRefusal, true, true); return; }
     if (mode === "formulas" && copiedFormulaMatches && !formulaValueMessage) { announceClipboard("No copied formula is available for this destination. Copy a formula cell and paste into its column in the same table. Nothing was pasted.", true, true); return; }
     const singleUnallocatedRow = unallocated && decoded.length === 1;
     const viewRefusal = draft || singleUnallocatedRow ? null : rowViewPasteRefusal(gridSettings, start.row, decoded.length, pasteRowCount);

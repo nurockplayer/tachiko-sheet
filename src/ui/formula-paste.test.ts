@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formulaPastePlan, type CopiedFormula } from "./formula-paste.js";
+import { formulaPastePlan, valuelessFormulaPasteRefusal, type CopiedFormula } from "./formula-paste.js";
 import { rectangle } from "./clipboard.js";
 import { fieldClipboardText } from "./field-display.js";
 import type { TableColumn, TableRow } from "./projection-access.js";
@@ -146,5 +146,15 @@ describe("formula paste planning", () => {
     expect(formulaPastePlan(rows, [columns[0]!], rectangle({ row: 0, column: 0 }, { row: 100_000, column: 0 }), copied)).toMatchObject({ kind: "formula", count: 100_000 });
     expect(() => formulaPastePlan(rows, [columns[0]!], rectangle({ row: 0, column: 0 }, { row: 100_001, column: 0 }), copied))
       .toThrow("The paste range exceeds the 100,000-cell limit. Nothing was pasted.");
+  });
+});
+
+describe("valueless formula paste refusal", () => {
+  it("refuses Paste Values and Transpose of a copied formula without a value, and nothing else", () => {
+    const valueless = { ...copied, text: "", calculationUnavailable: true };
+    expect(valuelessFormulaPasteRefusal(valueless, true)).toBe("The copied formula has no value to paste. Nothing was pasted.");
+    expect(valuelessFormulaPasteRefusal(valueless, false)).toBeNull();
+    expect(valuelessFormulaPasteRefusal(copied, true)).toBeNull();
+    expect(valuelessFormulaPasteRefusal(null, true)).toBeNull();
   });
 });

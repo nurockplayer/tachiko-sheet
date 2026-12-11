@@ -16,6 +16,15 @@ export interface CopiedFormula {
 
 export class FormulaPasteRefusal extends Error {}
 
+/**
+ * A copied formula without a value leaves empty clipboard text. Any paste that
+ * reaches the ordinary value path (Paste, Paste Values, Transpose) would submit
+ * it as a clear, so it is refused instead.
+ */
+export function valuelessFormulaPasteRefusal(copied: CopiedFormula | null, clipboardMatches: boolean): string | null {
+  return copied?.calculationUnavailable && clipboardMatches ? "The copied formula has no value to paste. Nothing was pasted." : null;
+}
+
 export type FormulaPastePlan =
   | null
   | { kind: "cross-column-value"; message: string; input?: { kind: "text"; value: "" } }
