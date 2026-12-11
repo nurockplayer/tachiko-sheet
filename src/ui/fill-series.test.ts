@@ -45,6 +45,25 @@ it("fills three cells using the complete step from zero", () => {
   ]);
 });
 
+it("extends equal decimal intervals beyond 15 significant digits", () => {
+  const series = fillSeries([
+    { kind: "number", value: 0.1234567890123456 },
+    { kind: "number", value: 0.2234567890123456 },
+    { kind: "number", value: 0.3234567890123456 },
+  ], false);
+  expect([series?.(3), series?.(4), series?.(5)]).toEqual([
+    "0.4234567890123456", "0.5234567890123456", "0.6234567890123456",
+  ]);
+});
+
+it("retains a nonzero result after filling down across zero", () => {
+  const series = fillSeries([
+    { kind: "number", value: 0.2 },
+    { kind: "number", value: 0.0999999999999999 },
+  ], false);
+  expect(Number(series?.(2))).toBe(-0.0000000000000002);
+});
+
 it("repeats decimal seeds with mixed zero and nonzero intervals", () => {
   const seeds = [
     { kind: "number" as const, value: 9100.00000000001 },
