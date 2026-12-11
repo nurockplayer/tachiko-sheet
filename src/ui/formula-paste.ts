@@ -41,7 +41,10 @@ export function formulaPastePlan(
   const sourceField = sourceRow ? fieldForColumn(sourceRow, copied.field) : null;
   // A deleted row or an edited formula leaves only the value to paste.
   if (!sourceRow || !sourceField || sourceField.formula?.source !== copied.formula) return null;
-  if (column.id !== copied.field) return { kind: "cross-column-value", message: "Pasted the value because the formula cannot be moved to that column." };
+  if (column.id !== copied.field) {
+    if (copied.text === "") throw new FormulaPasteRefusal("The copied formula has no value to paste into that column. Nothing was pasted.");
+    return { kind: "cross-column-value", message: "Pasted the value because the formula cannot be moved to that column." };
+  }
   if (!stored) throw new FormulaPasteRefusal("Clear the sort and filter to paste a formula. Nothing was pasted.");
 
   const destinations: FieldTarget[] = [];

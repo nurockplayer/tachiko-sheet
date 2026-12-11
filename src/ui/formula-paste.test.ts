@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { formulaPastePlan, type CopiedFormula } from "./formula-paste.js";
 import { rectangle } from "./clipboard.js";
+import { fieldClipboardText } from "./field-display.js";
 import type { TableColumn, TableRow } from "./projection-access.js";
 
 const column = (id: string): TableColumn => ({ id, key: id, display_name: id, field_type: "text", required: false });
@@ -65,6 +66,24 @@ describe("formula paste planning", () => {
       kind: "cross-column-value",
       message: "Pasted the value because the formula cannot be moved to that column.",
     });
+  });
+
+  it.each([
+    { formula: "=1/0", calculated: { status: "failure", code: "division_by_zero", message: "#DIV/0!" } },
+    { formula: '=""', calculated: { status: "value", value: 0, result: { kind: "text", value: "" } } },
+  ] as const)("refuses to overwrite a populated Number cell with the empty copy of $formula", ({ formula, calculated }) => {
+    const source = row(0, { a: "" }, ["a"]);
+    const sourceField = { ...source.fields[0]!, stored: null, formula: { source: formula }, calculated };
+    const destination = row(1, { b: "9" });
+    const rows: TableRow[] = [
+      { ...source, fields: [sourceField] },
+      { ...destination, fields: [{ ...destination.fields[0]!, stored: { kind: "number", value: 9 }, editable_scalar: "number" }] },
+    ];
+    const destinationColumns = [columns[0]!, { ...columns[1]!, field_type: "number" }];
+    const text = fieldClipboardText(sourceField);
+    expect(text).toBe("");
+    expect(() => formulaPastePlan(rows, destinationColumns, cell(1, 1), { ...copied, formula, text }))
+      .toThrow("The copied formula has no value to paste into that column. Nothing was pasted.");
   });
 
   it("leaves an ordinary paste alone for a wider area, a changed formula or an unknown row", () => {
