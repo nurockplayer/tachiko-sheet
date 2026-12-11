@@ -515,11 +515,11 @@ describe("headerless worksheets use the existing grid", () => {
     expect(ui.cell("B3").classList.contains("ts-cell--formula-ref")).toBe(true);
     expect(ui.cell("B2").classList.contains("ts-cell--formula-ref")).toBe(false);
     await ui.key("Enter");
+    const geometry = { headerRow: 1, rows: [entityA, entityB], columns: ["c-title", "c-impact", "c-priority", "c-notes"] };
     expect(onTranslateA1Formula).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      rowEntityId: entityA, targetFieldId: "c-impact", text: "B3",
-      geometry: { headerRow: 1, rows: [entityA, entityB], columns: ["c-title", "c-impact", "c-priority", "c-notes"] },
+      rowEntityId: entityA, targetFieldId: "c-impact", text: "B3", geometry,
     }));
-    expect(ui.onCommit).toHaveBeenCalledWith(expect.anything(), { entity: entityA, field: "c-impact" }, { kind: "formula", source: "[beta.impact]" });
+    expect(ui.onCommit).toHaveBeenCalledWith(expect.anything(), { entity: entityA, field: "c-impact" }, { kind: "formula", source: "[beta.impact]", authored: { text: "=B3", geometry } });
     expect(ui.onWrite).not.toHaveBeenCalled();
   });
 
@@ -584,16 +584,16 @@ describe("headerless worksheets use the existing grid", () => {
   });
 
   it.each(["([beta.impact] + [.impact])", "LOOKUP(999, [table.key:column], [table.label:column])"])(
-    "keeps a native named formula immediately editable: %s", async source => {
+    "keeps Work's native formula source when its A1 render is refused: %s", async source => {
       const view = makeView();
       view.table.rows[0]!.fields[2]!.formula = { source };
       const onRenderA1Formula = vi.fn(async () => ({
-        kind: "translated" as const, revision: view.revision, source: "B2+B3", notes: [],
+        kind: "refused" as const, code: "out_of_bounds", message: "Cannot render in this grid", span: { start: 0, end: 0 },
       }));
       const ui = await mount(view, { importedSourceName: null, onWriteCellAt: undefined, onRenderA1Formula });
       await ui.focus("C2");
       expect(ui.container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')?.value).toBe(source);
-      expect(onRenderA1Formula).not.toHaveBeenCalled();
+      expect(onRenderA1Formula).toHaveBeenCalledOnce();
     },
   );
 
