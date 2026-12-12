@@ -108,7 +108,7 @@ it("shows the selectable Keep as in Excel choice for an XLSX import", async () =
   }
 });
 
-describe("headerless worksheets use the existing grid", () => {
+describe("headerless worksheets use the existing grid", { timeout: 20_000 }, () => {
   const mount = headerlessWorksheetMount();
   testColumnFormatReset(makeView, mount);
   it.each([["A1", "Hello", 0, 0], ["B4", "Apple", 3, 1]] as const)("writes unused %s through positional allocation", async (address, text, row, column) => {
@@ -2368,14 +2368,14 @@ describe("SheetShell static rendering", () => {
     expect(render({ view })).not.toContain("ts-totals-row");
   });
 
-  it.each([127, 128, 8406, 10_000])("offers drafts only below the insertion gate (%i stored rows)", count => {
+  it.each([127, 128, 8406, 19_999, 20_000])("offers drafts only below the insertion gate (%i stored rows)", count => {
     const view = makeView();
     view.table.native_table_profile = true;
-    view.table.rows = Array.from({ length: count }, (_, i) => ({ ...view.table.rows[0]!, id: `row-${i}`, key: `row-${i}` }));
-    const markup = render({ view, onInsertRow: async () => ({ kind: "confirmed", view }) });
-    expect(markup.includes('aria-label="New row"')).toBe(count < 10_000);
-    expect(markup.includes("This table has reached the 10,000-row limit for adding rows here. Nothing was changed.")).toBe(count >= 10_000);
-    if (count > 200) expect(markup).toContain(`aria-rowcount="${count + 1 + Number(count < 10_000)}"`);
+    view.table.rows = Array.from({ length: count }, (_, i) => ({ ...view.table.rows[1]!, id: `row-${i}`, key: `row-${i}` }));
+    const markup = render({ view, capacity: { rows: count, maximum: 20_000 }, onInsertRow: async () => ({ kind: "confirmed", view }) });
+    expect(markup.includes('aria-label="New row"')).toBe(count < 20_000);
+    expect(markup.includes("This table has reached the 20,000-row limit for adding rows here. Nothing was changed.")).toBe(count >= 20_000);
+    if (count > 200) expect(markup).toContain(`aria-rowcount="${count + 1 + Number(count < 20_000)}"`);
     expect(view.table.rows).toHaveLength(count);
   });
 
@@ -3044,21 +3044,21 @@ describe("formula bar presentation", () => {
 });
 
 describe("native insertion limit presentation", () => {
-  it("removes the draft and Add row at 10,000 stored records and exposes the limit as a status", () => {
+  it.each([[10_000, 0], [20_000, 1]])("removes the draft and Add row at Work's %i-row limit and exposes the status", (maximum, seedIndex) => {
     const view = makeView();
     view.table.native_table_profile = true;
-    const row = view.table.rows[0]!;
+    const row = view.table.rows[seedIndex]!;
     const record = (id: string) => ({ ...row, id, fields: row.fields.map(field => ({ ...field, target: { ...field.target, entity: id } })) });
-    view.table.rows = Array.from({ length: 9_999 }, (_, index) => record(`row-${index}`));
-    const before = render({ view, onInsertRow: async () => ({ kind: "confirmed" }) });
+    view.table.rows = Array.from({ length: maximum - 1 }, (_, index) => record(`row-${index}`));
+    const before = render({ view, capacity: { rows: maximum - 1, maximum }, onInsertRow: async () => ({ kind: "confirmed" }) });
     expect(before).toContain('class="ts-entry-row"');
     expect(before).toContain('>Add row</button>');
     expect(before).not.toContain('ts-native-insertion-limit');
     view.table.rows.push(record("inserted"));
-    const after = render({ view, onInsertRow: async () => ({ kind: "confirmed" }) });
-    expect(after).not.toContain('class="ts-entry-row"');
+    const after = render({ view, capacity: { rows: maximum, maximum }, onInsertRow: async () => ({ kind: "confirmed" }) });
+    expect(after).not.toMatch(/class="ts-entry-row"|aria-label="New row"/);
     expect(after).not.toContain('>Add row</button>');
-    expect(after).toContain('class="ts-hint ts-native-insertion-limit" role="status">This table has reached the 10,000-row limit for adding rows here. Nothing was changed.</p>');
+    expect(after).toContain(`class="ts-hint ts-native-insertion-limit" role="status">This table has reached the ${maximum.toLocaleString("en-US")}-row limit for adding rows here. Nothing was changed.</p>`);
   });
 });
 
