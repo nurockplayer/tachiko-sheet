@@ -8,10 +8,11 @@ import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fetchCoreKit } from './core-kit-fetch.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const lock = JSON.parse(await readFile(path.join(root, 'core-kit.lock.json'), 'utf8'));
-const kit = path.resolve(process.env.WORK_CORE_KIT ?? path.join(root, lock.defaultKit));
+const kit = path.resolve(process.env.WORK_CORE_KIT ?? await fetchCoreKit(root));
 const logDir = await mkdtemp(path.join(os.tmpdir(), 'tachiko-sheet-core-kit-qualified-'));
 await mkdir(logDir, {recursive: true});
 

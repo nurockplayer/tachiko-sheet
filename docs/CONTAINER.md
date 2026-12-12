@@ -1,9 +1,9 @@
 # Linux container workflow
 
 This Compose setup provides a Linux-first development server, a bounded set of
-non-browser checks, and a production build. It uses the repository's checked-in
-core kit and fixtures. It is not a substitute for the normal product workflow,
-browser tests, platform qualification, or final acceptance.
+non-browser checks, and a production build. It uses the pinned Work core kit
+and the repository's checked-in fixtures. It is not a substitute for the normal
+product workflow, browser tests, platform qualification, or final acceptance.
 
 ## Requirements and pinned tools
 
@@ -14,6 +14,9 @@ browser tests, platform qualification, or final acceptance.
   `pnpm-lock.yaml` with `pnpm install --frozen-lockfile`
 - Registry access is needed the first time to pull the official Node image and
   install the lockfile dependencies during image build
+- The image build needs access to the pinned Work release on GitHub to fetch and
+  verify the core kit. The image includes the verified kit and its archive cache
+  so all three services can verify and use the kit on a read-only filesystem.
 
 The first qualification is native Linux/arm64. Hosted Linux/amd64 should be
 verified separately before claiming both platforms. Compose selects the
@@ -52,7 +55,7 @@ docker compose -p tachiko-sheet-container -f docker-compose.yml run --rm --no-de
 `check` runs, in order:
 
 1. `pnpm typecheck`
-2. `pnpm verify:core-kit` — verifies the checked-in producer pin and artifact
+2. `pnpm verify:core-kit` — verifies the producer pin and artifact
    inventory; this is not a product acceptance result
 3. `pnpm test` — runs the seed harness only
 
@@ -101,7 +104,7 @@ acceptance.
 The container checks/build do not qualify Rust/Work behavior, native/macOS
 applications or signing, #49 desktop support, #60 manual/IME/accessibility,
 deployment or release, or #1 final acceptance. No database, provider service,
-credentials, or network kit fetch is part of this setup.
+credentials, or runtime kit download is part of this setup.
 
 ## Isolation and cleanup
 

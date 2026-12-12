@@ -98,7 +98,7 @@ Read [AGENTS.md](AGENTS.md) first; it decides how work happens here. Then:
 | `src/runtime/` | The resident session that talks to the Work runtime |
 | `src/host/` | Browser and desktop effects, such as local copies |
 | `src-tauri/` | The desktop host |
-| `public/core-kit/`, `core-kit.lock.json` | The pinned Tachiko Work browser kit and its lock |
+| `core-kit.lock.json` | Pins the immutable Tachiko Work browser kit downloaded to `public/core-kit/` |
 | `tests/` | Product, desktop and qualification tests |
 | `docs/` | Scope, acceptance, delivery and design documents |
 

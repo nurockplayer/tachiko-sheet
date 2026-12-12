@@ -7,9 +7,10 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fetchCoreKit } from './core-kit-fetch.mjs';
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
-const kit = path.resolve(process.env.WORK_CORE_KIT ?? path.join(root, 'public/core-kit'));
+const kit = path.resolve(process.env.WORK_CORE_KIT ?? await fetchCoreKit(root));
 const port = Number(process.env.TACHIKO_CANARY_PORT ?? '4186');
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('TACHIKO_CANARY_PORT must be 1024..65535');
 const serve = path.join(root, 'scripts', 'serve-canary.mjs');

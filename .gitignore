@@ -1,4 +1,6 @@
 node_modules/
+/.core-kit-cache/
+/public/core-kit/
 public/examples/
 dist/
 dist-acceptance/

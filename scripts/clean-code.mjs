@@ -4,6 +4,7 @@ import { extname, posix } from 'node:path';
 const baselinePath = 'scripts/clean-code-baseline.tsv';
 const ceilings = new Map([['.ts', 800], ['.tsx', 800], ['.css', 1000]]);
 const excludedDirectories = new Set([
+  '.core-kit-cache',
   '.git',
   'coverage',
   'dist',
