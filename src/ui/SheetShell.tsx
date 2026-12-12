@@ -57,6 +57,7 @@ import { copiedEdges } from "./copied-area.js";
 import { CSV_DELIMITER_LABELS, CSV_ENCODING_LABELS, type CsvDelimiter, type CsvEncoding } from "./csv-text.js";
 import { edgeAddress, homeEndAddress, pageAddress, todayIsoDate, tabRunAfterMove, tabRunEnterTarget } from "./grid-navigation.js";
 import { rowInsertFocusTarget } from "./row-insert-focus.js";
+import { blankCellCommitOffset, focusWrittenCell, startBlankCellEdit } from "./blank-cell-keys.js";
 import { NATIVE_INSERTION_ROW_LIMIT, nativeInsertionLimitReached } from "../runtime/native-insertion-limit.js";
 import { isTableSwitchShortcut, tableTabIndex, tableTabName } from "./workbook-tabs.js";
 import { historyCommandForKey } from "./history-keyboard.js";
@@ -977,7 +978,7 @@ export function SheetShell(props: SheetShellProps) {
   // reveal always speak about the same projection.
   const settleFormulaHandoffRef = useRef<() => void>(() => {});
   const focusWorksheetCellRef = useRef<(row: number, column: number) => void>(() => {});
-  const focusWrittenCellRef = useRef<(at: CellAddress) => void>(() => {});
+  const focusWrittenCellRef = useRef<(at: CellAddress, offset?: CellAddress) => void>(() => {});
   const newTableFocusIntentRef = useRef<number | null>(null);
   const duplicateFocusIntentRef = useRef<number | null>(null);
   const [addSheetFocus, setAddSheetFocus] = useState<{ generation: number; occurrence: string; source: string } | null>(null);
@@ -2913,11 +2914,9 @@ export function SheetShell(props: SheetShellProps) {
       setSelectedEntity(rowEntity(row));
       focusCell(rowEntity(row), column.id, rowIndex);
     };
-    focusWrittenCellRef.current = ({ row, column }) => {
-      const record = table && rowSource(table).rowAt(row);
-      const field = sheetColumns[column];
-      if (record && field) focusCell(rowEntity(record), field.id);
-    };
+    focusWrittenCellRef.current = (at, offset) => focusWrittenCell(at, offset, {
+      table, sheetColumns, columns, rowIndexByEntity, focusTableSpace, focusCell,
+    });
     settleFormulaHandoff();
   });
 
@@ -4709,20 +4708,17 @@ export function SheetShell(props: SheetShellProps) {
     if (event.defaultPrevented) return;
     const draft = entity === DRAFT_ROW;
     const unallocated = tableSpaceAddress(position);
-    if (tableSpace && !editor && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+    if (tableSpace && !editor && !event.ctrlKey && !event.metaKey && !event.altKey) {
       const row = draft ? displayRows.length : entity.startsWith("table-space-row:")
         ? firstBlankRow + Number(entity.slice("table-space-row:".length)) : rowIndexByEntity.get(entity) ?? -1;
       const column = position.field === adjacentColumn?.id ? columns.length : address(position).column;
-      if ((unallocated || (draft && event.key === "ArrowDown") || (adjacentColumn && column === columns.length - 1 && event.key === "ArrowRight")) &&
+      if (!event.shiftKey && (unallocated || (draft && event.key === "ArrowDown") || (adjacentColumn && column === columns.length - 1 && event.key === "ArrowRight")) &&
           ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
         const nextRow = row + (event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0);
         const nextColumn = column + (event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0);
         if (focusTableSpace(nextRow, nextColumn) || unallocated) { event.preventDefault(); return; }
       }
-      if (unallocated && (event.key === "Enter" || event.key === "F2" || (event.key.length === 1 && event.key !== " "))) {
-        event.preventDefault();
-        beginEdit(entity, position.field, event.key.length === 1 ? event.key : undefined);
-      }
+      if (unallocated) startBlankCellEdit(event, seed => beginEdit(entity, position.field, seed));
     }
     if (unallocated) return;
     if (onAutoSum && !draft && !editor && !cellDraftActive && !formulaDraftActive && !event.ctrlKey && clipboardPosition(event.target) && (
@@ -5072,7 +5068,8 @@ export function SheetShell(props: SheetShellProps) {
         return;
       }
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-      const step = (event.shiftKey ? -1 : 1) * (event.key === "Enter" ? columns.length : 1);
+      const direction = event.shiftKey ? -1 : 1;
+      const step = direction * (event.key === "Enter" ? columns.length : 1);
       const start = tabRunStartRef.current;
       const returnTarget = event.key === "Enter" && !event.shiftKey && start?.entity === position.entity
         ? tabRunEnterTarget(start, position, readGridOrder(), columns.length) : null;
@@ -5082,8 +5079,9 @@ export function SheetShell(props: SheetShellProps) {
         if (accepted && completionMayUpdateUi(intent)) withAppFocus(() => {
           tabRunStartRef.current = nextRun;
           if (unallocated) {
+            const offset = blankCellCommitOffset(event.key, direction);
             requestAnimationFrame(() => {
-              if (completionMayUpdateUi(intent)) withAppFocus(() => focusWrittenCellRef.current(unallocated));
+              if (completionMayUpdateUi(intent)) withAppFocus(() => focusWrittenCellRef.current(unallocated, offset));
             });
           } else if (returnTarget) { setSelectedEntity(returnTarget.entity); focusCell(returnTarget.entity, returnTarget.field); }
           else if (worksheet) {

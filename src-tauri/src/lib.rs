@@ -547,7 +547,7 @@ async fn save_frame(app: &AppHandle, saves: &Saves, frame: &[u8], companion_leng
         Err(WriteError::NotSaved(error)) => Err(format!(
             "“{name}” was not saved ({error}). Nothing at the destination changed."
         )),
-        Err(error @ WriteError::OwnerUnavailable) => Ok(format!("copy:{error}")),
+        Err(error @ (WriteError::OwnerUnavailable | WriteError::WorkbookLocked(_))) => Ok(format!("copy:{error}")),
         Err(WriteError::TrashUnavailable(recovery)) => {
             let mut reason = format!("copy:The {} is unavailable. The original XLSX is unchanged.", workbook_trash::TRASH_NAME);
             if let Some(path) = recovery {
