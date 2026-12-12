@@ -1,8 +1,11 @@
 import { expect, it, vi } from "vitest";
 import { blankCellCommitOffset, focusWrittenCell } from "./blank-cell-keys.js";
 
-it("starts the Tab run at the written cell's allocated row", () => {
-  const columns = ["a", "b", "c"].map(id => ({ id, key: id, display_name: id, field_type: "text" as const, required: false }));
+it.each([
+  { destination: "allocated cell", fields: ["a", "b", "c"] },
+  { destination: "adjacent blank column", fields: ["a", "b"] },
+])("starts the Tab run when moving to an $destination", ({ fields }) => {
+  const columns = fields.map(id => ({ id, key: id, display_name: id, field_type: "text" as const, required: false }));
   const focusTableSpace = vi.fn(() => true);
   const start = focusWrittenCell({ row: 0, column: 1 }, blankCellCommitOffset("Tab", 1), {
     table: {

@@ -41,7 +41,7 @@ export function focusWrittenCell(
     if (visibleRow !== undefined && visibleColumn >= 0 &&
         grid.focusTableSpace(visibleRow + offset.row, visibleColumn + offset.column)) {
       // A horizontal move can start a Tab run once Work has allocated the row.
-      return offset.row === 0 && grid.columns[visibleColumn + offset.column] ? { entity, field: field.id } : null;
+      return offset.row === 0 ? { entity, field: field.id } : null;
     }
   }
   grid.focusCell(entity, field.id);

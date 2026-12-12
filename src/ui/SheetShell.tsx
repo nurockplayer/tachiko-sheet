@@ -5078,7 +5078,7 @@ export function SheetShell(props: SheetShellProps) {
       void commitEditor().then((accepted) => {
         if (accepted && completionMayUpdateUi(intent)) withAppFocus(() => {
           tabRunStartRef.current = nextRun;
-          if (unallocated) {
+          if (unallocated && !returnTarget) {
             const offset = blankCellCommitOffset(event.key, direction);
             requestAnimationFrame(() => {
               if (completionMayUpdateUi(intent)) withAppFocus(() => { tabRunStartRef.current = focusWrittenCellRef.current(unallocated, offset); });
