@@ -3,18 +3,18 @@
   "qualificationStatus": "qualified producer pin; product acceptance separate",
   "defaultKit": "public/core-kit",
   "sourceRepository": "nurockplayer/tachiko-work",
-  "sourceCommit": "facad51e30d7744a8b705ce7adf1bc7dadc6cbf5",
-  "archiveUrl": "https://github.com/nurockplayer/tachiko-work/releases/download/core-kit-facad51e30d7744a8b705ce7adf1bc7dadc6cbf5/tachiko-core-kit-facad51e30d7744a8b705ce7adf1bc7dadc6cbf5.tar.gz",
-  "archiveSha256": "adb014c0304dd2e42616ac918ca918089cc9404514c1e0c79c69c73dcc9c5a0e",
+  "sourceCommit": "a98329572cdbba93a27777ef77d9c1b90c3a6a88",
+  "archiveUrl": "https://github.com/nurockplayer/tachiko-work/releases/download/core-kit-a98329572cdbba93a27777ef77d9c1b90c3a6a88/tachiko-core-kit-a98329572cdbba93a27777ef77d9c1b90c3a6a88.tar.gz",
+  "archiveSha256": "34d16b71064bfd419e74a5ea79a6df3c561ef64749ee32de4b25c9b427f4dff9",
   "artifactManifest": "public/core-kit/artifact-manifest.json",
-  "artifactManifestSha256": "788a5ae8559f86def8eaa6193483c4d5e52e2e176bbe009607744911c4b59cba",
+  "artifactManifestSha256": "456e46be357c20b472298f86170b7d0997ef7141a67df9f245e92df4d4487d2a",
   "entry": "experimental-client.js",
   "playwrightVersion": "1.62.1",
-  "qualificationHandback": "https://github.com/nurockplayer/tachiko-work/releases/tag/core-kit-facad51e30d7744a8b705ce7adf1bc7dadc6cbf5",
+  "qualificationHandback": "https://github.com/nurockplayer/tachiko-work/releases/tag/core-kit-a98329572cdbba93a27777ef77d9c1b90c3a6a88",
   "qualificationArtifactReview": {
-    "sourceCommit": "facad51e30d7744a8b705ce7adf1bc7dadc6cbf5",
-    "artifactManifestSha256": "788a5ae8559f86def8eaa6193483c4d5e52e2e176bbe009607744911c4b59cba",
-    "url": "https://github.com/nurockplayer/tachiko-work/releases/tag/core-kit-facad51e30d7744a8b705ce7adf1bc7dadc6cbf5"
+    "sourceCommit": "a98329572cdbba93a27777ef77d9c1b90c3a6a88",
+    "artifactManifestSha256": "456e46be357c20b472298f86170b7d0997ef7141a67df9f245e92df4d4487d2a",
+    "url": "https://github.com/nurockplayer/tachiko-work/releases/tag/core-kit-a98329572cdbba93a27777ef77d9c1b90c3a6a88"
   },
-  "notes": "Work's immutable CI-built snapshot at facad51e replaces the prior snapshot. The release receipt binds this manifest to Work main CI run 48982258493. Sheet product acceptance and independent PR review remain separate."
+  "notes": "Work's immutable CI-built snapshot at a9832957 replaces the prior snapshot. The release receipt binds this manifest to Work main CI run 49024840471. Sheet product acceptance and independent PR review remain separate."
 }
