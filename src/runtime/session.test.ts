@@ -1745,6 +1745,22 @@ describe("createSheetRuntime", () => {
     const closedRead = await failure(runtime.read());
     expect((closedRead as SheetSessionError).code).toBe("closed");
   });
+
+  it("refuses to explain a stale revision without dispatching or retrying", async () => {
+    const client = Object.assign(new FakeClient(), { explainField: vi.fn() });
+    const { runtime, view } = await opened(client);
+    const edit = runtime.edit(witnessOf(view), IMPACT, { kind: "number", input: "3" });
+    const stale = failure(runtime.explainField(witnessOf(view), IMPACT));
+    const live = await edit;
+
+    expect(await stale).toMatchObject({ code: "stale-witness" });
+    expect(client.explainField).not.toHaveBeenCalled();
+
+    const explanation = { revision: live.revision, target: IMPACT };
+    client.explainField.mockResolvedValueOnce(explanation);
+    expect(await runtime.explainField(witnessOf(live), IMPACT)).toBe(explanation);
+    expect(client.explainField).toHaveBeenCalledExactlyOnceWith(live.revision, IMPACT);
+  });
 });
 
 describe("Work file adapter admission and export", () => {
