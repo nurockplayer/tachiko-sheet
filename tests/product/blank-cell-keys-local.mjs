@@ -1,18 +1,10 @@
-import { execFileSync } from "node:child_process";
 import { expect } from "@playwright/test";
 import { chromium } from "playwright-core";
 import { LOCAL_ORIGIN, installDistRoutes } from "./dist-routes.mjs";
 import { waitForColdHome } from "./home-entry.mjs";
 
-const dist = process.env.WORK_DIST ?? "dist-acceptance";
-if (process.env.WORK_DIST === undefined) {
-  execFileSync("pnpm", ["build:acceptance"], { stdio: "inherit" });
-  if (!process.env.WORK_CHROMIUM) {
-    // The default tachi-run container starts without Chromium's OS libraries.
-    const deps = process.env.TACHI_RUN_OUT_EXCLUDE === undefined ? [] : ["--with-deps"];
-    execFileSync("pnpm", ["exec", "playwright", "install", "--only-shell", ...deps, "chromium"], { stdio: "inherit" });
-  }
-}
+const dist = process.env.WORK_DIST;
+if (!dist) { console.error("BLOCKED: WORK_DIST must name a built product."); process.exit(78); }
 
 const browser = await chromium.launch({ headless: true,
   ...(process.env.WORK_CHROMIUM ? { executablePath: process.env.WORK_CHROMIUM } : {}),
