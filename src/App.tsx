@@ -616,20 +616,6 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
     setView(next);
   }
 
-  async function presentOpeningWindow(next: WorkbookView, totalRows: number): Promise<void> {
-    if (viewRef.current || document.hidden) return;
-    flushSync(() => setOpeningWindow({ view: next, totalRows }));
-    await new Promise<void>(resolve => {
-      let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(finish); });
-      function finish(): void {
-        cancelAnimationFrame(frame);
-        document.removeEventListener("visibilitychange", finish);
-        resolve();
-      }
-      document.addEventListener("visibilitychange", finish);
-    });
-  }
-
   function clearJ4Results(): void {
     j4ResultsRef.current = [];
     setJ4Results([]);
@@ -848,9 +834,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
     presentationDirtyRef.current = false;
     installReport(null);
     syncDirty();
-    // The resident runtime now belongs to the candidate occurrence. Keep its
-    // provenance private until Refresh proves this exact replacement; old
-    // work must not leak into an unconfirmed projection.
+    // Keep candidate provenance private until Refresh confirms the replacement.
     pendingReplacementRef.current = (provenance.importedSource || provenance.importOrigin || provenance.interop || provenance.savedRevision || provenance.presentation)
       ? {
           occurrence: witness?.occurrence ?? null,
@@ -882,16 +866,11 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
     preserveProvenanceCheckpoint = false,
   ): void {
     if (error.operationOutcome === "opened") abandonSalesOccurrenceMarkers();
-    // An unknown Open has no trustworthy candidate identity. Keep only the
-    // recovery checkpoint; candidate source metadata must not leak into the
-    // unconfirmed occurrence. A confirmed Open may retain its own candidate
-    // provenance while its first projection is re-observed.
+    // Only an acknowledged Open can retain candidate provenance.
     failClosedAfterReplacement(error.operationOutcome === "unknown" ? {} : provenance);
     unknownOpenRecoveryRef.current = error.operationOutcome === "unknown";
     provenanceUnconfirmedRef.current = preserveProvenanceCheckpoint;
-    // A successful Open can still lose its first projection/J4 discovery
-    // reply. The candidate occurrence is known, so only its currentness is
-    // unknown; reserve an unknown outcome for an unacknowledged Open.
+    // An acknowledged Open can have unknown freshness and a known outcome.
     setOutcome(error.operationOutcome === "unknown" ? "unknown" : "idle");
     setMessage(
       error.operationOutcome === "unknown"
@@ -937,12 +916,27 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
     setOutcome("idle");
   }
 
-  async function replaceWork(open: () => Promise<WorkbookView>, provenance: ReplacementProvenance = {}): Promise<ReplacementOutcome> {
+  async function replaceWork(open: (present: (view: WorkbookView, totalRows: number) => Promise<void>) => Promise<WorkbookView>, provenance: ReplacementProvenance = {}): Promise<ReplacementOutcome> {
     if (blockUnknownOpenRecovery()) return { kind: "blocked" };
     let next: WorkbookView | null = null;
+    let presented = false;
+    let retainDraft = false;
     checkpointBeforeOpen();
     try {
-      next = await open();
+      next = await open(async (view, totalRows) => {
+        if (viewRef.current || document.hidden) return;
+        presented = true;
+        flushSync(() => setOpeningWindow({ view, totalRows }));
+        await new Promise<void>(resolve => {
+          let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(finish); });
+          function finish(): void {
+            cancelAnimationFrame(frame);
+            document.removeEventListener("visibilitychange", finish);
+            resolve();
+          }
+          document.addEventListener("visibilitychange", finish);
+        });
+      });
       const results = await readJ4Results(next);
       const recoveredReport = provenance.presentation
         ? recoverPresentationAfterAcknowledgedOpen(
@@ -952,9 +946,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
           )
         : null;
       if (provenance.presentation && !recoveredReport) {
-        // A known runtime Open is not an unknown operation, but the paired
-        // host-private presentation is still unconfirmed. Keep the complete
-        // candidate for Refresh instead of publishing a partial saved copy.
+        // Leave the paired workbook and presentation for Refresh to confirm.
         abandonSalesOccurrenceMarkers();
         failClosedAfterReplacement(provenance, next);
         unknownOpenRecoveryRef.current = false;
@@ -970,6 +962,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       clearOpenCheckpoint();
       return { kind: "confirmed" };
     } catch (error) {
+      retainDraft = presented && draftDirtyRef.current;
       if (error instanceof RuntimeStartupError) {
         startupUnavailableRef.current = true;
         setStartupUnavailable(true);
@@ -993,20 +986,18 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
         unknownOpenRecoveryRef.current = false;
         provenanceUnconfirmedRef.current = false;
         clearOpenCheckpoint();
-        // Open was acknowledged; a later J4 discovery/projection failure
-        // leaves freshness unknown, not the Open operation outcome.
         setOutcome("idle");
         setMessage("The new work opened, but its values could not be confirmed. Refresh to read the work again.");
         return { kind: "acknowledged-recovery" };
       }
-      // A known refusal happened before replacement; the old resident and
-      // every piece of its provenance remain authoritative.
+      // A known refusal keeps the previous resident and its provenance.
       unknownOpenRecoveryRef.current = false;
       provenanceUnconfirmedRef.current = false;
       clearOpenCheckpoint();
       throw error;
     } finally {
-      setOpeningWindow(null);
+      if (retainDraft) onDraftChange(true);
+      else setOpeningWindow(null);
     }
   }
 
@@ -1132,7 +1123,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       guardReplacement();
       setMessage(null);
       setCurrentness("pending");
-      if ((await replaceWork(() => runtime.openFiles(files, presentOpeningWindow))).kind !== "confirmed") return;
+      if ((await replaceWork(present => runtime.openFiles(files, present))).kind !== "confirmed") return;
       recoveryDraftRef.current = recoveryDraftAfterBoundary(recoveryDraftRef.current, "replacement");
       importBytesRef.current = null;
     } catch (error) {
@@ -1165,7 +1156,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       const bytes = await readWorkFile(file);
       const companion = await hostFiles.readImportCompanion?.(file, bytes);
       const metadata = await companionMetadata(bytes, companion);
-      const opened = await replaceWork(() => metadata ? runtime.openWorkFile(bytes, metadata) : runtime.openWorkFile(bytes, undefined, presentOpeningWindow),
+      const opened = await replaceWork(present => metadata ? runtime.openWorkFile(bytes, metadata) : runtime.openWorkFile(bytes, undefined, present),
         { importOrigin: metadata ? companion?.origin ?? "imported" : null });
       if (opened.kind !== "confirmed") return;
       if ((companion || viewRef.current?.importMetadata) && (!metadata || !viewRef.current?.importMetadata)) setMessage(IMPORT_COMPANION_NOTE);
@@ -1429,10 +1420,12 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
         importInspection: null, metadata: copy.importedSource.metadata, ledger: copy.importedSource.ledger,
         cleanupPreview: null, downloadStatus: "idle" as const, downloadError: null,
       } : null;
-      const present = presentation || copy.importedSource || savedMetadata ? undefined : presentOpeningWindow;
       if ((await replaceWork(
-        () => copy.kind === "work-file" ? runtime.openWorkFile(copy.bytes, savedMetadata, present)
-          : copy.kind === "opaque" ? runtime.openOpaque(copy.bytes, savedMetadata ?? copy.importedSource?.metadata, present) : runtime.openCanonical(copy.files, copy.importedSource?.metadata, present),
+        present => {
+          const preview = presentation || copy.importedSource || savedMetadata ? undefined : present;
+          return copy.kind === "work-file" ? runtime.openWorkFile(copy.bytes, savedMetadata, preview)
+            : copy.kind === "opaque" ? runtime.openOpaque(copy.bytes, savedMetadata ?? copy.importedSource?.metadata, preview) : runtime.openCanonical(copy.files, copy.importedSource?.metadata, preview);
+        },
         { importedSource: copy.importedSource ?? null, importOrigin: savedMetadata && "importCompanion" in copy ? copy.importCompanion?.origin ?? "imported" : null, interop: candidateInterop, savedRevision: copy.revision, presentation, boundCopy: copy },
       )).kind !== "confirmed") return;
       recoveryDraftRef.current = recoveryDraftAfterBoundary(recoveryDraftRef.current, "replacement");
@@ -2333,7 +2326,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
     } finally {
       detachedReportsRef.current.observeOccurrence(null);
       bindCopy(null, null);
-      viewRef.current = null;
+      setOpeningWindow(null);
       installView(null);
       installJ4DefinitionIds([]);
       clearJ4Results();
@@ -2369,8 +2362,13 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       setCurrentness("pending");
       clearJ4Results();
       const next = await runtime.read();
-      // Discovery is part of the coherent refresh boundary. Do not install a
-      // table projection that has not yet been paired with its J4 inventory.
+      if (openingWindow && (openingWindow.view.occurrence !== next.occurrence || openingWindow.view.revision !== next.revision)) {
+        setCurrentness("unknown");
+        setOutcome("idle");
+        setMessage("The workbook changed during recovery. Copy or cancel your draft before refreshing again.");
+        return;
+      }
+      // A coherent refresh includes the J4 inventory.
       const results = await readJ4Results(next);
       const checkpoint = openRecoveryCheckpointRef.current;
       const pendingReplacement = pendingReplacementRef.current;
@@ -2455,6 +2453,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
         }
       }
       installView(next);
+      setOpeningWindow(null);
       installJ4Results(results);
       observeSalesRevision(next);
       const cleanupContext = cleanupPreviewContextRef.current;
@@ -2532,7 +2531,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
     } catch (error) {
       viewRef.current = null;
       installView(null);
-      if (error instanceof NoResidentWorkError) {
+      if (error instanceof NoResidentWorkError && !openingWindow) {
         // The authoritative reobserve proved that the uncertain occurrence is
         // gone. Discard its dirty/recovery context so normal Open routes can
         // safely establish a fresh occurrence without replaying anything.
@@ -2561,6 +2560,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       }
       throw new Error(describe(error, "The work could not be refreshed."));
     } finally {
+      if (openingWindow && !draftDirtyRef.current) setOpeningWindow(null);
       end();
     }
   }
@@ -2579,6 +2579,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
         previous === "saving" || previous === "failed" ? previous : "not-saved",
       );
     } else {
+      if (openingWindow && currentness === "unknown") setOpeningWindow(null);
       evaluateSavedStatus();
     }
   }

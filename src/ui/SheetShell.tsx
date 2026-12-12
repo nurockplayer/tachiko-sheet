@@ -79,6 +79,7 @@ import { ColumnRuleDialog } from "./ColumnRuleDialog.js";
 import { ColumnAlignmentDialog } from "./ColumnAlignmentDialog.js";
 import { ColumnFormatDialog } from "./ColumnFormatDialog.js";
 import { FormatCellsDialog } from "./FormatCellsDialog.js";
+import { CellFormatControls } from "./CellFormatControls.js";
 import { columnFormatSettlement, nextStripAlignment, nextStripNumberFormat, stripNumberActionDisabled, type StripNumberAction } from "./column-format.js";
 import type { CellStyleChange, DateFormat, NumberFormat } from "../../public/core-kit/runtime/protocol.js";
 import { columnRuleKind } from "./column-rule.js";
@@ -1337,6 +1338,7 @@ export function SheetShell(props: SheetShellProps) {
   }, [commitPending, currentness, editor, props.busy]);
 
   const table = view?.table ?? null;
+  const cellStylingUnavailable = table?.cell_styling.status === "unsupported";
   const renameAvailable = Boolean(onRenameColumn && canRenameColumns(table, interop?.metadata ?? null));
   const importedXlsx = importOrigin ? importOrigin === "xlsx" || importOrigin === "imported" :
     /\.xlsx$/i.test(importedSourceName ?? "") || (!importedSourceName && !!interop?.metadata);
@@ -3095,6 +3097,7 @@ export function SheetShell(props: SheetShellProps) {
 
   const controlsLocked = busy || commitPending || currentness === "unknown";
   const openingRowsLoading = openingWindowRows !== undefined;
+  const openingLoadFailed = openingRowsLoading && currentness === "unknown";
   const [openingCommitPending, setOpeningCommitPending] = useState(false);
   function storedCellEditorLocked(position: GridPosition): boolean {
     return controlsLocked && !(openingRowsLoading && !commitPending && !openingCommitPending &&
@@ -3682,7 +3685,7 @@ export function SheetShell(props: SheetShellProps) {
   }
 
   function cancelEdit(): void {
-    if (controlsLocked || rowCommandPendingRef.current) return;
+    if ((controlsLocked && !openingLoadFailed) || rowCommandPendingRef.current) return;
     const cancelled = editor;
     if (cancelled?.entity === DRAFT_ROW) changeRowDraft(cancelled.field, cancelled.original);
     setEditor(null);
@@ -4309,22 +4312,21 @@ export function SheetShell(props: SheetShellProps) {
 
   const queuedOpeningEditor = useRef<{ instance: number; viewKey: string | null; resume: (commit: () => Promise<boolean>) => void } | null>(null);
   useEffect(() => {
-    if (openingRowsLoading || busy || !queuedOpeningEditor.current) return;
+    if (busy || (openingRowsLoading && !openingLoadFailed) || !queuedOpeningEditor.current) return;
     const queued = queuedOpeningEditor.current;
     queuedOpeningEditor.current = null;
     setOpeningCommitPending(false);
-    // Use the complete row geometry for every submission path, including
-    // formula translation and positional writes.
-    queued.resume(viewKey === queued.viewKey && editorRef.current?.instance === queued.instance
+    queued.resume(!openingRowsLoading && viewKey === queued.viewKey && editorRef.current?.instance === queued.instance
       ? commitEditor : async () => false);
   });
 
   async function commitEditor(): Promise<boolean> {
     const editor = editorRef.current;
-    if (editor && openingRowsLoading && !queuedOpeningEditor.current && !storedCellEditorLocked(editor)) {
+    if (editor && openingRowsLoading && !queuedOpeningEditor.current && (openingLoadFailed || !storedCellEditorLocked(editor))) {
       setOpeningCommitPending(true);
-      return new Promise((resolve, reject) => {
+      return new Promise<boolean>((resolve, reject) => {
         queuedOpeningEditor.current = { instance: editor.instance, viewKey, resume: commit => void commit().then(resolve, reject) };
+        if (openingLoadFailed) void refresh();
       });
     }
     if (!editor || commitPending || controlsLocked || rowCommandPendingRef.current) return false;
@@ -4619,7 +4621,7 @@ export function SheetShell(props: SheetShellProps) {
 
   function formatSelection(change: CellStyleChange): void {
     const position = focusedPosition;
-    if (!position || position.entity === DRAFT_ROW || !table || !witness || !onSetCellStyle || controlsLocked || cellDraftActive || formulaDraftActive) return;
+    if (!position || position.entity === DRAFT_ROW || !table || !witness || !onSetCellStyle || cellStylingUnavailable || controlsLocked || cellDraftActive || formulaDraftActive) return;
     const { rows, selectedColumns } = formatSelectionTargets(position, table);
     void runStripCommand(async () => {
       const result = await onSetCellStyle(witness, table.collection.key, rows, selectedColumns.map(column => column.id), [change]);
@@ -4629,7 +4631,7 @@ export function SheetShell(props: SheetShellProps) {
   }
 
   function openFormatCells(position: GridPosition, trigger: HTMLElement): void {
-    if (!table || !witness || !onSetCellStyle || columnChangesBlocked || stripPendingRef.current || modalInteractionOpen) return;
+    if (!table || !witness || !onSetCellStyle || cellStylingUnavailable || columnChangesBlocked || stripPendingRef.current || modalInteractionOpen) return;
     const { rows, selectedColumns } = formatSelectionTargets(position, table);
     const fields = selectedColumns.map(column => column.id);
     const storedFields = new Set(table.columns.map(column => column.id));
@@ -4753,9 +4755,10 @@ export function SheetShell(props: SheetShellProps) {
       return;
     }
     if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Escape"].includes(event.key) || (event.key === "Enter" && (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey))) tabRunStartRef.current = null;
-    if (!draft && !editor && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && ["b", "i"].includes(event.key.toLowerCase()) && clipboardPosition(event.target)) {
+    const styleKey = event.key.toLowerCase();
+    if (!draft && !editor && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && (styleKey === "b" || styleKey === "i" || (cellStylingUnavailable && styleKey === "u")) && clipboardPosition(event.target)) {
       event.preventDefault();
-      if (!event.repeat) formatSelection({ kind: event.key.toLowerCase() === "b" ? "toggle_bold" : "toggle_italic" });
+      if (!event.repeat && styleKey !== "u") formatSelection({ kind: styleKey === "b" ? "toggle_bold" : "toggle_italic" });
       return;
     }
     // Paste Special: its choices at the cell (Ctrl+Alt+V, or Ctrl+⌘V on a Mac), or values straight away (Ctrl+Shift+V, ⌘⇧V).
@@ -6846,15 +6849,7 @@ export function SheetShell(props: SheetShellProps) {
         {table.native_table_profile ? <p className="ts-hint ts-table-row-note">{saveStatus === "saved" ? "A copy of this work is saved on this device." : "Nothing is saved until you choose Save a copy."}</p> : null}
         <div className="ts-actions ts-row-actions ts-table-row-actions">
           {focusedColumn ? <div role="toolbar" aria-label="Format" className="ts-format-strip">
-            {onSetCellStyle ? <>
-              <button type="button" className="ts-button" aria-label="Bold" disabled={columnChangesBlocked} onMouseDown={event => event.preventDefault()} onClick={() => formatSelection({ kind: "toggle_bold" })}><b>B</b></button>
-              <button type="button" className="ts-button" aria-label="Italic" disabled={columnChangesBlocked} onMouseDown={event => event.preventDefault()} onClick={() => formatSelection({ kind: "toggle_italic" })}><i>I</i></button>
-              <label>Fill <input aria-label="Fill colour" type="color" value={fillColour.toLowerCase()} disabled={columnChangesBlocked} onChange={event => formatSelection({ kind: "fill", color: event.currentTarget.value.toUpperCase() })} /></label>
-              <button type="button" className="ts-button" disabled={columnChangesBlocked} onMouseDown={event => event.preventDefault()} onClick={() => formatSelection({ kind: "fill", color: fillColour.toUpperCase() })}>Apply fill</button>
-              <button type="button" className="ts-button" disabled={columnChangesBlocked} onMouseDown={event => event.preventDefault()} onClick={() => formatSelection({ kind: "fill", color: null })}>No fill</button>
-              <button type="button" className="ts-button" disabled={columnChangesBlocked} onMouseDown={event => event.preventDefault()} onClick={() => formatSelection({ kind: "border", target: "all", value: true })}>All borders</button>
-              <button type="button" className="ts-button" disabled={columnChangesBlocked} onMouseDown={event => event.preventDefault()} onClick={() => formatSelection({ kind: "border", target: "all", value: false })}>No borders</button>
-            </> : null}
+            {onSetCellStyle ? <CellFormatControls fillColour={fillColour} cellStylingUnavailable={cellStylingUnavailable} columnChangesBlocked={columnChangesBlocked} formatSelection={formatSelection} /> : null}
             {onSetColumnAlignment ? ([ ["left", "Align left", "≡←"], ["center", "Align center", "≡"], ["right", "Align right", "→≡"] ] as const).map(([value, label, glyph]) => <button key={value} type="button" className="ts-button" aria-label={label} title={label} aria-pressed={focusedColumn.style?.alignment === value} aria-disabled={stripPending || undefined} disabled={(columnChangesBlocked && !stripPending) || !witness} onClick={() => {
               if (!witness) return;
               void runStripCommand(() => onSetColumnAlignment(witness, table.collection.key, focusedColumn.id, nextStripAlignment(focusedColumn.style?.alignment, value)), focusedColumnName, true);
@@ -7845,7 +7840,7 @@ export function SheetShell(props: SheetShellProps) {
         </div> : null}
         {controlsLocked ? (
           <p className="ts-hint ts-operation-notice" id={lockNoteId} role="note">
-            {currentness === "unknown" ? "The current work is not confirmed. Use Refresh to recheck it before editing."
+            {currentness === "unknown" ? openingLoadFailed ? "Press Enter to refresh and apply your draft, or Escape to cancel it." : "The current work is not confirmed. Use Refresh to recheck it before editing."
               : openingRowsLoading ? "Loading the remaining rows. You can edit loaded cells."
               : "An operation is in progress; editing is disabled until it finishes."}
           </p>
