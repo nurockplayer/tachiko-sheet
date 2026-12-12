@@ -5,6 +5,7 @@ import type {
   CanonicalTreeExport,
   CollectionSummary,
   FieldBatchProjection,
+  FieldExplanationProjection,
   FieldTarget,
   PasteCellInput,
   PublicationProjection,
@@ -180,6 +181,7 @@ export interface SheetRuntime {
   read(): Promise<WorkbookView>;
   selectCollection(witness: ViewWitness, collection: string): Promise<WorkbookView>;
   readFields(witness: ViewWitness, targets: FieldTarget[]): Promise<FieldBatchProjection>;
+  explainField(witness: ViewWitness, target: FieldTarget): Promise<FieldExplanationProjection>;
   edit(witness: ViewWitness, target: FieldTarget, edit: ScalarEdit): Promise<WorkbookView>;
   editConfirmed(witness: ViewWitness, target: FieldTarget, edit: ScalarEdit): Promise<ConfirmedPublication>;
   trackerHistory(witness: ViewWitness, direction: "undo" | "redo"): Promise<ConfirmedPublication>;
