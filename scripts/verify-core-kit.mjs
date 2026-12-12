@@ -15,6 +15,13 @@ import { fetchCoreKit } from './core-kit-fetch.mjs';
 const qualifiedArtifacts = [
   {
     // The immutable snapshot's release receipt binds its manifest to Work main CI.
+    sourceCommit: 'facad51e30d7744a8b705ce7adf1bc7dadc6cbf5',
+    artifactManifestSha256: '788a5ae8559f86def8eaa6193483c4d5e52e2e176bbe009607744911c4b59cba',
+    review: 'https://github.com/nurockplayer/tachiko-work/releases/tag/core-kit-facad51e30d7744a8b705ce7adf1bc7dadc6cbf5',
+    handback: 'https://github.com/nurockplayer/tachiko-work/releases/tag/core-kit-facad51e30d7744a8b705ce7adf1bc7dadc6cbf5',
+  },
+  {
+    // The immutable snapshot's release receipt binds its manifest to Work main CI.
     sourceCommit: '64f201e24214a8067655fdbfcc2a5a37d3b317d0',
     artifactManifestSha256: 'b5d91cfe7a77aa0f6e3d1bf47ea271954f66e8c33fd80cbe92bc60c4d7c8d132',
     review: 'https://github.com/nurockplayer/tachiko-work/releases/tag/core-kit-64f201e24214a8067655fdbfcc2a5a37d3b317d0',
