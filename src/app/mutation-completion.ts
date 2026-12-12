@@ -6,13 +6,13 @@ import { rowSource } from "../ui/row-source.js";
 import { capacityMessage } from "../ui/capacity-message.js";
 import { constraintMessage } from "../ui/constraint-message.js";
 import { PublishedProjectionRecoveryError, SheetSessionError } from "../runtime/session.js";
-import { confirmHistoryCommand, confirmScalarHistory, emptyLocalHistory, type LocalHistorySnapshot } from "../application/local-history.js";
+import { confirmHistoryCommand, confirmScalarHistory, emptyLocalHistory, workHistoryStepCount, type LocalHistorySnapshot } from "../application/local-history.js";
 
 type ResultSnapshot = { definitionIds: string[]; results: KeyedGroupedSumResult[] };
 type TrackedCommand = { witness: ViewWitness; dispatch(): Promise<ConfirmedPublication> } & (
   | { kind: "scalar"; edit: ScalarEdit }
   | { kind: "rows"; retainedInput?: string; worksheetLifecycle?: true; verbatimRefusal?: true }
-  | { kind: "history"; direction: "undo" | "redo" }
+  | { kind: "history"; direction: "undo" | "redo"; continuingGroup?: boolean }
 );
 export type MutationCommand = TrackedCommand
   | { kind: "cleanup"; witness: ViewWitness; recordHistory: boolean; dispatch(): Promise<ConfirmedPublication> }
@@ -194,7 +194,7 @@ export function createMutationCompletion(port: MutationCompletionPort) {
         published = true;
         const history = port.state().history;
         port.installHistory(command.kind === "history"
-          ? confirmHistoryCommand(history, confirmed.view, confirmed.publication, command.direction)
+          ? confirmHistoryCommand(history, confirmed.view, confirmed.publication, command.direction, command.continuingGroup)
           : confirmScalarHistory(history, confirmed.view, confirmed.publication, true));
         // Undo/Redo may legitimately remove or restore a saved definition.
         // readResults reads the authoritative complete post-history inventory.
@@ -294,6 +294,21 @@ export function createMutationCompletion(port: MutationCompletionPort) {
       port.dropResult(definitionId); port.setCurrentness("current"); port.setOutcome("idle"); port.setMessage(null); return false;
     } finally { finish(); }
   }
+  async function runWorkHistory(direction: "undo" | "redo", dispatch: (witness: ViewWitness) => Promise<ConfirmedPublication>, finish: () => void): Promise<FieldTarget | null> {
+    try {
+      const count = workHistoryStepCount(port.state().history[direction].at(-1));
+      let focusTarget: FieldTarget | null = null;
+      for (let index = 0; index < count; index++) {
+        const { occurrence, revision } = port.state().view!;
+        const witness = { occurrence, revision };
+        const result = await run({ kind: "history", witness, direction, dispatch: () => dispatch(witness), continuingGroup: index > 0 });
+        if (result.kind !== "published") return null;
+        focusTarget = result.focusTarget;
+      }
+      return focusTarget;
+    } finally { finish(); }
+  }
+
   function save(live: ViewWitness, snapshotRevision: string, receipt: SaveReceipt): boolean {
     const stillCurrent = saveCompletionIsCurrent(live, port.state().view, snapshotRevision, receipt.revision);
     if (stillCurrent) port.acceptSave(live.occurrence, receipt);
@@ -308,7 +323,7 @@ export function createMutationCompletion(port: MutationCompletionPort) {
     port.markNotSaved();
   }
   return {
-    run, recover, refreshSummary, save, confirmCoordinatedPublication,
+    run, runWorkHistory, recover, refreshSummary, save, confirmCoordinatedPublication,
     newTable: (dispatch: Parameters<typeof completeNewTable>[0], unconfirmed: Error, finish: () => void = () => {}, failure: (error: unknown) => unknown = error => error) => completeNewTable(dispatch, { ...port.newTable, markDirty: port.markDirty }, unconfirmed, finish, failure),
   };
 }

@@ -94,4 +94,13 @@ describe("time-formatted columns", () => {
     view.table.column_totals = { "c-impact": 22 / 24 };
     expect(render({ view })).toMatch(/data-testid="total:c-impact"[^>]*>22:00<\/td>/);
   });
+
+  it("renders an elapsed time column's total past 24 hours", () => {
+    const view = makeView();
+    view.table.native_table_profile = true;
+    const column = view.table.columns.find(column => column.id === "c-impact")!;
+    column.number_format = { kind: { type: "time", pattern: "[h]:mm" }, decimals: 0, thousands_separator: false };
+    view.table.column_totals = { "c-impact": 27 / 24 };
+    expect(render({ view })).toMatch(/data-testid="total:c-impact"[^>]*>27:00<\/td>/);
+  });
 });

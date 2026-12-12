@@ -69,4 +69,11 @@ describe("SelectionStatisticsBar", () => {
       expect(html).toContain(`data-testid="selection-${key}">${value}</span>`);
     }
   });
+  it("shows elapsed time sums past 24 hours and leaves counts as plain numbers", () => {
+    const times = { ...statistics, count: 3, sum: 27 / 24, average: 9 / 24, min: 7.5 / 24, max: 10 / 24 };
+    const html = renderToStaticMarkup(<SelectionStatisticsBar statistics={times}
+      format={{ kind: { type: "time", pattern: "[h]:mm" }, decimals: 0, thousands_separator: false }} />);
+    expect(html).toContain('data-testid="selection-sum">27:00</span>');
+    expect(html).toContain('data-testid="selection-count">3</span>');
+  });
 });

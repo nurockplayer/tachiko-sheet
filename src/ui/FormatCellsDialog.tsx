@@ -6,8 +6,9 @@ import { Modal } from "./Modal.js";
 
 type Setting = "" | "on" | "off";
 
-export function FormatCellsDialog({ numberFormat, numberUnavailable, numberColumnCount, composing, onStyles, onNumber, onCancel, onSuccess }: {
+export function FormatCellsDialog({ numberFormat, canResetNumberFormat, numberUnavailable, numberColumnCount, composing, onStyles, onNumber, onCancel, onSuccess }: {
   numberFormat?: NumberFormat;
+  canResetNumberFormat: boolean;
   numberUnavailable: string | null;
   numberColumnCount: number;
   composing(): boolean;
@@ -91,9 +92,9 @@ export function FormatCellsDialog({ numberFormat, numberUnavailable, numberColum
         <label>Decimal places <input type="number" min="0" max="10" value={number.decimals} onChange={event => setNumber({ ...number, decimals: event.currentTarget.value })} /></label>
         <label><input type="checkbox" checked={number.thousandsSeparator} onChange={event => setNumber({ ...number, thousandsSeparator: event.currentTarget.checked })} /> Thousands separator</label>
         <button className="ts-button" type="submit">Apply number format</button>
-        {numberFormat ? <button className="ts-button" type="button" onClick={() => void apply(() => onNumber(null))}>Reset to default</button> : null}
+        {canResetNumberFormat ? <button className="ts-button" type="button" onClick={() => void apply(() => onNumber(null))}>Reset to default</button> : null}
       </fieldset>
-      {numberUnavailable ? <p id={id} className="ts-subtle">{numberUnavailable}</p> : numberColumnCount > 1 ? <p className="ts-subtle">Undo restores one column at a time.</p> : null}
+      {numberUnavailable ? <p id={id} className="ts-subtle">{numberUnavailable}</p> : numberColumnCount > 1 ? <p className="ts-subtle">Applying a number format creates one Undo step per column.</p> : null}
     </form>
     {error ? <p className="ts-dialog-error" role="alert">{error}</p> : null}
     <div className="ts-dialog-actions"><button className="ts-button" type="button" disabled={pending} onClick={onCancel}>Cancel</button></div>

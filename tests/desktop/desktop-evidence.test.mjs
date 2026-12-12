@@ -253,10 +253,12 @@ test('workflow preserves gates, timeouts, permissions and exact narrow upload pa
       `production retention must finish before E2E work: ${retentionOrder[index - 1]} precedes ${retentionOrder[index]}`);
   }
   assert.ok(workflow.indexOf('mjs e2e-identity') < workflow.indexOf('mjs lifecycle'));
-  assert.equal((workflow.match(/uses: actions\/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02/g) ?? []).length, 3);
-  assert.equal((workflow.match(/retention-days: 14/g) ?? []).length, 3);
+  // Three evidence uploads plus the failure-only macOS installer smoke diagnostics (#666).
+  assert.equal((workflow.match(/uses: actions\/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02/g) ?? []).length, 4);
+  assert.equal((workflow.match(/retention-days: 14/g) ?? []).length, 4);
   assert.equal((workflow.match(/if-no-files-found: error/g) ?? []).length, 3);
-  assert.equal((workflow.match(/github.run_attempt/g) ?? []).length, 3);
+  assert.equal((workflow.match(/github.run_attempt/g) ?? []).length, 4);
+  assert.match(workflow, /if: \$\{\{ failure\(\) && steps\.installer-smoke\.outcome == 'failure' \}\}\n        uses: actions\/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\.6\.2\n        with:\n          name: sheet-macos-installer-smoke-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}\n          retention-days: 14\n          path: installer-smoke-diagnostics\/\n/);
   const paths = [...workflow.matchAll(/^            (desktop-evidence\/[^\n]+)$/gm)].map(match => match[1]);
   assert.deepEqual(paths, [...productionFiles.map(file => `desktop-evidence/production/${file}`), ...lifecycleFiles.map(file => `desktop-evidence/e2e/${file}`)]);
   assert.doesNotMatch(workflow, /continue-on-error|permissions: write|upload-artifact@main/);

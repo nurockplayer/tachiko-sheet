@@ -32,9 +32,58 @@ export function fillSeries(values: readonly FieldProjection["stored"][], toggle:
   if (first.kind === "number" && values.every(value => value?.kind === "number")) {
     if ((values.length === 1) !== toggle) return;
     const round = (value: number) => Number.isInteger(value) ? value : Number(value.toPrecision(15));
-    const step = values.length > 1 ? round(values[1]!.value - first.value) : 1;
-    if (values.every((value, index) => value.value === round(first.value + step * index))) {
-      return index => String(round(first.value + step * index));
+    const integerSeeds = values.every(value => Number.isInteger(value.value));
+    if (integerSeeds) {
+      const start = BigInt(first.value);
+      const interval = BigInt(values[1]?.value ?? first.value) - start;
+      if (!values.every((value, index) => BigInt(value.value) === start + interval * BigInt(index))) return;
+      const step = values[1] ? values[1].value - first.value : 1;
+      return index => String(first.value + step * index);
+    }
+
+    // Align the stored numbers' shortest decimal strings to a common scale.
+    const decimals = values.map(({ value }) => {
+      const [mantissa, exponent = "0"] = String(value).split("e");
+      const fraction = mantissa!.split(".")[1] ?? "";
+      return { units: BigInt(mantissa!.replace(".", "")), places: fraction.length - Number(exponent) };
+    });
+    const decimalPlaces = decimals.reduce((max, decimal) => Math.max(max, decimal.places), 0);
+    const scaled = decimals.map(({ units, places }) => units * 10n ** BigInt(decimalPlaces - places));
+    const start = scaled[0]!;
+    const interval = scaled.length > 1 ? scaled[1]! - start : 10n ** BigInt(decimalPlaces);
+    if (scaled.every((value, index) => value === start + interval * BigInt(index))) {
+      return index => String(Number(`${start + interval * BigInt(index)}e-${decimalPlaces}`));
+    }
+    if (values.some(value => value.value !== round(value.value))) {
+      const floatInterval = values[1]!.value - first.value;
+      if (values.every((value, index) => index === 0 || value.value - values[index - 1]!.value === floatInterval)) {
+        return index => String(first.value + floatInterval * index);
+      }
+      return;
+    }
+
+    // Span ordinary decimal seeds to avoid accumulating rounding in the first interval.
+    const stepIndex = values.length - 1;
+    const step = (values[stepIndex]!.value - first.value) / stepIndex;
+    const fits = values.every((value, index) => {
+      // Exact repeats must agree with whether the fitted step is zero.
+      if (index > 0 && (value.value === values[index - 1]!.value) !== (step === 0)) return false;
+      const expected = first.value + step * index;
+      const magnitude = Math.max(Math.abs(first.value), Math.abs(value.value));
+      return Math.abs(value.value - expected) <= magnitude * 1e-15;
+    });
+    if (fits) {
+      const fillStep = round(step);
+      return index => {
+        const value = first.value + fillStep * index;
+        const [mantissa, exponent = "0"] = value.toExponential().split("e");
+        // Convert the seeds' decimal place to significant digits at this magnitude.
+        const digits = decimalPlaces + Number(exponent) + 1;
+        if (digits >= 15) return String(round(value));
+        if (digits > 0) return String(Number(value.toPrecision(digits)));
+        const units = (Number(mantissa) * 10 ** (digits - 1)).toFixed(0);
+        return String(Number(`${units}e-${decimalPlaces}`));
+      };
     }
   }
   if (toggle) return;

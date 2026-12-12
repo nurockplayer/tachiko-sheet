@@ -5,7 +5,8 @@ export const KNOWN_HISTORY_LIMIT = 64;
 
 type HistoryDirection = "undo" | "redo";
 export type ViewHistoryChange = (direction: HistoryDirection) => void;
-type HistoryStep = "work" | ViewHistoryChange;
+// Groups count consecutive Work publications. Work owns each inverse edit.
+type HistoryStep = "work" | number | ViewHistoryChange;
 
 export interface LocalHistorySnapshot {
   occurrence: string | null;
@@ -26,7 +27,21 @@ function moveHistoryStep(current: LocalHistorySnapshot, direction: HistoryDirect
   const step = current[direction].at(-1);
   if (!step) throw new Error(`No local ${direction} step to move.`);
   const opposite = direction === "undo" ? "redo" : "undo";
-  return { ...current, [direction]: current[direction].slice(0, -1), [opposite]: [...current[opposite], step] };
+  const remaining = current[direction].slice(0, -1);
+  if (typeof step === "number") remaining.push(step === 2 ? "work" : step - 1);
+  return { ...current, [direction]: remaining, [opposite]: [...current[opposite], typeof step === "number" ? "work" : step] };
+}
+
+export function workHistoryStepCount(step: HistoryStep | undefined): number {
+  return typeof step === "number" ? step : step === "work" ? 1 : 0;
+}
+
+export function groupLatestWorkSteps(current: LocalHistorySnapshot, direction: HistoryDirection = "undo"): LocalHistorySnapshot {
+  const steps = current[direction];
+  const previous = workHistoryStepCount(steps.at(-2));
+  const latest = workHistoryStepCount(steps.at(-1));
+  if (!previous || !latest) return current;
+  return { ...current, [direction]: [...steps.slice(0, -2), previous + latest] };
 }
 
 export function applyViewHistory(current: LocalHistorySnapshot, direction: HistoryDirection): LocalHistorySnapshot | null {
@@ -59,8 +74,8 @@ export function confirmScalarHistory(
 ): LocalHistorySnapshot {
   if (!sameOccurrencePublication(current, view, publication) || !admitted) return emptyLocalHistory(view);
   // Once Work evicts its oldest step, the timeline cannot cross that step.
-  const atCapacity = current.undo.filter(step => step === "work").length === KNOWN_HISTORY_LIMIT;
-  const undo = atCapacity ? current.undo.slice(current.undo.indexOf("work") + 1) : current.undo;
+  const atCapacity = current.undo.reduce<number>((count, step) => count + workHistoryStepCount(step), 0) === KNOWN_HISTORY_LIMIT;
+  const undo = atCapacity ? current.undo.slice(current.undo.findIndex(step => workHistoryStepCount(step) > 0) + 1) : current.undo;
   return {
     occurrence: view.occurrence,
     revision: view.revision,
@@ -74,7 +89,9 @@ export function confirmHistoryCommand(
   view: WorkbookView,
   publication: PublicationProjection,
   direction: HistoryDirection,
+  continuingGroup = false,
 ): LocalHistorySnapshot {
   if (!sameOccurrencePublication(current, view, publication)) return emptyLocalHistory(view);
-  return { ...moveHistoryStep(current, direction), revision: view.revision };
+  const moved = { ...moveHistoryStep(current, direction), revision: view.revision };
+  return continuingGroup ? groupLatestWorkSteps(moved, direction === "undo" ? "redo" : "undo") : moved;
 }
