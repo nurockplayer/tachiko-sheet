@@ -218,9 +218,18 @@ jobs:
         run: bash scripts/installer-smoke/setup-ci.sh
 
       - name: Smoke the installed DMG (macOS)
+        id: installer-smoke-macos
         if: runner.os == 'macOS'
         shell: bash
         run: bash scripts/installer-smoke/macos.sh release-assets/*.dmg
+
+      - name: Retain macOS installer smoke diagnostics (7 days)
+        if: ${{ failure() && steps.installer-smoke-macos.outcome == 'failure' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sheet-release-macos-installer-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          path: installer-smoke-diagnostics/
 
       - name: Smoke the installed deb and AppImage (Linux)
         if: runner.os == 'Linux'
