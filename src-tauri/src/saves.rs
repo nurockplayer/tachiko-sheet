@@ -759,7 +759,10 @@ fn check_workbook_locks(folder: &Path, file_name: &OsStr) -> Result<(), WriteErr
         match std::fs::metadata(folder.join(&lock_name)) {
             Ok(metadata) if metadata.is_file() => return Err(WriteError::WorkbookLocked(lock_name)),
             Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(NAME_TOO_LONG) => {}
+            // A marker whose name cannot exist on this filesystem (Windows reports ERROR_INVALID_NAME) is no marker.
+            Err(error)
+                if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidFilename)
+                    || error.raw_os_error() == Some(NAME_TOO_LONG) => {}
             Err(error) => return Err(WriteError::NotSaved(error)),
         }
     }
