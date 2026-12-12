@@ -21,7 +21,7 @@
 //!   folder flushed. An in-place Save moves the displaced file to the OS Trash.
 
 use std::collections::{HashMap, VecDeque};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -746,6 +746,26 @@ pub fn write_new(bytes: &[u8], destination: &Path) -> Result<(), WriteError> {
     write_at(bytes, destination, None, move_to_trash).map(|_| ())
 }
 
+fn check_workbook_locks(folder: &Path, file_name: &OsStr) -> Result<(), WriteError> {
+    #[cfg(unix)]
+    const NAME_TOO_LONG: i32 = libc::ENAMETOOLONG;
+    #[cfg(windows)]
+    const NAME_TOO_LONG: i32 = windows_sys::Win32::Foundation::ERROR_FILENAME_EXCED_RANGE as i32;
+
+    for (prefix, suffix) in [("~$", ""), (".~lock.", "#")] {
+        let mut lock_name = OsString::from(prefix);
+        lock_name.push(file_name);
+        lock_name.push(suffix);
+        match std::fs::metadata(folder.join(&lock_name)) {
+            Ok(metadata) if metadata.is_file() => return Err(WriteError::WorkbookLocked(lock_name)),
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(NAME_TOO_LONG) => {}
+            Err(error) => return Err(WriteError::NotSaved(error)),
+        }
+    }
+    Ok(())
+}
+
 fn write_at(
     bytes: &[u8],
     destination: &Path,
@@ -771,7 +791,11 @@ fn write_at(
     };
     // Looked at without opening or following it.
     let original = match opened {
-        Some(opened) => Some(opened.unchanged().map_err(not_saved)?),
+        Some(opened) => {
+            // A writer holding the workbook can deny our writable reopen.
+            check_workbook_locks(folder, file_name)?;
+            Some(opened.unchanged().map_err(not_saved)?)
+        }
         None if std::fs::symlink_metadata(destination).is_ok() => return Err(WriteError::Exists),
         None => None,
     };
@@ -819,17 +843,7 @@ fn write_at(
             if candidate.id != ours {
                 return Err(not_saved(io::Error::other("the temporary file was replaced by another program")));
             }
-            for (prefix, suffix) in [("~$", ""), (".~lock.", "#")] {
-                let mut lock_name = OsString::from(prefix);
-                lock_name.push(file_name);
-                lock_name.push(suffix);
-                match std::fs::metadata(folder.join(&lock_name)) {
-                    Ok(metadata) if metadata.is_file() => return Err(WriteError::WorkbookLocked(lock_name)),
-                    Ok(_) => {}
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(not_saved(error)),
-                }
-            }
+            check_workbook_locks(folder, file_name)?;
             return displace(&temporary, &opened.path)
                 .map(|displaced| Some((opened, candidate, displaced)));
         }
@@ -910,6 +924,8 @@ mod tests {
         std::fs::write(&destination, b"original").unwrap();
         let opened = OpenedXlsx::capture(&destination, &File::open(&destination).unwrap()).unwrap();
         std::fs::write(dir.join(lock_name), b"lock").unwrap();
+        #[cfg(windows)]
+        let held = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(&destination).unwrap();
 
         let mut trash_called = false;
         let result = write_at(b"Sheet's export", &destination, Some(&opened), |_| {
@@ -924,6 +940,8 @@ mod tests {
         assert_eq!(std::fs::read(&destination).unwrap(), b"original");
         assert_eq!(FileStamp::at(&destination).unwrap(), opened.stamp);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        #[cfg(windows)]
+        drop(held);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -939,9 +957,14 @@ mod tests {
 
     #[test]
     fn xlsx_lock_missing_or_for_another_workbook_allows_in_place_save() {
-        for (label, lock_name) in [("xlsx-no-lock", None), ("xlsx-other-lock", Some("~$Other.xlsx"))] {
+        let long_name = format!("{}.xlsx", "a".repeat(245));
+        for (label, workbook, lock_name) in [
+            ("xlsx-no-lock", "Budget.xlsx", None),
+            ("xlsx-other-lock", "Budget.xlsx", Some("~$Other.xlsx")),
+            ("xlsx-long-name", long_name.as_str(), None),
+        ] {
             let dir = scratch(label);
-            let destination = dir.join("Budget.xlsx");
+            let destination = dir.join(workbook);
             let trashed = dir.join("trashed.xlsx");
             std::fs::write(&destination, b"original").unwrap();
             let opened = OpenedXlsx::capture(&destination, &File::open(&destination).unwrap()).unwrap();
