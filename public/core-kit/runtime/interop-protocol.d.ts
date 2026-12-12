@@ -76,6 +76,10 @@ export type ImportSelection = {
         name: string;
         field_type: ImportFieldType;
     }>>;
+    /** CSV only. Takes precedence over the filename stem. */
+    worksheet_name?: string;
+    /** CSV only. Used to derive the worksheet name when no name is supplied. */
+    source_filename?: string;
 };
 export type InteropMetadata = {
     version: 1;
@@ -155,7 +159,9 @@ export type SpreadsheetOperation = {
     type: "import";
     format: SpreadsheetFormat;
     csv_options: ImportOptions;
-    selection: ImportSelection;
+    selection: Omit<ImportSelection, "worksheet_name" | "source_filename">;
+    worksheet_name?: string | undefined;
+    source_filename?: string | undefined;
     occurrence_id: string;
     install: boolean;
     profile?: "working_size";

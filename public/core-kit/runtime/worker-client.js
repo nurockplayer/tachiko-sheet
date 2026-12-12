@@ -62,26 +62,34 @@ export class WorkerDesignerClient {
     }
     async importSpreadsheet(bytes, format, csvOptions, selection, validate) {
         const occurrence_id = freshOccurrenceId();
-        const operation = { type: "import", format, csv_options: csvOptions, selection, occurrence_id, install: false };
-        const preview = await this.#spreadsheet(operation, bytes);
+        // Read the selection at each phase: validate may change it before install.
+        const operation = (install) => {
+            const { worksheet_name, source_filename, ...columns } = selection;
+            return { type: "import", format, csv_options: csvOptions, selection: columns, worksheet_name, source_filename, occurrence_id, install };
+        };
+        const preview = await this.#spreadsheet(operation(false), bytes);
         if (preview.status !== "ok")
             throw new Error("Expected spreadsheet import preview.");
         const candidate = expectResponse("imported", preview.response);
         validate?.(candidate);
-        const reply = await this.#spreadsheet({ ...operation, install: true }, bytes);
+        const reply = await this.#spreadsheet(operation(true), bytes);
         if (reply.status !== "ok")
             throw new Error("Expected spreadsheet import.");
         return expectResponse("imported", reply.response);
     }
     async importSpreadsheetWorkingSize(bytes, format, csvOptions, selection, validate) {
         const occurrence_id = freshOccurrenceId();
-        const operation = { type: "import", format, csv_options: csvOptions, selection, occurrence_id, install: false, profile: "working_size" };
-        const preview = await this.#spreadsheet(operation, bytes);
+        // Read the selection at each phase: validate may change it before install.
+        const operation = (install) => {
+            const { worksheet_name, source_filename, ...columns } = selection;
+            return { type: "import", format, csv_options: csvOptions, selection: columns, worksheet_name, source_filename, occurrence_id, install, profile: "working_size" };
+        };
+        const preview = await this.#spreadsheet(operation(false), bytes);
         if (preview.status !== "ok")
             throw new Error("Expected spreadsheet import preview.");
         const candidate = expectResponse("imported_window", preview.response);
         validate?.(candidate);
-        const reply = await this.#spreadsheet({ ...operation, install: true }, bytes);
+        const reply = await this.#spreadsheet(operation(true), bytes);
         if (reply.status !== "ok")
             throw new Error("Expected spreadsheet import.");
         return expectResponse("imported_window", reply.response);
@@ -588,6 +596,9 @@ export class WorkerDesignerClient {
     }
     async copyFormula(expectedRevision, request) {
         return expectResponse("published", await this.#command({ ...request, type: "copy_formula", expected_revision: expectedRevision }));
+    }
+    async copyFormulaAt(expectedRevision, request) {
+        return expectResponse("published", await this.#command({ ...request, type: "copy_formula_at", expected_revision: expectedRevision }));
     }
     async updateFormula(expectedRevision, target, source, authored) {
         return expectResponse("published", await this.#command({
