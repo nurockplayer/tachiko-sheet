@@ -90,6 +90,25 @@ export async function runInsertionLimitFocusCases({ page, ready, projection, che
         checks.push(`insertion-limit-9999-to-10000-${submit === "Enter" ? "enter" : "button"}-${newer ? `newer-${newer}-focus-preserved` : "inserted-cell-focused"}`);
       }
     }
+    // #715: a refused keyboard Insert Rows near the top of a long table must be
+    // visible where the user acted, not in the draft footer below the grid.
+    const headers = page.locator("tbody tr.ts-row th");
+    await headers.nth(0).click();
+    await headers.nth(1).click({ modifiers: ["Shift"] });
+    const anchor = page.getByTestId(`cell:${before.rows[0].id}:${before.columns[0].id}`);
+    await anchor.focus();
+    const rowsBefore = (await projection(page)).rows;
+    await anchor.press("Control+=");
+    await settle();
+    const refusal = page.locator('[role="alert"]').filter({ hasText: "Nothing was changed." });
+    await refusal.waitFor();
+    const box = await refusal.boundingBox();
+    const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    assert.ok(box && box.y >= 0 && box.y + box.height <= viewport.height && box.x >= 0 && box.x < viewport.width,
+      `keyboard Insert Rows refusal is inside the viewport (box ${JSON.stringify(box)}, viewport ${JSON.stringify(viewport)})`);
+    assert.deepEqual((await projection(page)).rows, rowsBefore, "refused insert changes nothing");
+    assert.equal(await anchor.evaluate(node => document.activeElement === node), true, "focus stays where the user acted");
+    checks.push("insertion-limit-keyboard-insert-rows-refusal-visible-in-viewport");
     await action("Close project").click();
     const unsaved = page.getByRole("dialog", { name: "Unsaved work", exact: true });
     if (await unsaved.count()) await unsaved.getByRole("button", { name: "Close without saving", exact: true }).click();

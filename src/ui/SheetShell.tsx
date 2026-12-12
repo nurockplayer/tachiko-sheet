@@ -58,7 +58,7 @@ import { CSV_DELIMITER_LABELS, CSV_ENCODING_LABELS, type CsvDelimiter, type CsvE
 import { edgeAddress, homeEndAddress, pageAddress, todayIsoDate, tabRunAfterMove, tabRunEnterTarget } from "./grid-navigation.js";
 import { rowInsertFocusTarget } from "./row-insert-focus.js";
 import { blankCellCommitOffset, focusWrittenCell, startBlankCellEdit } from "./blank-cell-keys.js";
-import { NATIVE_INSERTION_ROW_LIMIT, nativeInsertionLimitReached } from "../runtime/native-insertion-limit.js";
+import { NATIVE_INSERTION_ROW_LIMIT, nativeInsertionFits, nativeInsertionLimitReached } from "../runtime/native-insertion-limit.js";
 import { isTableSwitchShortcut, tableTabIndex, tableTabName } from "./workbook-tabs.js";
 import { historyCommandForKey } from "./history-keyboard.js";
 import { Modal } from "./Modal.js";
@@ -834,7 +834,7 @@ export function SheetShell(props: SheetShellProps) {
     rows: CellStyleRows; fields: string[]; numberFields: string[]; numberResetFields: string[]; numberFormat?: NumberFormat; numberUnavailable: string | null;
   } | null>(null);
   const [rowDraft, setRowDraft] = useState<RowDraft | null>(null);
-  const [rowError, setRowError] = useState<{ message: string; fields?: string[]; missing?: boolean } | null>(null);
+  const [rowError, setRowError] = useState<{ message: string; fields?: string[]; missing?: boolean; aboveGrid?: boolean } | null>(null);
   const rowDraftActive = rowDraft !== null && (rowDraft.needsReview === true || hasDraftInput(rowDraft.values));
   const rowCommandPendingRef = useRef(false);
   const [rowInsertFocus, setRowInsertFocus] = useState<{
@@ -5938,18 +5938,16 @@ export function SheetShell(props: SheetShellProps) {
     } catch (error) { setRowError({ message: explain(error, "The row request could not be confirmed. Refresh before trying again.") }); }
     finally { rowCommandPendingRef.current = false; setCommitPending(false); }
   }
-
   async function insertSelectedRows(): Promise<void> {
-    if (!view || !witness || !onInsertRow || !wholeRowRange || !rowInsertAnchor || insertionLimitReached || columnChangesBlocked || rowInsertBlocked()) return;
-    rowCommandPendingRef.current = true;
-    setCommitPending(true);
-    setRowError(null);
+    if (!view || !witness || !onInsertRow || !wholeRowRange || !rowInsertAnchor || columnChangesBlocked || rowInsertBlocked()) return;
+    const count = wholeRowRange.bottom - wholeRowRange.top + 1;
+    if (!nativeInsertionFits(storedRowCount, count)) { setRowError({ message: NATIVE_INSERTION_LIMIT_MESSAGE, aboveGrid: true }); return; }
+    rowCommandPendingRef.current = true; setCommitPending(true); setRowError(null);
     try {
-      const count = wholeRowRange.bottom - wholeRowRange.top + 1;
       const result = await onInsertRow(witness, view.table.collection.key, [], rowInsertAnchor, count);
       if (result.kind === "confirmed") keepGridRows(result.addedEntities ?? []);
-      else if (result.kind === "refused") setRowError({ message: result.message });
-    } catch (error) { setRowError({ message: explain(error, "The row request could not be confirmed. Refresh before trying again.") }); }
+      else if (result.kind === "refused") setRowError({ message: result.message, aboveGrid: true });
+    } catch (error) { setRowError({ message: explain(error, "The row request could not be confirmed. Refresh before trying again."), aboveGrid: true }); }
     finally { rowCommandPendingRef.current = false; setCommitPending(false); }
   }
 
@@ -6727,7 +6725,7 @@ export function SheetShell(props: SheetShellProps) {
               <button type="button" className="ts-button" disabled={controlsLocked || cellDraftActive || formulaDraftActive || currentness !== "current" || rowDraft?.needsReview === true} onClick={() => void addRow()}>Add row</button>
               <button type="button" className="ts-button ts-button--ghost" disabled={controlsLocked || cellDraftActive || formulaDraftActive} onClick={discardRowDraft}>Discard</button>
               {rowDraftActive ? <span className="ts-hint">{rowDraft?.needsReview ? "Review the row, then discard this draft before adding another." : "Press Enter to add this row."}</span> : null}
-              {rowError ? <span className="ts-row-error" id="ts-row-error" role="alert">{rowError.message}</span> : null}
+              {rowError && !rowError.aboveGrid ? <span className="ts-row-error" id="ts-row-error" role="alert">{rowError.message}</span> : null}
             </div>
           </td></tr>
         </> : null}
@@ -6832,6 +6830,7 @@ export function SheetShell(props: SheetShellProps) {
               onChange={changeFormulaDraft}
               onKeyDown={onFormulaKeyDown}
             />
+            {rowError?.aboveGrid ? <p className="ts-dialog-error ts-row-error" role="alert">{rowError.message}</p> : null}
             <div className="ts-grid-scroll" ref={gridScrollRef} tabIndex={onSetTableVisibility && (!displayRows.length || !columns.length) ? -1 : undefined} onKeyDown={event => { if (event.target === event.currentTarget) visibilityShortcut(event, null); }} onWheelCapture={cancelPasteReveal} onTouchMoveCapture={cancelPasteReveal} onScroll={() => { if (gridWindowed) onGridScroll(); schedulePasteReveal(); repositionOpenColumnMenu(); }}>
               {/* React removes old keyed rows/spacers before adding their replacements.
                   Reserve the full extent outside the table so WebKit cannot clamp
@@ -6956,7 +6955,7 @@ export function SheetShell(props: SheetShellProps) {
             : onInsertRow && onRemoveRows && !table.native_table_profile ? <span className="ts-hint ts-table-row-note">Rows can't be added or deleted in this table.</span> : null}
           <button type="button" className="ts-button" data-testid="print-table" disabled={printBlocked} title={spreadsheetDraftLocked ? "Apply or cancel the edit first, so the printout matches what you see." : undefined} onClick={requestPrint}>Print…</button>
         </div>
-        {!hasDraftRow && rowError ? <p className="ts-dialog-error ts-row-error" id="ts-row-error" role="alert">{rowError.message}</p> : null}
+        {!hasDraftRow && rowError && !rowError.aboveGrid ? <p className="ts-dialog-error ts-row-error" id="ts-row-error" role="alert">{rowError.message}</p> : null}
           </div>
           {groupPanel && groupPanelLive ? <GroupTotalsPane
             columns={columns}
