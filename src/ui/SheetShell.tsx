@@ -978,7 +978,7 @@ export function SheetShell(props: SheetShellProps) {
   // reveal always speak about the same projection.
   const settleFormulaHandoffRef = useRef<() => void>(() => {});
   const focusWorksheetCellRef = useRef<(row: number, column: number) => void>(() => {});
-  const focusWrittenCellRef = useRef<(at: CellAddress, offset?: CellAddress) => void>(() => {});
+  const focusWrittenCellRef = useRef<(at: CellAddress, offset?: CellAddress) => GridPosition | null>(() => null);
   const newTableFocusIntentRef = useRef<number | null>(null);
   const duplicateFocusIntentRef = useRef<number | null>(null);
   const [addSheetFocus, setAddSheetFocus] = useState<{ generation: number; occurrence: string; source: string } | null>(null);
@@ -5073,7 +5073,7 @@ export function SheetShell(props: SheetShellProps) {
       const start = tabRunStartRef.current;
       const returnTarget = event.key === "Enter" && !event.shiftKey && start?.entity === position.entity
         ? tabRunEnterTarget(start, position, readGridOrder(), columns.length) : null;
-      const nextRun = event.key === "Tab" ? tabRunAfterMove(start, position, offsetGridPosition(position, step)) : null;
+      const nextRun = event.key === "Tab" && !unallocated ? tabRunAfterMove(start, position, offsetGridPosition(position, step)) : null;
       const intent = completionIntent();
       void commitEditor().then((accepted) => {
         if (accepted && completionMayUpdateUi(intent)) withAppFocus(() => {
@@ -5081,7 +5081,7 @@ export function SheetShell(props: SheetShellProps) {
           if (unallocated) {
             const offset = blankCellCommitOffset(event.key, direction);
             requestAnimationFrame(() => {
-              if (completionMayUpdateUi(intent)) withAppFocus(() => focusWrittenCellRef.current(unallocated, offset));
+              if (completionMayUpdateUi(intent)) withAppFocus(() => { tabRunStartRef.current = focusWrittenCellRef.current(unallocated, offset); });
             });
           } else if (returnTarget) { setSelectedEntity(returnTarget.entity); focusCell(returnTarget.entity, returnTarget.field); }
           else if (worksheet) {

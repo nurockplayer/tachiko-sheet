@@ -11,6 +11,16 @@ const browser = await chromium.launch({ headless: true,
   ...(process.env.TACHIKO_TEST_SINGLE_PROCESS === "1" ? { args: ["--single-process"] } : {}),
 });
 
+async function tabAcrossRow(page, cell, row, start, next) {
+  await start.click();
+  for (const [index, value] of ["x", "y", "z"].entries()) {
+    await page.keyboard.press(value);
+    await page.keyboard.press(index === 2 ? "Enter" : "Tab");
+    await expect(cell(row, index + 1)).toHaveText(value);
+    await expect(index === 2 ? next : cell(row, index + 2)).toBeFocused();
+  }
+}
+
 const cases = [
   ["A: Shift+A, Apple, Enter advances down", async ({ page, editor, cell, draft, blank }) => {
     await blank.click();
@@ -58,10 +68,16 @@ const cases = [
     await expect(cell(0, 0)).toHaveText("x");
     await expect(cell(0, 1)).toBeFocused();
   }],
+  ["E: Tab sequence starts in a blank row", async ({ page, cell, draft }) => {
+    await tabAcrossRow(page, cell, 3, page.getByTestId("table-space:B5"), draft(1));
+  }, 4],
+  ["F: Tab sequence starts in an allocated row", async ({ page, cell }) => {
+    await tabAcrossRow(page, cell, 0, cell(0, 1), cell(1, 1));
+  }, 4],
 ];
 
 try {
-  for (const [name, run] of cases) {
+  for (const [name, run, columnCount = 2] of cases) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     try {
       await installDistRoutes(context, dist);
@@ -72,8 +88,10 @@ try {
       const dialog = page.getByRole("dialog", { name: "New table", exact: true });
       await dialog.getByLabel("Table name", { exact: true }).fill("Keyboard test");
       await dialog.getByLabel("Column 1 name", { exact: true }).fill("First");
-      await dialog.getByRole("button", { name: "Add column", exact: true }).click();
-      await dialog.getByLabel("Column 2 name", { exact: true }).fill("Second");
+      for (let column = 2; column <= columnCount; column++) {
+        await dialog.getByRole("button", { name: "Add column", exact: true }).click();
+        await dialog.getByLabel(`Column ${column} name`, { exact: true }).fill(["Second", "Third", "Fourth"][column - 2]);
+      }
       await dialog.getByRole("button", { name: "Create table", exact: true }).click();
       await dialog.waitFor({ state: "detached" });
       const rows = page.locator("tbody tr.ts-row");

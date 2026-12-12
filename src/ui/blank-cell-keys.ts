@@ -1,5 +1,6 @@
 import type { WorkbookView } from "../contracts.js";
 import type { CellAddress } from "./clipboard.js";
+import type { GridNavigationPosition } from "./grid-navigation.js";
 import { rowEntity } from "./projection-access.js";
 import { rowSource } from "./row-source.js";
 
@@ -29,16 +30,20 @@ export function focusWrittenCell(
     focusTableSpace: (row: number, column: number) => boolean;
     focusCell: (entity: string, field: string) => void;
   },
-): void {
+): GridNavigationPosition | null {
   const record = grid.table && rowSource(grid.table).rowAt(row);
   const field = grid.sheetColumns[column];
-  if (!record || !field) return;
+  if (!record || !field) return null;
   const entity = rowEntity(record);
   if (offset) {
     const visibleRow = grid.rowIndexByEntity.get(entity);
     const visibleColumn = grid.columns.findIndex(candidate => candidate.id === field.id);
     if (visibleRow !== undefined && visibleColumn >= 0 &&
-        grid.focusTableSpace(visibleRow + offset.row, visibleColumn + offset.column)) return;
+        grid.focusTableSpace(visibleRow + offset.row, visibleColumn + offset.column)) {
+      // A horizontal move can start a Tab run once Work has allocated the row.
+      return offset.row === 0 && grid.columns[visibleColumn + offset.column] ? { entity, field: field.id } : null;
+    }
   }
   grid.focusCell(entity, field.id);
+  return null;
 }
