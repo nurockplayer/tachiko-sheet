@@ -21,6 +21,7 @@
 //!   folder flushed. An in-place Save moves the displaced file to the OS Trash.
 
 use std::collections::{HashMap, VecDeque};
+use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -278,6 +279,8 @@ pub enum WriteError {
     NotSaved(io::Error),
     /// The replacement could not keep the original owner's UID.
     OwnerUnavailable,
+    /// Another app's workbook lock file was found before replacement.
+    WorkbookLocked(OsString),
     /// The original was restored. The displaced replacement remains recoverable.
     TrashUnavailable(Option<PathBuf>),
     /// The new file was created, but it could not be confirmed (another
@@ -291,6 +294,11 @@ impl std::fmt::Display for WriteError {
             Self::Exists => formatter.write_str("the name is already in use"),
             Self::NotSaved(error) | Self::Unconfirmed(error) => error.fmt(formatter),
             Self::OwnerUnavailable => formatter.write_str("The original workbook’s owner could not be preserved."),
+            Self::WorkbookLocked(name) => write!(
+                formatter,
+                "Another app may be editing this workbook ({} found). Sheet left the original unchanged. Save a copy to keep your changes.",
+                name.to_string_lossy()
+            ),
             Self::TrashUnavailable(_) => formatter.write_str("the Trash is unavailable"),
         }
     }
@@ -505,7 +513,7 @@ impl OpenedXlsx {
     }
 
     pub fn write(&mut self, bytes: &[u8]) -> Result<Option<String>, WriteError> {
-        let (stamp, notice) = write_at(bytes, &self.path, Some(self))?;
+        let (stamp, notice) = write_at(bytes, &self.path, Some(self), move_to_trash)?;
         self.stamp = stamp;
         Ok(notice)
     }
@@ -735,10 +743,15 @@ fn move_windows(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
 /// Create `destination` with `bytes` as a new file; never open or replace
 /// anything already there.
 pub fn write_new(bytes: &[u8], destination: &Path) -> Result<(), WriteError> {
-    write_at(bytes, destination, None).map(|_| ())
+    write_at(bytes, destination, None, move_to_trash).map(|_| ())
 }
 
-fn write_at(bytes: &[u8], destination: &Path, opened: Option<&OpenedXlsx>) -> Result<(FileStamp, Option<String>), WriteError> {
+fn write_at(
+    bytes: &[u8],
+    destination: &Path,
+    opened: Option<&OpenedXlsx>,
+    trash: impl FnMut(&Path) -> io::Result<std::ffi::OsString>,
+) -> Result<(FileStamp, Option<String>), WriteError> {
     static UNIQUE: AtomicU64 = AtomicU64::new(0);
     let not_saved = WriteError::NotSaved;
     let folder = destination
@@ -750,12 +763,12 @@ fn write_at(bytes: &[u8], destination: &Path, opened: Option<&OpenedXlsx>) -> Re
                 "destination has no folder",
             ))
         })?;
-    if destination.file_name().is_none() {
+    let Some(file_name) = destination.file_name() else {
         return Err(not_saved(io::Error::new(
             io::ErrorKind::InvalidInput,
             "destination has no file name",
         )));
-    }
+    };
     // Looked at without opening or following it.
     let original = match opened {
         Some(opened) => Some(opened.unchanged().map_err(not_saved)?),
@@ -806,6 +819,17 @@ fn write_at(bytes: &[u8], destination: &Path, opened: Option<&OpenedXlsx>) -> Re
             if candidate.id != ours {
                 return Err(not_saved(io::Error::other("the temporary file was replaced by another program")));
             }
+            for (prefix, suffix) in [("~$", ""), (".~lock.", "#")] {
+                let mut lock_name = OsString::from(prefix);
+                lock_name.push(file_name);
+                lock_name.push(suffix);
+                match std::fs::metadata(folder.join(&lock_name)) {
+                    Ok(metadata) if metadata.is_file() => return Err(WriteError::WorkbookLocked(lock_name)),
+                    Ok(_) => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(not_saved(error)),
+                }
+            }
             return displace(&temporary, &opened.path)
                 .map(|displaced| Some((opened, candidate, displaced)));
         }
@@ -815,7 +839,7 @@ fn write_at(bytes: &[u8], destination: &Path, opened: Option<&OpenedXlsx>) -> Re
     });
     let notice = match placement {
         Ok(Some((opened, candidate, displaced))) =>
-            finish_opened_replacement(&displaced, opened, &candidate, move_to_trash)?,
+            finish_opened_replacement(&displaced, opened, &candidate, trash)?,
         Ok(None) => None,
         Err(error) => {
             if !matches!(error, WriteError::Unconfirmed(_)) && still_ours(&temporary) {
@@ -878,6 +902,64 @@ mod tests {
             .filter_map(Result::ok)
             .filter(|entry| entry.file_name().to_string_lossy().starts_with('.'))
             .count()
+    }
+
+    fn assert_xlsx_lock_refuses_in_place(label: &str, lock_name: &str) {
+        let dir = scratch(label);
+        let destination = dir.join("Budget.xlsx");
+        std::fs::write(&destination, b"original").unwrap();
+        let opened = OpenedXlsx::capture(&destination, &File::open(&destination).unwrap()).unwrap();
+        std::fs::write(dir.join(lock_name), b"lock").unwrap();
+
+        let mut trash_called = false;
+        let result = write_at(b"Sheet's export", &destination, Some(&opened), |_| {
+            trash_called = true;
+            Err(io::Error::other("unexpected Trash call"))
+        });
+
+        assert_eq!(result.unwrap_err().to_string(), format!(
+            "Another app may be editing this workbook ({lock_name} found). Sheet left the original unchanged. Save a copy to keep your changes."
+        ));
+        assert!(!trash_called);
+        assert_eq!(std::fs::read(&destination).unwrap(), b"original");
+        assert_eq!(FileStamp::at(&destination).unwrap(), opened.stamp);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn xlsx_lock_from_excel_refuses_in_place_save() {
+        assert_xlsx_lock_refuses_in_place("xlsx-excel-lock", "~$Budget.xlsx");
+    }
+
+    #[test]
+    fn xlsx_lock_from_libreoffice_refuses_in_place_save() {
+        assert_xlsx_lock_refuses_in_place("xlsx-libreoffice-lock", ".~lock.Budget.xlsx#");
+    }
+
+    #[test]
+    fn xlsx_lock_missing_or_for_another_workbook_allows_in_place_save() {
+        for (label, lock_name) in [("xlsx-no-lock", None), ("xlsx-other-lock", Some("~$Other.xlsx"))] {
+            let dir = scratch(label);
+            let destination = dir.join("Budget.xlsx");
+            let trashed = dir.join("trashed.xlsx");
+            std::fs::write(&destination, b"original").unwrap();
+            let opened = OpenedXlsx::capture(&destination, &File::open(&destination).unwrap()).unwrap();
+            if let Some(lock_name) = lock_name {
+                std::fs::write(dir.join(lock_name), b"lock").unwrap();
+            }
+
+            let (installed, _) = write_at(b"Sheet's export", &destination, Some(&opened), |path| {
+                std::fs::rename(path, &trashed)?;
+                Ok("trashed.xlsx".into())
+            }).unwrap();
+
+            assert_ne!(installed.id, opened.stamp.id);
+            assert_eq!(std::fs::read(&destination).unwrap(), b"Sheet's export");
+            assert_eq!(FileStamp::at(&trashed).unwrap().id, opened.stamp.id);
+            assert_eq!(std::fs::read(&trashed).unwrap(), b"original");
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]
