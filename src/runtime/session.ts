@@ -620,7 +620,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
         if (updateFormula === undefined) {
           throw new SheetSessionError("capability-missing", "The installed public core kit does not provide updateFormula.");
         }
-        return updateFormula.call(client, expectedRevision, target, edit.source);
+        return updateFormula.call(client, expectedRevision, target, edit.source, edit.authored);
       }
     }
   }

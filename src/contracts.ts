@@ -1,6 +1,7 @@
 import type { OpenedFile } from "./host/opened-file";
 import type {
   AutoSumSelection,
+  AuthoredFormulaInput,
   CanonicalProjectFile,
   CanonicalTreeExport,
   CollectionSummary,
@@ -89,7 +90,7 @@ export type ScalarValueEdit =
 export type ScalarEdit =
   | ScalarValueEdit
   /** Work owns the formula grammar; Sheet forwards the source unchanged. */
-  | { kind: "formula"; source: string };
+  | { kind: "formula"; source: string; authored?: AuthoredFormulaInput };
 
 export type NewTableColumn = { name: string; field_type: "text" | "number" | "date" | "boolean"; required?: boolean };
 export type ColumnInitializer = { entity: string; input: ScalarValueEdit };
