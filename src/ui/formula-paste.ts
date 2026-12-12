@@ -11,18 +11,29 @@ export interface CopiedFormula {
   field: string;
   formula: string;
   text: string;
+  calculationUnavailable?: boolean;
 }
 
 export class FormulaPasteRefusal extends Error {}
 
+/**
+ * A copied formula without a value leaves empty clipboard text. Any paste that
+ * reaches the ordinary value path (Paste, Paste Values, Transpose) would submit
+ * it as a clear, so it is refused instead.
+ */
+export function valuelessFormulaPasteRefusal(copied: CopiedFormula | null, clipboardMatches: boolean): string | null {
+  return copied?.calculationUnavailable && clipboardMatches ? "The copied formula has no value to paste. Nothing was pasted." : null;
+}
+
 export type FormulaPastePlan =
   | null
+  | { kind: "cross-column-value"; message: string; input?: { kind: "text"; value: "" } }
   | { kind: "unchanged" }
   | { kind: "formula"; request: FormulaCopy; count: number };
 
 /**
- * Plans a paste of the last copied formula into its own column. `null` means an
- * ordinary value paste; `stored` is false while a sort or filter is active
+ * Plans a paste of the last copied formula. `null` leaves ordinary value paste
+ * handling to the caller; `stored` is false while a sort or filter is active
  * to preserve the existing stored-order restriction.
  */
 export function formulaPastePlan(
@@ -32,14 +43,31 @@ export function formulaPastePlan(
   copied: CopiedFormula,
   stored = true,
 ): FormulaPastePlan {
-  if (!area || area.right !== area.left) return null;
+  // A copied formula without a value has empty clipboard text; every fallback to
+  // ordinary paste would submit that as a clear, so refuse instead of returning null.
+  const valueless = copied.calculationUnavailable;
+  if (!area || area.right !== area.left) {
+    if (valueless) throw new FormulaPasteRefusal("The copied formula has no value to paste. Nothing was pasted.");
+    return null;
+  }
   const column = columns[area.left];
-  if (!column || column.id !== copied.field) return null;
+  if (!column) return null;
+  if (column.id !== copied.field && valueless) throw new FormulaPasteRefusal("The copied formula has no value to paste into that column. Nothing was pasted.");
   const sourceIndex = rows.findIndex(row => rowEntity(row) === copied.entity);
   const sourceRow = rows[sourceIndex];
   const sourceField = sourceRow ? fieldForColumn(sourceRow, copied.field) : null;
   // A deleted row or an edited formula leaves only the value to paste.
-  if (!sourceRow || !sourceField || sourceField.formula?.source !== copied.formula) return null;
+  if (!sourceRow || !sourceField || sourceField.formula?.source !== copied.formula) {
+    if (valueless) throw new FormulaPasteRefusal("The copied formula has no value to paste. Nothing was pasted.");
+    return null;
+  }
+  if (column.id !== copied.field) {
+    return {
+      kind: "cross-column-value",
+      message: "Pasted the value because the formula cannot be moved to that column.",
+      input: copied.text === "" ? { kind: "text", value: "" } : undefined,
+    };
+  }
   if (!stored) throw new FormulaPasteRefusal("Clear the sort and filter to paste a formula. Nothing was pasted.");
 
   const destinations: FieldTarget[] = [];

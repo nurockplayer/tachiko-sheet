@@ -108,7 +108,7 @@ import { adjacentFillBottom, fillDragTarget } from "./fill-handle.js";
 import { fillSelectionPlan, FillSelectionRefusal } from "./fill-selection.js";
 import { FormulaBar } from "./FormulaBar.js";
 import { CellContextMenu } from "./CellContextMenu.js";
-import { formulaPastePlan, FormulaPasteRefusal, type CopiedFormula } from "./formula-paste.js";
+import { formulaPastePlan, FormulaPasteRefusal, valuelessFormulaPasteRefusal, type CopiedFormula } from "./formula-paste.js";
 import { isMacPlatform, menuShortcut, type CellMenuItem } from "./cell-context-menu.js";
 import { cellEditorOwnsPointer, FORMULA_BAR_DRAFT_ROW_HINT, FORMULA_BAR_GUIDANCE, formulaBarDraftValue, formulaBarKeyAction, formulaBarSource, formulaBarState, formulaColumnNameHint, formulaHandoffSettlement, formulaReferenceInsertion, hasPositionalAggregate, hiddenRowTargetLabel, inCellFormulaSource, insertFormulaReference, isFormulaCell, rowLabel, tableAdmitsFormulas, type FormulaBarDraft, type FormulaHandoffGrid, type FormulaSubmitHandoff } from "./formula-bar.js";
 import { canChangeRequiredness, completeBlankCount, requirednessRefusal } from "./column-requiredness.js";
@@ -2102,7 +2102,8 @@ export function SheetShell(props: SheetShellProps) {
       const row = rowIndex === undefined ? undefined : displayRows[rowIndex];
       const field = position.entity === DRAFT_ROW || !row ? undefined : fieldForColumn(row, position.field);
       copiedFormulaRef.current = row && field?.formula && rows.length === 1 && rows[0]?.length === 1
-        ? { entity: position.entity, field: position.field, formula: field.formula.source, text: rows[0][0]!, identity: collectionIdentity }
+        ? { entity: position.entity, field: position.field, formula: field.formula.source, text: rows[0][0]!, identity: collectionIdentity,
+          calculationUnavailable: field.calculated?.status !== "value" }
         : null;
       announceClipboard(`Copied ${rows.length} row${rows.length === 1 ? "" : "s"}.`);
     } catch { announceClipboard("Copy could not access the clipboard. Select the cells and try Copy again.", true); }
@@ -2286,6 +2287,8 @@ export function SheetShell(props: SheetShellProps) {
     }
     const copied = copiedFormulaRef.current;
     const copiedFormulaMatches = copied && decoded.length === 1 && decoded[0]?.length === 1 && decoded[0][0] === copied.text;
+    let formulaValueMessage = "";
+    let formulaValueInput: CellEdit["input"] | undefined;
     if ((mode === "paste" || mode === "formulas") && copiedFormulaMatches &&
       !draft && (unallocated || onCopyFormula) && copied.identity === collectionIdentity && Boolean(table.native_table_profile)) {
       if (pasteBlocked) { announceClipboard("Finish the current edit or operation before pasting.", true); return; }
@@ -2294,7 +2297,10 @@ export function SheetShell(props: SheetShellProps) {
       const area = selectionRectangle ?? rectangle(at, at);
       try {
         const plan = formulaPastePlan(displayRows, columns, area, copied, !gridSettings.filters?.length);
-        if (plan) {
+        if (plan?.kind === "cross-column-value") {
+          formulaValueMessage = mode === "formulas" ? plan.message : "";
+          formulaValueInput = plan.input;
+        } else if (plan) {
           if (plan.kind === "unchanged") { announceClipboard("The selected cells are unchanged.", false, true); return; }
           keepGridRows(rowViewBlockRows(displayRows, area.top, area.bottom - area.top + 1).map(rowEntity));
           const intent = completionIntent();
@@ -2310,10 +2316,9 @@ export function SheetShell(props: SheetShellProps) {
         // The plan is pure; anything else falls back to the ordinary value paste.
       }
     }
-    if (mode === "formulas" && copiedFormulaMatches) {
-      announceClipboard("No copied formula is available for this destination. Copy a formula cell and paste into its column in the same table. Nothing was pasted.", true, true);
-      return;
-    }
+    const valuelessRefusal = valuelessFormulaPasteRefusal(copied, Boolean(copiedFormulaMatches));
+    if (valuelessRefusal) { announceClipboard(valuelessRefusal, true, true); return; }
+    if (mode === "formulas" && copiedFormulaMatches && !formulaValueMessage) { announceClipboard("No copied formula is available for this destination. Copy a formula cell and paste into its column in the same table. Nothing was pasted.", true, true); return; }
     const singleUnallocatedRow = unallocated && decoded.length === 1;
     const viewRefusal = draft || singleUnallocatedRow ? null : rowViewPasteRefusal(gridSettings, start.row, decoded.length, pasteRowCount);
     if (viewRefusal) { announceClipboard(viewRefusal, true); return; }
@@ -2370,7 +2375,8 @@ export function SheetShell(props: SheetShellProps) {
             return;
           }
           try {
-            const edit = pastedCellEdit(slot, raw, Boolean(table.native_table_profile));
+            const edit = formulaValueInput ? { target: slot.target, input: formulaValueInput }
+              : pastedCellEdit(slot, raw, Boolean(table.native_table_profile));
             if (edit) edits.push(edit);
           } catch (error) {
             announceClipboard(error instanceof CellClearRefusal ? error.message : explain(error, "These cells cannot be cleared here. Nothing was pasted."), true, true); return;
@@ -2404,7 +2410,8 @@ export function SheetShell(props: SheetShellProps) {
           });
         } else revealPastedCell(pastedPosition, intent);
       }
-      announceClipboard(result.kind === "confirmed" ? `${draft ? "Added" : "Updated"} ${route.rows.length} row${route.rows.length === 1 ? "" : "s"}. Save to keep these changes.`
+      announceClipboard(result.kind === "confirmed"
+        ? `${formulaValueMessage || `${draft ? "Added" : "Updated"} ${route.rows.length} row${route.rows.length === 1 ? "" : "s"}.`} Save to keep these changes.`
         : result.kind === "refused" ? pasteRefusal(result.message, result.fieldType, result.refusalCode)
         : "The paste outcome needs review. Refresh to check it; the paste has not been retried.", result.kind !== "confirmed", mode === "transpose" || edits.some(edit => edit.input.kind === "clear"));
     }, () => {
