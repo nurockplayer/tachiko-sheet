@@ -1466,6 +1466,19 @@ const cases = [
     await dragFillHandle(page, id(2, 1));
     assert.equal(fieldAt(await projection(page), 2, 1).stored.value, "2026-03-31");
   } },
+  { id: "22d", name: "Extend a series from two 16-digit decimal seeds instead of repeating them", tier: "A", run: async (page) => {
+    // Sheet #674: seeds beyond 15 significant digits used to repeat.
+    await newTable(page, "Long decimal fill", [{ name: "Value", type: "number" }]);
+    for (const [row, value] of ["1.234567890123456", "2.234567890123456", "0", "0"].entries()) await addRow(page, [value], row + 1);
+    const table = await projection(page);
+    const id = row => cellIdFor(table, row, 0);
+    await page.getByTestId(id(0)).click();
+    await page.getByTestId(id(1)).click({ modifiers: ["Shift"] });
+    await dragFillHandle(page, id(3));
+    const shown = await Promise.all([2, 3].map(row => cellText(page, table, row, 0)));
+    assert.ok(shown[0].startsWith("3.2345678901234"), `row 3 shows ${shown[0]}, expected the series to extend to 3.234567890123456`);
+    assert.ok(shown[1].startsWith("4.2345678901234"), `row 4 shows ${shown[1]}, expected 4.234567890123456`);
+  } },
   { id: "22c", name: "Keep extending a series while the grid scrolls", tier: "A", run: async (page) => {
     await newTable(page, "Series beyond the viewport", [{ name: "Value", type: "number" }]);
     for (const [row, value] of ["1", "2", "9", "9", "9"].entries()) await addRow(page, [value], row + 1);
@@ -4235,7 +4248,7 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22c", ...baseIds.slice(22, 40), "40a", "40b", ...baseIds.slice(40, 47), "47b", ...baseIds.slice(47), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X14b", "X13", "X15", "X15b", "X15c", "X16", "X16b", "X16c", "X17", "X18", "X11", "X11b"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22d", "22c", ...baseIds.slice(22, 40), "40a", "40b", ...baseIds.slice(40, 47), "47b", ...baseIds.slice(47), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X14b", "X13", "X15", "X15b", "X15c", "X16", "X16b", "X16c", "X17", "X18", "X11", "X11b"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
   console.error(`HARNESS: expected this case order: ${expectedIds.join(", ")} (got ${cases.length} cases).`);
   await browser.close();
