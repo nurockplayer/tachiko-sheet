@@ -314,7 +314,9 @@ def smoke(program, directory, apps):
     quit_app(app)
     print("Plain edit saved in place and preserved the unknown part: PASS", flush=True)
 
-    # Adding a sheet requires regenerating the workbook with its unknown part.
+    # Adding a sheet saves in place (Work #1152, #1381; lead-decision on #735
+    # c7630654637). Every part the new sheet does not need comes back byte for
+    # byte, including the unknown custom part and xl/styles.xml.
     app = start(program, refused)
     apps.append(app)
     ui.click(*open_xlsx(app, BEFORE))
@@ -323,15 +325,22 @@ def smoke(program, directory, apps):
         ui.keyUp("shift")
         ui.keyUp("fn")
     wait_text(app, "Sheet 2")
-    try:
-        ui.hotkey(MOD, "s")
-        wait_text(app, "Could not save to the original XLSX")
-        # OCR can misread the final l in the source part's .xml suffix.
-        wait_text(app, "custom.xml", "docProps custom")
-        quit_app(app, discard=True)
-    finally:
-        assert refused.read_bytes() == refused_bytes, "Refused Save changed the original bytes"
-        print("Structural case preserved every original byte: PASS", flush=True)
+    ui.hotkey(MOD, "s")
+    deadline = time.monotonic() + 60
+    while refused.read_bytes() == refused_bytes:
+        if app.poll() is not None or time.monotonic() >= deadline:
+            raise AssertionError("Save with an added sheet did not update the original XLSX")
+        time.sleep(0.5)
+    wait_text(app, "Unchanged", "Saved on this device")
+    quit_app(app)
+    touched = {"[Content_Types].xml", "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "docProps/app.xml", "docProps/core.xml", "xl/worksheets/sheet1.xml"}
+    with ZipFile(io.BytesIO(refused_bytes)) as before, ZipFile(refused) as after:
+        names = set(after.namelist())
+        changed = sorted(n for n in before.namelist() if n not in touched and (n not in names or after.read(n) != before.read(n)))
+        sheets = sum(1 for n in names if n.startswith("xl/worksheets/sheet"))
+    assert changed == [], f"Save in place dropped or rewrote untouched parts: {changed}"
+    assert sheets >= 2, f"the added sheet was not written (worksheets: {sheets})"
+    print("Added sheet saved in place and kept every untouched part: PASS", flush=True)
 
 
 if __name__ == "__main__":
