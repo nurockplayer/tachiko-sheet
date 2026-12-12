@@ -1,6 +1,7 @@
 """Drive the installed release app with OS input and read its visible UI."""
 
 import csv
+import faulthandler
 import io
 import json
 import os
@@ -15,7 +16,7 @@ import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
 import pyautogui as ui
-from PIL import ImageGrab
+from PIL import Image, ImageGrab
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,8 +37,16 @@ def tokens(text):
     return re.findall(r"[a-z0-9]+", text.lower())
 
 
-def screen_words():
-    screen = ImageGrab.grab()
+def screen_words(app):
+    if MAC:
+        last_screen = Path(app.args[-1]).parent / "last-screen.png"
+        pending = last_screen.with_suffix(".pending.png")
+        subprocess.run(["screencapture", "-x", str(pending)], check=True, timeout=10)
+        pending.replace(last_screen)
+        with Image.open(last_screen) as source:
+            screen = source.copy()
+    else:
+        screen = ImageGrab.grab()
     width, height = ui.size()
     # The grid font needs the extra pixels. Mouse coordinates use logical
     # display units even when the screenshot is captured on a Retina screen.
@@ -85,7 +94,7 @@ def wait_text(app, *phrases, absent=(), grid_a2=False, cell=None):
     while True:
         if app.poll() is not None:
             raise RuntimeError(f"App exited with code {app.returncode} while looking for {phrases!r}")
-        words = screen_words()
+        words = screen_words(app)
         text = [word.lower() for word, _, _ in words]
         if grid_a2:
             matches = grid_a2_matches(words, text, phrases[0])
@@ -101,7 +110,7 @@ def wait_text(app, *phrases, absent=(), grid_a2=False, cell=None):
         if time.monotonic() >= deadline:
             location = " in grid cell A2" if grid_a2 else " on screen"
             ocr = " ".join(word for word, _, _ in words)
-            raise RuntimeError(f"Expected one of {phrases!r}{location}. Last OCR: {ocr[:1200]}")
+            raise RuntimeError(f"Timed out waiting for {phrases!r}{location}. Last OCR: {ocr[:1200]}")
         time.sleep(0.5)
 
 
@@ -109,9 +118,12 @@ def start(program, document):
     print(f"Open {document.name} with {program}", flush=True)
     if MAC:
         close_log = document.with_suffix(document.suffix + ".close.log")
+        stderr_log = document.with_suffix(document.suffix + ".stderr.log")
+        stderr_log.touch()
         return subprocess.Popen([
             "open", "-n", "-W", "-a", program,
-            "--env", f"TACHIKO_CLOSE_DIAGNOSTICS={close_log}", document,
+            "--env", f"TACHIKO_CLOSE_DIAGNOSTICS={close_log}",
+            "--stderr", stderr_log, document,
         ])
     return subprocess.Popen([program, document])
 
@@ -127,7 +139,7 @@ def diagnose_macos_quit(app):
     bundle_id = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())["identifier"]
 
     def log_screen(stage):
-        screen = " ".join(word for word, _, _ in screen_words())
+        screen = " ".join(word for word, _, _ in screen_words(app))
         prompts = (
             "close tachiko sheet", "will be lost", "discard and close",
             "unsaved work", "close without saving",
@@ -334,13 +346,23 @@ def smoke(program, directory, apps):
         print("Structural case preserved every original byte: PASS", flush=True)
 
 
-if __name__ == "__main__":
+def run(program, directory):
     apps = []
-    with tempfile.TemporaryDirectory(prefix="sheet-installer-smoke-") as directory:
-        try:
-            smoke(Path(sys.argv[1]).resolve(strict=True), Path(directory), apps)
-        finally:
-            for app in apps:
-                if app.poll() is None:
-                    app.kill()
-                    app.wait(timeout=10)
+    try:
+        smoke(program, directory, apps)
+    finally:
+        for app in apps:
+            if app.poll() is None:
+                app.kill()
+                app.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    program = Path(sys.argv[1]).resolve(strict=True)
+    if MAC:
+        # Log the blocking Python frame before macos.sh kills a stuck journey.
+        faulthandler.dump_traceback_later(165)
+        run(program, Path(sys.argv[2]))
+    else:
+        with tempfile.TemporaryDirectory(prefix="sheet-installer-smoke-") as directory:
+            run(program, Path(directory))

@@ -145,7 +145,16 @@ jobs:
         run: bash scripts/installer-smoke/setup-ci.sh
 
       - name: Install the production DMG and start the app
+        id: installer-smoke
         run: bash scripts/installer-smoke/macos.sh desktop-evidence/production/Tachiko-Sheet.dmg
+
+      - name: Retain macOS installer smoke diagnostics (14 days)
+        if: ${{ failure() && steps.installer-smoke.outcome == 'failure' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sheet-macos-installer-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 14
+          path: installer-smoke-diagnostics/
 
       - name: Build the packaged e2e variant
         # Installer smoke uses only the preserved production DMG.
