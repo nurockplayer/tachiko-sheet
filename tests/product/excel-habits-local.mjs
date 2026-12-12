@@ -3449,13 +3449,20 @@ sys.stdout.buffer.write(target.getvalue())
     assert.equal(await copyDialog.isVisible(), false, "Save in place opened a copy dialog");
     const grown = await originalPathBytes();
     assert.notDeepEqual(grown, refused, "Save in place did not update the opened file");
+    // Parts the edit and the added sheet legitimately rewrite; every other part
+    // of the original must come back byte for byte.
     const parts = execFileSync("python3", ["-I", "-c", String.raw`
 import io, json, sys, zipfile
-z = zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))
-print(json.dumps({"custom": z.read("docProps/custom.xml").decode(), "sheets": sum(1 for n in z.namelist() if n.startswith("xl/worksheets/sheet"))}))
-`], { input: grown, encoding: "utf8" });
-    const { custom, sheets } = JSON.parse(parts);
+before = zipfile.ZipFile(io.BytesIO(bytes.fromhex(sys.argv[1])))
+after = zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))
+touched = {"[Content_Types].xml", "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "docProps/app.xml", "docProps/core.xml", "xl/sharedStrings.xml", "xl/worksheets/sheet1.xml"}
+names = set(after.namelist())
+changed = sorted(n for n in before.namelist() if n not in touched and (n not in names or after.read(n) != before.read(n)))
+print(json.dumps({"custom": after.read("docProps/custom.xml").decode(), "sheets": sum(1 for n in names if n.startswith("xl/worksheets/sheet")), "changed": changed}))
+`, refused.toString("hex")], { input: grown, encoding: "utf8" });
+    const { custom, sheets, changed } = JSON.parse(parts);
     assert.equal(custom, "<Properties/>", "Save in place changed the untouched docProps/custom.xml");
+    assert.deepEqual(changed, [], `Save in place dropped or rewrote untouched parts of the original: ${changed.join(", ")}`);
     assert.ok(sheets >= 2, `the added sheet was written (worksheets: ${sheets})`);
     await close();
     await waitForColdHome(page);
