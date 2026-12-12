@@ -15,9 +15,9 @@ import type {
   PublicationProjection,
   TableProjection,
 } from "../../public/core-kit/experimental-client.js";
-import type { PositionalCellMove } from "../../public/core-kit/runtime/protocol.js";
-import type { A1Geometry, A1RefusalCode, A1Translation, A1TranslationNote, CellStyleChange, CapacityProjection, SelectionStatisticsProjection, SelectionStatisticsRange, ColumnTotalsProjection, DistinctValuesProjection, DuplicateCollectionProjection, FieldConstraintInput, FormulaCopy, GroupDimension, GroupScope, GroupTotalsProjection, KeyedGroupedSumProjection, TableWindowProjection, DateFormat, NumberFormat, CellAlignment } from "../../public/core-kit/runtime/protocol.js";
+import type { A1Geometry, A1RefusalCode, A1Translation, A1TranslationNote, CellStyleChange, CapacityProjection, SelectionStatisticsProjection, SelectionStatisticsRange, ColumnTotalsProjection, DistinctValuesProjection, DuplicateCollectionProjection, FieldConstraintInput, FormulaCopy, GroupDimension, GroupScope, GroupTotalsProjection, KeyedGroupedSumProjection, TableWindowProjection, DateFormat, NumberFormat, CellAlignment, PositionalCellMove } from "../../public/core-kit/runtime/protocol.js";
 import { MAX_WIRE_REQUEST_BYTES, MAX_PROJECT_TRANSFER_BYTES } from "../host/native-runtime.js";
+import { bindExplainField } from "./explain-field.js";
 import type {
   CleanupOperation,
   ImportOptions,
@@ -937,16 +937,6 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       const { kit, client } = await loadKitOnce();
       assertUsable(expected);
       return afterUsable(expected, dispatch(kit, () => client.queryFields(live.revision, targets)));
-    });
-  }
-
-  function explainField(witness: ViewWitness, target: FieldTarget) {
-    return enqueue(async () => {
-      const live = requireWitness(witness);
-      const expected = epoch;
-      const { kit, client } = await loadKitOnce();
-      assertUsable(expected);
-      return afterUsable(expected, dispatch(kit, () => client.explainField(live.revision, target)));
     });
   }
 
@@ -2060,7 +2050,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
   return {
     get requestByteLimit() { return requestByteLimit; },
     prepare,
-    addTable, rangeToTable, newTable, newBlankWorkbook, writeCellAt, insertRow, editCells, moveCells, moveCellsAt, pasteCells, pasteCellsAt, addColumn, setColumnRequiredness, setColumnConstraint, setColumnNumberFormat, setColumnDateFormat, setColumnAlignment, setCellStyle, setColumnWidth, setTableVisibility, queryCapacity, querySelectionStatistics, queryColumnTotals, queryDistinctValues, queryGroupTotals, translateA1Formula: readA1Formula, renderA1Formula: readA1Formula, copyFormula, autoSum, renameTable, deleteTable, moveCollection, renameColumn, removeColumn, moveColumn, removeRows, sortTable, duplicateCollection, openFiles, openCanonical, openOpaque, openWorkFile, exportWorkFile, read, selectCollection, readFields, explainField, edit, editConfirmed, trackerHistory, exportCanonical, exportOpaque,
+    addTable, rangeToTable, newTable, newBlankWorkbook, writeCellAt, insertRow, editCells, moveCells, moveCellsAt, pasteCells, pasteCellsAt, addColumn, setColumnRequiredness, setColumnConstraint, setColumnNumberFormat, setColumnDateFormat, setColumnAlignment, setCellStyle, setColumnWidth, setTableVisibility, queryCapacity, querySelectionStatistics, queryColumnTotals, queryDistinctValues, queryGroupTotals, translateA1Formula: readA1Formula, renderA1Formula: readA1Formula, copyFormula, autoSum, renameTable, deleteTable, moveCollection, renameColumn, removeColumn, moveColumn, removeRows, sortTable, duplicateCollection, openFiles, openCanonical, openOpaque, openWorkFile, exportWorkFile, read, selectCollection, readFields, explainField: bindExplainField({ enqueue, requireWitness, getEpoch: () => epoch, loadKitOnce, assertUsable, afterUsable, dispatch }), edit, editConfirmed, trackerHistory, exportCanonical, exportOpaque,
     listKeyedGroupedSumBindings, createKeyedGroupedSum, queryKeyedGroupedSum, discoverKeyedGroupedSums,
     inspectSpreadsheet, importSpreadsheet, previewCleanup, commitCleanup, exportSpreadsheet, exportSpreadsheetOverwrite, exportNativeTables, validateImportedProject, close,
   };
