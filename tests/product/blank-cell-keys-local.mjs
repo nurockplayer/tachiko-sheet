@@ -85,6 +85,21 @@ const cases = [
     await expect(cell(3, 2)).toHaveText("y");
     await expect(draft(1)).toBeFocused();
   }],
+  // #753: a Tab run that allocates two more columns still returns to its start column.
+  ["H: Tab sequence allocating two columns returns Enter to its start column", async ({ page, cell, draft }) => {
+    await page.getByTestId("table-space:B5").click();
+    await page.keyboard.press("x");
+    await page.keyboard.press("Tab");
+    await expect(page.getByTestId("table-space:C5")).toBeFocused();
+    await page.keyboard.press("y");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("z");
+    await page.keyboard.press("Enter");
+    await expect(cell(3, 1)).toHaveText("x");
+    await expect(cell(3, 2)).toHaveText("y");
+    await expect(cell(3, 3)).toHaveText("z");
+    await expect(draft(1)).toBeFocused();
+  }],
 ];
 
 try {
