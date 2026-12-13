@@ -108,6 +108,30 @@ it("shows the selectable Keep as in Excel choice for an XLSX import", async () =
   }
 });
 
+describe("native table keyboard navigation", () => {
+  const mount = headerlessWorksheetMount({ headerless: false });
+
+  it("returns Enter to the Tab run's start column after allocating two columns", async () => {
+    const view = makeView();
+    view.table.native_table_profile = true;
+    view.table.columns = view.table.columns.slice(0, 2);
+    view.table.rows = view.table.rows.map(row => ({ ...row, fields: row.fields.slice(0, 2) }));
+    const ui = await mount(view, { importedSourceName: null, onInsertRow: async () => ({ kind: "confirmed", view }) });
+    const cell = (id: string) => ui.container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+    await act(async () => cell("table-space:B5").focus());
+
+    for (const [value, destination] of [["x", "C5"], ["y", "D5"]]) {
+      await ui.type(value!);
+      await ui.key("Tab");
+      await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+      expect(document.activeElement).toBe(cell(`table-space:${destination}`));
+    }
+    await ui.type("z");
+    await ui.key("Enter");
+    expect(document.activeElement).toBe(cell(`cell:${DRAFT_ROW}:c-impact`));
+  });
+});
+
 describe("headerless worksheets use the existing grid", () => {
   const mount = headerlessWorksheetMount();
   testColumnFormatReset(makeView, mount);

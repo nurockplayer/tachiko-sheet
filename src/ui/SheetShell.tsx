@@ -5084,7 +5084,10 @@ export function SheetShell(props: SheetShellProps) {
           if (unallocated && !returnTarget) {
             const offset = blankCellCommitOffset(event.key, direction);
             requestAnimationFrame(() => {
-              if (completionMayUpdateUi(intent)) withAppFocus(() => { tabRunStartRef.current = focusWrittenCellRef.current(unallocated, offset); });
+              if (completionMayUpdateUi(intent)) withAppFocus(() => {
+                const writtenPosition = focusWrittenCellRef.current(unallocated, offset);
+                tabRunStartRef.current = writtenPosition && start?.entity === writtenPosition.entity ? start : writtenPosition;
+              });
             });
           } else if (returnTarget) { setSelectedEntity(returnTarget.entity); focusCell(returnTarget.entity, returnTarget.field); }
           else if (worksheet) {
