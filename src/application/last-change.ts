@@ -24,7 +24,9 @@ export function buildLastChange(
   publication: PublicationProjection,
   after: FieldBatchProjection,
 ): LastChange {
-  if (after.revision !== publication.resulting_revision) return { kind: "stale" };
+  if (beforeView.revision !== publication.base_revision || after.revision !== publication.resulting_revision) {
+    return { kind: "stale" };
+  }
   if (publication.many) return { kind: "many" };
 
   const rows = new Map(beforeView.table.rows.map(row => [rowEntity(row), row]));
