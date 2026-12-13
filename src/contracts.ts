@@ -387,6 +387,8 @@ export interface LocalCopies {
 export type Currentness = "current" | "pending" | "unknown";
 export const LOCAL_RUNTIME_RELOAD_REQUIRED_MESSAGE =
   "The local work could not be safely released. Reload this page before continuing.";
+/** How the desktop native channel reports that it stopped; every later request on it fails the same way. */
+export const NATIVE_RUNTIME_STOPPED_MESSAGE = "The native Designer runtime stopped unexpectedly";
 export function savedCopiesAreVisible(status: "checking" | "ready" | "unavailable", count: number): boolean {
   return status === "ready" && count > 0;
 }
@@ -413,6 +415,8 @@ export interface SheetShellProps {
   requestByteLimit: number;
   view: WorkbookView | null;
   openingWindowRows?: number;
+  /** The runtime channel stopped while the opening window loaded; no read can succeed again. */
+  openingWindowStopped?: boolean;
   capacity?: { rows: number; maximum: number } | null;
   busy: boolean;
   dirty: boolean;
