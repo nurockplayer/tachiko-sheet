@@ -2921,7 +2921,7 @@ export function SheetShell(props: SheetShellProps) {
     focusWrittenCellRef.current = (at, offset) => focusWrittenCell(at, offset, {
       table, sheetColumns, columns, rowIndexByEntity, focusTableSpace, focusCell,
     });
-    pendingTableTab.connectReplay(clipboardPosition, beginEdit, editorInputRef);
+    pendingTableTab.connectReplay(clipboardPosition, (entity, field, text) => entity === DRAFT_ROW ? beginDraftEdit(columns.find(column => column.id === field)!, text) : beginEdit(entity, field, text), editorInputRef);
     settleFormulaHandoff();
   });
 
@@ -5091,9 +5091,8 @@ export function SheetShell(props: SheetShellProps) {
         withAppFocus(() => {
           tabRunStartRef.current = nextRun;
           if (unallocated && !returnTarget) {
-            const offset = blankCellCommitOffset(event.key, direction);
             tableTab.focusAfterCommit(() => completionMayUpdateUi(intent), withAppFocus, start, tabRunStartRef,
-              () => focusWrittenCellRef.current(unallocated, offset));
+              () => focusWrittenCellRef.current(unallocated, blankCellCommitOffset(event.key, direction)));
           } else if (returnTarget) { setSelectedEntity(returnTarget.entity); focusCell(returnTarget.entity, returnTarget.field); }
           else if (worksheet) {
             const at = address(position);
@@ -5104,6 +5103,7 @@ export function SheetShell(props: SheetShellProps) {
             });
           } else if (!moveFocus(event, position, step)) focusCell(position.entity, position.field);
         });
+        tableTab.continueCarried(() => completionMayUpdateUi(intent));
       });
     }
   }

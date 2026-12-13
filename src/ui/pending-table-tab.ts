@@ -65,18 +65,30 @@ export function createPendingTableTab() {
 
     begin(generation: number | null) {
       // The adjacent cell cannot receive input until Work confirms allocation.
-      const tab = generation === null ? null : {
-        generation,
-        entries: pending?.collecting === false ? pending.entries : [],
+      // A replayed commit that allocates nothing still carries the keys queued behind it.
+      const queued = pending?.collecting === false ? pending : null;
+      const tab = generation === null && !queued?.entries.length ? null : {
+        generation: generation ?? queued!.generation,
+        entries: queued?.entries ?? [],
         collecting: true,
       };
       if (tab) pending = tab;
       const release = () => {
         if (tab && pending === tab) pending = null;
       };
+      const resume = () => {
+        if (!tab) return;
+        tab.collecting = false;
+        const entry = tab.entries.shift();
+        if (entry) resumeEntry(entry);
+        release();
+      };
 
       return {
         release,
+        continueCarried(isCurrent: () => boolean): void {
+          if (generation === null && tab) requestAnimationFrame(() => isCurrent() ? resume() : release());
+        },
         focusAfterCommit(
           isCurrent: () => boolean,
           withAppFocus: (move: () => void) => void,
@@ -91,12 +103,9 @@ export function createPendingTableTab() {
               startRef.current = writtenPosition && start?.entity === writtenPosition.entity ? start : writtenPosition;
               movedAcross = writtenPosition !== null;
             });
-            if (tab && movedAcross) {
-              tab.collecting = false;
-              const entry = tab.entries.shift();
-              if (entry) resumeEntry(entry);
-            }
-            release();
+            if (generation === null) return;
+            if (movedAcross) resume();
+            else release();
           });
         },
       };
