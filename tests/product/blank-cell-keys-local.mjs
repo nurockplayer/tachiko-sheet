@@ -100,6 +100,23 @@ const cases = [
     await expect(cell(3, 3)).toHaveText("z");
     await expect(draft(1)).toBeFocused();
   }],
+  // #756: keys typed after Enter while the Tab allocation is still pending are not dropped.
+  ["I: keys typed after Enter during a pending Tab allocation land in the next row", async ({ page, cell }) => {
+    await page.getByTestId("table-space:B5").click();
+    await page.keyboard.press("x");
+    await page.keyboard.press("Tab");
+    await expect(page.getByTestId("table-space:C5")).toBeFocused();
+    await page.keyboard.press("y");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("z");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("q");
+    await page.keyboard.press("Enter");
+    await expect(cell(3, 1)).toHaveText("x");
+    await expect(cell(3, 2)).toHaveText("y");
+    await expect(cell(3, 3)).toHaveText("z");
+    await expect(cell(4, 1)).toHaveText("q");
+  }],
 ];
 
 try {
