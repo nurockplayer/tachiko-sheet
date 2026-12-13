@@ -3858,6 +3858,9 @@ sys.stdout.buffer.write(target.getvalue())
       const bar = await page.getByTestId("formula-bar-input").inputValue();
       a1(bar, 6, tail);
     }
+    // #693: a typed formula shows exactly as typed (no "$" added) even with its row filtered out.
+    await page.getByTestId(typed).click();
+    assert.equal(await page.getByTestId("formula-bar-input").inputValue(), "=B6+1", "typed formula text changed under a filter");
     // Edit-and-Enter keeps the formula and its value.
     await page.getByTestId(imported).click();
     const beforeF2 = await page.getByTestId("formula-bar-input").inputValue();
@@ -3868,6 +3871,36 @@ sys.stdout.buffer.write(target.getvalue())
     await waitForCellText(page, imported, "10");
     await page.getByTestId(imported).click();
     assert.equal(await page.getByTestId("formula-bar-input").inputValue(), beforeF2, "F2 + Enter under a filter changed the formula");
+  } },
+  // #693 (lead E2E): the formula bar shows a typed formula exactly as the user wrote it.
+  { id: "X19", name: "The formula bar shows a typed formula as written", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
+    await newTable(page, "Authored", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Price", type: "number" }, { name: "Calc", type: "number" }]);
+    for (const [index, values] of [["a", "1", "10"], ["b", "2", "20"], ["c", "3", "30"]].entries()) await addRow(page, values, index + 1);
+    const table = await projection(page);
+    const cases = [[0, "=B2+C2", "11"], [1, "=SUM(B2:B4)", "6"], [2, "=b4*c4", "90"]];
+    for (const [row, text, value] of cases) {
+      await replaceCell(page, cellIdFor(table, row, 3), text);
+      await waitForCellText(page, cellIdFor(table, row, 3), value);
+    }
+    await settle(page);
+    for (const [row, text] of cases) {
+      const expected = text === "=b4*c4" ? /^=b4\*c4$|^=B4\*C4$/ : new RegExp(`^${text.replace(/[()*+$]/g, "\\$&")}$`);
+      await page.getByTestId(cellIdFor(table, row, 3)).click();
+      const bar = await page.getByTestId("formula-bar-input").inputValue();
+      assert.match(bar, expected, `formula bar showed ${JSON.stringify(bar)} for typed ${text}`);
+      assert.doesNotMatch(bar, /\$/, `formula bar added absolute markers to typed ${text}`);
+    }
+    // F2 starts editing from the authored text; Enter keeps it.
+    const sum = cellIdFor(table, 1, 3);
+    await page.getByTestId(sum).click();
+    await page.keyboard.press("F2");
+    await page.waitForFunction(() => ["formula-bar-input", "cell-editor"].includes(document.activeElement?.dataset.testid ?? ""));
+    const editing = await page.evaluate(() => document.activeElement.value);
+    assert.equal(editing, "=SUM(B2:B4)", "F2 did not start from the typed text");
+    await page.keyboard.press("Enter");
+    await settle(page);
+    await page.getByTestId(sum).click();
+    assert.equal(await page.getByTestId("formula-bar-input").inputValue(), "=SUM(B2:B4)");
   } },
   { id: "X14b", name: "After a sort a typed address refers to the row carrying that label", tier: "A", budgetMs: 90_000, waitMs: 10_000, run: async (page) => {
     await newTable(page, "Sorted ref", [{ name: "Item", type: "text" }, { name: "Qty", type: "number" }, { name: "Calc", type: "number" }]);
@@ -4222,7 +4255,7 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22d", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40, 47), "47b", ...baseIds.slice(47), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X14b", "X13", "X15", "X15b", "X15c", "X16", "X16b", "X16c", "X17", "X18", "X11", "X11b"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22d", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40, 47), "47b", ...baseIds.slice(47), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X19", "X14b", "X13", "X15", "X15b", "X15c", "X16", "X16b", "X16c", "X17", "X18", "X11", "X11b"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
   console.error(`HARNESS: expected this case order: ${expectedIds.join(", ")} (got ${cases.length} cases).`);
   await browser.close();
