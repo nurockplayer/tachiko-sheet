@@ -104,7 +104,7 @@ it.each(["failure with draft", "success with draft", "failure without draft", "s
         expect(client.editText).not.toHaveBeenCalled();
       }
       await act(async () => finishWindow());
-      if (fails) expect(container.textContent).toContain(stopped ? "The local runtime stopped" : failedMessage);
+      if (fails) expect(container.textContent).toContain(stopped ? "Tachiko Sheet stopped working in the background" : failedMessage);
       else expect(container.querySelector('[data-testid="project-ready"]')).not.toBeNull();
       if (!hasDraft) {
         expect(container.querySelector('[data-testid="opening-window"]')).toBeNull();

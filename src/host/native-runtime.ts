@@ -20,7 +20,8 @@
  *   a Worker `error`, never with a fabricated reply, so a mutation in flight is
  *   an unknown outcome and is never replayed.
  */
-import { NATIVE_RUNTIME_STOPPED_MESSAGE, type CoreKit, type KitLoader } from "../contracts.js";
+import type { CoreKit, KitLoader } from "../contracts.js";
+import { NATIVE_RUNTIME_STOPPED_MESSAGE } from "./native-runtime-stopped.js";
 import { adaptWorkerCapacityReplies, PUBLIC_CLIENT_ENTRY } from "../core-loader.js";
 import type { CanonicalProjectTransferEntry } from "../../public/core-kit/host/project-transfer.js";
 import type { DesignerWorkerFactory, WorkerDesignerClient } from "../../public/core-kit/runtime/worker-client.js";
