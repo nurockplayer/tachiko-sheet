@@ -111,7 +111,7 @@ it("shows the selectable Keep as in Excel choice for an XLSX import", async () =
 describe("native table keyboard navigation", () => {
   const mount = headerlessWorksheetMount({ headerless: false });
 
-  it("returns Enter to the Tab run's start column after allocating two columns", async () => {
+  it.each([false, true])("returns Enter to the Tab run's start column (keys before allocation completes: %s)", async earlyKeys => {
     const view = makeView();
     view.table.native_table_profile = true;
     view.table.columns = view.table.columns.slice(0, 2);
@@ -120,14 +120,30 @@ describe("native table keyboard navigation", () => {
     const cell = (id: string) => ui.container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
     await act(async () => cell("table-space:B5").focus());
 
-    for (const [value, destination] of [["x", "C5"], ["y", "D5"]]) {
-      await ui.type(value!);
-      await ui.key("Tab");
-      await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
-      expect(document.activeElement).toBe(cell(`table-space:${destination}`));
+    await ui.type("x");
+    await ui.key("Tab");
+    const nextFrame = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+    await nextFrame();
+    expect(document.activeElement).toBe(cell("table-space:C5"));
+
+    const write = ui.onWrite.getMockImplementation()!;
+    let confirmColumn!: () => void;
+    const columnPending = new Promise<void>(resolve => { confirmColumn = resolve; });
+    if (earlyKeys) ui.onWrite.mockImplementationOnce(async (...args) => { await columnPending; return write(...args); });
+    await ui.type("y");
+    await ui.key("Tab");
+    if (earlyKeys) {
+      await ui.key("z");
+      await ui.key("Enter");
+      await act(async () => confirmColumn());
+      await nextFrame();
+    } else {
+      await nextFrame();
+      expect(document.activeElement).toBe(cell("table-space:D5"));
+      await ui.type("z");
+      await ui.key("Enter");
     }
-    await ui.type("z");
-    await ui.key("Enter");
+    expect(ui.onWrite).toHaveBeenLastCalledWith(expect.anything(), "release_items", 3, 3, "z");
     expect(document.activeElement).toBe(cell(`cell:${DRAFT_ROW}:c-impact`));
   });
 });

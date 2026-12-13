@@ -231,6 +231,11 @@ interface GridPosition {
   field: string;
 }
 
+interface TableTabEntry {
+  text: string;
+  commit?: "Tab" | "Enter";
+}
+
 interface HistoryFocusRequest {
   operationId: number;
   occurrence: string | null;
@@ -980,6 +985,8 @@ export function SheetShell(props: SheetShellProps) {
   const settleFormulaHandoffRef = useRef<() => void>(() => {});
   const focusWorksheetCellRef = useRef<(row: number, column: number) => void>(() => {});
   const focusWrittenCellRef = useRef<(at: CellAddress, offset?: CellAddress) => GridPosition | null>(() => null);
+  const pendingTableTabRef = useRef<{ generation: number; entries: TableTabEntry[]; collecting: boolean } | null>(null);
+  const resumeTableTabEntryRef = useRef<(entry: TableTabEntry) => void>(() => {});
   const newTableFocusIntentRef = useRef<number | null>(null);
   const duplicateFocusIntentRef = useRef<number | null>(null);
   const [addSheetFocus, setAddSheetFocus] = useState<{ generation: number; occurrence: string; source: string } | null>(null);
@@ -2919,6 +2926,12 @@ export function SheetShell(props: SheetShellProps) {
     focusWrittenCellRef.current = (at, offset) => focusWrittenCell(at, offset, {
       table, sheetColumns, columns, rowIndexByEntity, focusTableSpace, focusCell,
     });
+    resumeTableTabEntryRef.current = ({ text, commit }) => {
+      const destination = clipboardPosition(document.activeElement, true);
+      if (!destination) return;
+      flushSync(() => beginEdit(destination.entity, destination.field, text));
+      if (commit) editorInputRef.current?.dispatchEvent(new KeyboardEvent("keydown", { key: commit, bubbles: true, cancelable: true }));
+    };
     settleFormulaHandoff();
   });
 
@@ -2996,10 +3009,30 @@ export function SheetShell(props: SheetShellProps) {
 
   useEffect(() => {
     const onUserIntent = (event: Event) => {
+      if (appFocusingRef.current) return;
       // Typing in the live editor is not a new choice; a click on the
       // disabled editor while its commit is pending is.
       const editorInput = editorInputRef.current;
-      if (appFocusingRef.current || (event.target === editorInput && editorInput && !editorInput.disabled)) return;
+      const tab = pendingTableTabRef.current;
+      if (tab?.collecting && tab.generation === focusIntentRef.current && event instanceof KeyboardEvent &&
+          (event.target === editorInput || event.target === document.body) &&
+          !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing && event.keyCode !== 229 &&
+          !props.appearancePreference.getSnapshot().composing) {
+        const last = tab.entries.at(-1);
+        if (event.key.length === 1 && (event.key !== " " || (last && !last.commit))) {
+          if (last && !last.commit) last.text += event.key;
+          else tab.entries.push({ text: event.key });
+        } else if (last && !last.commit && !event.shiftKey && !event.repeat && (event.key === "Enter" || event.key === "Tab")) {
+          last.commit = event.key;
+        } else {
+          focusIntentRef.current += 1;
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (event.target === editorInput && editorInput && !editorInput.disabled) return;
       focusIntentRef.current += 1;
     };
     // focusin also covers focus moved by assistive technology or script.
@@ -3008,7 +3041,7 @@ export function SheetShell(props: SheetShellProps) {
     return () => {
       for (const type of events) document.removeEventListener(type, onUserIntent, true);
     };
-  }, []);
+  }, [props.appearancePreference]);
 
   // The scrollport's height follows the window and panel layout; a taller
   // viewport must render more rows, not reveal blank spacer.
@@ -5078,16 +5111,34 @@ export function SheetShell(props: SheetShellProps) {
         ? tabRunEnterTarget(start, position, readGridOrder(), columns.length) : null;
       const nextRun = event.key === "Tab" && !unallocated ? tabRunAfterMove(start, position, offsetGridPosition(position, step)) : null;
       const intent = completionIntent();
+      // The adjacent cell cannot receive input until Work confirms allocation.
+      const replayingTab = pendingTableTabRef.current?.collecting === false ? pendingTableTabRef.current : null;
+      const tableTab = event.key === "Tab" && direction === 1 && unallocated && unallocated.column >= sheetColumns.length - 1
+        ? { generation: intent.generation, entries: replayingTab?.entries ?? [], collecting: true }
+        : null;
+      if (tableTab) pendingTableTabRef.current = tableTab;
+      const releaseTableTab = () => {
+        if (tableTab && pendingTableTabRef.current === tableTab) pendingTableTabRef.current = null;
+      };
       void commitEditor().then((accepted) => {
-        if (accepted && completionMayUpdateUi(intent)) withAppFocus(() => {
+        if (!accepted || !completionMayUpdateUi(intent)) { releaseTableTab(); return; }
+        withAppFocus(() => {
           tabRunStartRef.current = nextRun;
           if (unallocated && !returnTarget) {
             const offset = blankCellCommitOffset(event.key, direction);
             requestAnimationFrame(() => {
+              let movedAcross = false;
               if (completionMayUpdateUi(intent)) withAppFocus(() => {
                 const writtenPosition = focusWrittenCellRef.current(unallocated, offset);
                 tabRunStartRef.current = writtenPosition && start?.entity === writtenPosition.entity ? start : writtenPosition;
+                movedAcross = writtenPosition !== null;
               });
+              if (tableTab && movedAcross) {
+                tableTab.collecting = false;
+                const entry = tableTab.entries.shift();
+                if (entry) resumeTableTabEntryRef.current(entry);
+              }
+              releaseTableTab();
             });
           } else if (returnTarget) { setSelectedEntity(returnTarget.entity); focusCell(returnTarget.entity, returnTarget.field); }
           else if (worksheet) {
