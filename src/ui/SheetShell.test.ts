@@ -111,7 +111,12 @@ it("shows the selectable Keep as in Excel choice for an XLSX import", async () =
 describe("native table keyboard navigation", () => {
   const mount = headerlessWorksheetMount({ headerless: false });
 
-  it.each([false, true])("returns Enter to the Tab run's start column (keys before allocation completes: %s)", async earlyKeys => {
+  it.each([
+    { name: "after allocation", keys: [], expected: "z" },
+    { name: "with lowercase input during allocation", keys: [["z"]], expected: "z" },
+    { name: "with Shift+Z during allocation", keys: [["Shift", true], ["Z", true]], expected: "Z" },
+    { name: "with a Backspace correction during allocation", keys: [["z"], ["q"], ["Backspace"]], expected: "z" },
+  ] as const)("returns Enter to the Tab run's start column $name", async ({ keys, expected }) => {
     const view = makeView();
     view.table.native_table_profile = true;
     view.table.columns = view.table.columns.slice(0, 2);
@@ -129,11 +134,11 @@ describe("native table keyboard navigation", () => {
     const write = ui.onWrite.getMockImplementation()!;
     let confirmColumn!: () => void;
     const columnPending = new Promise<void>(resolve => { confirmColumn = resolve; });
-    if (earlyKeys) ui.onWrite.mockImplementationOnce(async (...args) => { await columnPending; return write(...args); });
+    if (keys.length) ui.onWrite.mockImplementationOnce(async (...args) => { await columnPending; return write(...args); });
     await ui.type("y");
     await ui.key("Tab");
-    if (earlyKeys) {
-      await ui.key("z");
+    if (keys.length) {
+      for (const [key, shiftKey] of keys) await ui.key(key, { shiftKey });
       await ui.key("Enter");
       await act(async () => confirmColumn());
       await nextFrame();
@@ -143,7 +148,7 @@ describe("native table keyboard navigation", () => {
       await ui.type("z");
       await ui.key("Enter");
     }
-    expect(ui.onWrite).toHaveBeenLastCalledWith(expect.anything(), "release_items", 3, 3, "z");
+    expect(ui.onWrite).toHaveBeenLastCalledWith(expect.anything(), "release_items", 3, 3, expected);
     expect(document.activeElement).toBe(cell(`cell:${DRAFT_ROW}:c-impact`));
   });
 });

@@ -3014,14 +3014,20 @@ export function SheetShell(props: SheetShellProps) {
       // disabled editor while its commit is pending is.
       const editorInput = editorInputRef.current;
       const tab = pendingTableTabRef.current;
-      if (tab?.collecting && tab.generation === focusIntentRef.current && event instanceof KeyboardEvent &&
-          (event.target === editorInput || event.target === document.body) &&
-          !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing && event.keyCode !== 229 &&
+      const pendingTabKey = tab?.collecting && tab.generation === focusIntentRef.current && event instanceof KeyboardEvent &&
+        (event.target === editorInput || event.target === document.body);
+      if (pendingTabKey && ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"].includes(event.key)) return;
+      if (pendingTabKey && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing && event.keyCode !== 229 &&
           !props.appearancePreference.getSnapshot().composing) {
         const last = tab.entries.at(-1);
         if (event.key.length === 1 && (event.key !== " " || (last && !last.commit))) {
           if (last && !last.commit) last.text += event.key;
           else tab.entries.push({ text: event.key });
+        } else if (event.key === "Backspace" && !last?.commit) {
+          if (last) {
+            last.text = last.text.slice(0, -1);
+            if (!last.text) tab.entries.pop();
+          }
         } else if (last && !last.commit && !event.shiftKey && !event.repeat && (event.key === "Enter" || event.key === "Tab")) {
           last.commit = event.key;
         } else {
