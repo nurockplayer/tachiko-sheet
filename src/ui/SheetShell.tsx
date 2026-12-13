@@ -58,6 +58,7 @@ import { CSV_DELIMITER_LABELS, CSV_ENCODING_LABELS, type CsvDelimiter, type CsvE
 import { edgeAddress, homeEndAddress, pageAddress, todayIsoDate, tabRunAfterMove, tabRunEnterTarget } from "./grid-navigation.js";
 import { rowInsertFocusTarget } from "./row-insert-focus.js";
 import { blankCellCommitOffset, focusWrittenCell, startBlankCellEdit } from "./blank-cell-keys.js";
+import { createPendingTableTab } from "./pending-table-tab.js";
 import { NATIVE_INSERTION_ROW_LIMIT, nativeInsertionFits, nativeInsertionLimitReached } from "../runtime/native-insertion-limit.js";
 import { isTableSwitchShortcut, tableTabIndex, tableTabName } from "./workbook-tabs.js";
 import { historyCommandForKey } from "./history-keyboard.js";
@@ -229,11 +230,6 @@ type ClipboardPasteMode = "paste" | "values" | "transpose" | "formulas";
 interface GridPosition {
   entity: string;
   field: string;
-}
-
-interface TableTabEntry {
-  text: string;
-  commit?: "Tab" | "Enter";
 }
 
 interface HistoryFocusRequest {
@@ -985,8 +981,7 @@ export function SheetShell(props: SheetShellProps) {
   const settleFormulaHandoffRef = useRef<() => void>(() => {});
   const focusWorksheetCellRef = useRef<(row: number, column: number) => void>(() => {});
   const focusWrittenCellRef = useRef<(at: CellAddress, offset?: CellAddress) => GridPosition | null>(() => null);
-  const pendingTableTabRef = useRef<{ generation: number; entries: TableTabEntry[]; collecting: boolean } | null>(null);
-  const resumeTableTabEntryRef = useRef<(entry: TableTabEntry) => void>(() => {});
+  const [pendingTableTab] = useState(createPendingTableTab);
   const newTableFocusIntentRef = useRef<number | null>(null);
   const duplicateFocusIntentRef = useRef<number | null>(null);
   const [addSheetFocus, setAddSheetFocus] = useState<{ generation: number; occurrence: string; source: string } | null>(null);
@@ -2926,12 +2921,7 @@ export function SheetShell(props: SheetShellProps) {
     focusWrittenCellRef.current = (at, offset) => focusWrittenCell(at, offset, {
       table, sheetColumns, columns, rowIndexByEntity, focusTableSpace, focusCell,
     });
-    resumeTableTabEntryRef.current = ({ text, commit }) => {
-      const destination = clipboardPosition(document.activeElement, true);
-      if (!destination) return;
-      flushSync(() => beginEdit(destination.entity, destination.field, text));
-      if (commit) editorInputRef.current?.dispatchEvent(new KeyboardEvent("keydown", { key: commit, bubbles: true, cancelable: true }));
-    };
+    pendingTableTab.connectReplay(clipboardPosition, beginEdit, editorInputRef);
     settleFormulaHandoff();
   });
 
@@ -3013,32 +3003,9 @@ export function SheetShell(props: SheetShellProps) {
       // Typing in the live editor is not a new choice; a click on the
       // disabled editor while its commit is pending is.
       const editorInput = editorInputRef.current;
-      const tab = pendingTableTabRef.current;
-      const pendingTabKey = tab?.collecting && tab.generation === focusIntentRef.current && event instanceof KeyboardEvent &&
-        (event.target === editorInput || event.target === document.body);
-      if (pendingTabKey && ["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"].includes(event.key)) return;
-      if (pendingTabKey && !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing && event.keyCode !== 229 &&
-          !props.appearancePreference.getSnapshot().composing) {
-        const last = tab.entries.at(-1);
-        if (event.key.length === 1 && (event.key !== " " || (last && !last.commit))) {
-          if (last && !last.commit) last.text += event.key;
-          else tab.entries.push({ text: event.key });
-        } else if (event.key === "Backspace" && !last?.commit) {
-          if (last) {
-            last.text = last.text.slice(0, -1);
-            if (!last.text) tab.entries.pop();
-          }
-        } else if (last && !last.commit && !event.shiftKey && !event.repeat && (event.key === "Enter" || event.key === "Tab")) {
-          last.commit = event.key;
-        } else {
-          focusIntentRef.current += 1;
-          return;
-        }
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
-      if (event.target === editorInput && editorInput && !editorInput.disabled) return;
+      const captured = pendingTableTab.captureKey(event, editorInput, focusIntentRef.current, () => props.appearancePreference.getSnapshot().composing);
+      if (captured === "handled") return;
+      if (captured !== "cancel" && event.target === editorInput && editorInput && !editorInput.disabled) return;
       focusIntentRef.current += 1;
     };
     // focusin also covers focus moved by assistive technology or script.
@@ -3047,7 +3014,7 @@ export function SheetShell(props: SheetShellProps) {
     return () => {
       for (const type of events) document.removeEventListener(type, onUserIntent, true);
     };
-  }, [props.appearancePreference]);
+  }, [pendingTableTab, props.appearancePreference]);
 
   // The scrollport's height follows the window and panel layout; a taller
   // viewport must render more rows, not reveal blank spacer.
@@ -5117,35 +5084,16 @@ export function SheetShell(props: SheetShellProps) {
         ? tabRunEnterTarget(start, position, readGridOrder(), columns.length) : null;
       const nextRun = event.key === "Tab" && !unallocated ? tabRunAfterMove(start, position, offsetGridPosition(position, step)) : null;
       const intent = completionIntent();
-      // The adjacent cell cannot receive input until Work confirms allocation.
-      const replayingTab = pendingTableTabRef.current?.collecting === false ? pendingTableTabRef.current : null;
-      const tableTab = event.key === "Tab" && direction === 1 && unallocated && unallocated.column >= sheetColumns.length - 1
-        ? { generation: intent.generation, entries: replayingTab?.entries ?? [], collecting: true }
-        : null;
-      if (tableTab) pendingTableTabRef.current = tableTab;
-      const releaseTableTab = () => {
-        if (tableTab && pendingTableTabRef.current === tableTab) pendingTableTabRef.current = null;
-      };
+      const tableTab = pendingTableTab.begin(event.key === "Tab" && direction === 1 && unallocated && unallocated.column >= sheetColumns.length - 1
+        ? intent.generation : null);
       void commitEditor().then((accepted) => {
-        if (!accepted || !completionMayUpdateUi(intent)) { releaseTableTab(); return; }
+        if (!accepted || !completionMayUpdateUi(intent)) { tableTab.release(); return; }
         withAppFocus(() => {
           tabRunStartRef.current = nextRun;
           if (unallocated && !returnTarget) {
             const offset = blankCellCommitOffset(event.key, direction);
-            requestAnimationFrame(() => {
-              let movedAcross = false;
-              if (completionMayUpdateUi(intent)) withAppFocus(() => {
-                const writtenPosition = focusWrittenCellRef.current(unallocated, offset);
-                tabRunStartRef.current = writtenPosition && start?.entity === writtenPosition.entity ? start : writtenPosition;
-                movedAcross = writtenPosition !== null;
-              });
-              if (tableTab && movedAcross) {
-                tableTab.collecting = false;
-                const entry = tableTab.entries.shift();
-                if (entry) resumeTableTabEntryRef.current(entry);
-              }
-              releaseTableTab();
-            });
+            tableTab.focusAfterCommit(() => completionMayUpdateUi(intent), withAppFocus, start, tabRunStartRef,
+              () => focusWrittenCellRef.current(unallocated, offset));
           } else if (returnTarget) { setSelectedEntity(returnTarget.entity); focusCell(returnTarget.entity, returnTarget.field); }
           else if (worksheet) {
             const at = address(position);

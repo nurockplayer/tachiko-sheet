@@ -1,0 +1,105 @@
+import { flushSync } from "react-dom";
+import type { GridNavigationPosition } from "./grid-navigation.js";
+
+interface TableTabEntry {
+  text: string;
+  commit?: "Tab" | "Enter";
+}
+
+interface PendingTableTab {
+  generation: number;
+  entries: TableTabEntry[];
+  collecting: boolean;
+}
+
+type EditorInput = HTMLInputElement | HTMLTextAreaElement;
+
+export function createPendingTableTab() {
+  let pending: PendingTableTab | null = null;
+  let resumeEntry: (entry: TableTabEntry) => void = () => {};
+
+  return {
+    connectReplay(
+      clipboardPosition: (target: EventTarget | null, includeUnallocated: boolean) => GridNavigationPosition | null,
+      beginEdit: (entity: string, field: string, text: string) => void,
+      editorInputRef: { current: EditorInput | null },
+    ): void {
+      resumeEntry = ({ text, commit }) => {
+        const destination = clipboardPosition(document.activeElement, true);
+        if (!destination) return;
+        flushSync(() => beginEdit(destination.entity, destination.field, text));
+        if (commit) editorInputRef.current?.dispatchEvent(new KeyboardEvent("keydown", { key: commit, bubbles: true, cancelable: true }));
+      };
+    },
+
+    captureKey(
+      event: Event,
+      editorInput: EditorInput | null,
+      generation: number,
+      isComposing: () => boolean,
+    ): "handled" | "cancel" | undefined {
+      const tab = pending;
+      if (!tab?.collecting || tab.generation !== generation || !(event instanceof KeyboardEvent) ||
+          (event.target !== editorInput && event.target !== document.body)) return;
+      if (["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"].includes(event.key)) return "handled";
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.keyCode === 229 || isComposing()) return;
+
+      const last = tab.entries.at(-1);
+      if (event.key.length === 1 && (event.key !== " " || (last && !last.commit))) {
+        if (last && !last.commit) last.text += event.key;
+        else tab.entries.push({ text: event.key });
+      } else if (event.key === "Backspace" && !last?.commit) {
+        if (last) {
+          last.text = last.text.slice(0, -1);
+          if (!last.text) tab.entries.pop();
+        }
+      } else if (last && !last.commit && !event.shiftKey && !event.repeat && (event.key === "Enter" || event.key === "Tab")) {
+        last.commit = event.key;
+      } else {
+        return "cancel";
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      return "handled";
+    },
+
+    begin(generation: number | null) {
+      // The adjacent cell cannot receive input until Work confirms allocation.
+      const tab = generation === null ? null : {
+        generation,
+        entries: pending?.collecting === false ? pending.entries : [],
+        collecting: true,
+      };
+      if (tab) pending = tab;
+      const release = () => {
+        if (tab && pending === tab) pending = null;
+      };
+
+      return {
+        release,
+        focusAfterCommit(
+          isCurrent: () => boolean,
+          withAppFocus: (move: () => void) => void,
+          start: GridNavigationPosition | null,
+          startRef: { current: GridNavigationPosition | null },
+          focusWrittenCell: () => GridNavigationPosition | null,
+        ): void {
+          requestAnimationFrame(() => {
+            let movedAcross = false;
+            if (isCurrent()) withAppFocus(() => {
+              const writtenPosition = focusWrittenCell();
+              startRef.current = writtenPosition && start?.entity === writtenPosition.entity ? start : writtenPosition;
+              movedAcross = writtenPosition !== null;
+            });
+            if (tab && movedAcross) {
+              tab.collecting = false;
+              const entry = tab.entries.shift();
+              if (entry) resumeEntry(entry);
+            }
+            release();
+          });
+        },
+      };
+    },
+  };
+}
