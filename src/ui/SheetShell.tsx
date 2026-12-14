@@ -2921,7 +2921,7 @@ export function SheetShell(props: SheetShellProps) {
     focusWrittenCellRef.current = (at, offset) => focusWrittenCell(at, offset, {
       table, sheetColumns, columns, rowIndexByEntity, focusTableSpace, focusCell,
     });
-    pendingTableTab.connectReplay(clipboardPosition, (entity, field, text) => entity === DRAFT_ROW ? beginDraftEdit(columns.find(column => column.id === field)!, text) : beginEdit(entity, field, text), editorInputRef);
+    pendingTableTab.connectReplay(clipboardPosition, (entity, field, text) => entity === DRAFT_ROW ? beginDraftEdit(columns.find(column => column.id === field)!, text) : beginEdit(entity, field, text), editorInputRef, !controlsLocked);
     settleFormulaHandoff();
   });
 

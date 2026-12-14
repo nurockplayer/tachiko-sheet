@@ -17,13 +17,21 @@ type EditorInput = HTMLInputElement | HTMLTextAreaElement;
 export function createPendingTableTab() {
   let pending: PendingTableTab | null = null;
   let resumeEntry: (entry: TableTabEntry) => void = () => {};
+  // Work can confirm an allocation before the render that unlocks editing; a
+  // replay that waits for that render is not silently refused.
+  let replayReady = true;
+  let deferredResume: (() => void) | null = null;
 
   return {
     connectReplay(
       clipboardPosition: (target: EventTarget | null, includeUnallocated: boolean) => GridNavigationPosition | null,
       beginEdit: (entity: string, field: string, text: string) => void,
       editorInputRef: { current: EditorInput | null },
+      ready: boolean,
     ): void {
+      replayReady = ready;
+      if (ready && deferredResume) queueMicrotask(deferredResume);
+      if (ready) deferredResume = null;
       resumeEntry = ({ text, commit }) => {
         const destination = clipboardPosition(document.activeElement, true);
         if (!destination) return;
@@ -76,8 +84,13 @@ export function createPendingTableTab() {
       const release = () => {
         if (tab && pending === tab) pending = null;
       };
-      const resume = () => {
-        if (!tab) return;
+      const resume = (isCurrent: () => boolean) => {
+        if (!tab || pending !== tab) return;
+        if (!isCurrent()) return release();
+        if (!replayReady) {
+          deferredResume = () => resume(isCurrent);
+          return;
+        }
         tab.collecting = false;
         const entry = tab.entries.shift();
         if (entry) resumeEntry(entry);
@@ -87,7 +100,7 @@ export function createPendingTableTab() {
       return {
         release,
         continueCarried(isCurrent: () => boolean): void {
-          if (generation === null && tab) requestAnimationFrame(() => isCurrent() ? resume() : release());
+          if (generation === null && tab) requestAnimationFrame(() => resume(isCurrent));
         },
         focusAfterCommit(
           isCurrent: () => boolean,
@@ -104,7 +117,7 @@ export function createPendingTableTab() {
               movedAcross = writtenPosition !== null;
             });
             if (generation === null) return;
-            if (movedAcross) resume();
+            if (movedAcross) resume(isCurrent);
             else release();
           });
         },
