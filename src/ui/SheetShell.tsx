@@ -58,7 +58,7 @@ import { CSV_DELIMITER_LABELS, CSV_ENCODING_LABELS, type CsvDelimiter, type CsvE
 import { edgeAddress, homeEndAddress, pageAddress, todayIsoDate, tabRunAfterMove, tabRunEnterTarget } from "./grid-navigation.js";
 import { rowInsertFocusTarget } from "./row-insert-focus.js";
 import { blankCellCommitOffset, focusWrittenCell, startBlankCellEdit } from "./blank-cell-keys.js";
-import { createPendingTableTab } from "./pending-table-tab.js";
+import { createPendingTableTab, type CarriedTableTab } from "./pending-table-tab.js";
 import { NATIVE_INSERTION_ROW_LIMIT, nativeInsertionFits, nativeInsertionLimitReached } from "../runtime/native-insertion-limit.js";
 import { isTableSwitchShortcut, tableTabIndex, tableTabName } from "./workbook-tabs.js";
 import { historyCommandForKey } from "./history-keyboard.js";
@@ -844,7 +844,7 @@ export function SheetShell(props: SheetShellProps) {
     revision: string;
     previousEntities: string[];
     field: string;
-    draftFocusField?: string;
+    draftFocusField?: string; carried?: CarriedTableTab;
   } | null>(null);
   const newTableTriggerRef = useRef<HTMLButtonElement>(null);
   const duplicateTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -5058,7 +5058,7 @@ export function SheetShell(props: SheetShellProps) {
           setEditor(null);
           const startField = event.key === "Enter" && tabRunStartRef.current?.entity === DRAFT_ROW ? tabRunStartRef.current.field : undefined;
           tabRunStartRef.current = null;
-          void addRow(event.key === "Enter", startField);
+          void addRow(event.key === "Enter", startField, pendingTableTab.begin(null));
           return;
         }
       }
@@ -5851,15 +5851,15 @@ export function SheetShell(props: SheetShellProps) {
     const request = rowInsertFocus;
     if (!completionMayUpdateUi(request.intent) || table?.collection.id !== request.collection) {
       setRowInsertFocus(null);
-      return;
+      return request.carried?.release();
     }
-    // Wait for the confirmed projection and unlocked cells, rather than using
-    // the pre-insert render's draft/row inventory in an animation callback.
+    // Wait for the confirmed projection and unlocked cells (not the pre-insert render's inventory); queued Tab keys replay after focus lands.
     if (!view || view.revision === request.revision || commitPending || props.busy || currentness !== "current") return;
     setRowInsertFocus(null);
     const target = rowInsertFocusTarget(table, hasDraftRow, request.previousEntities, request.field, request.draftFocusField);
     requestAnimationFrame(() => {
       if (target && completionMayUpdateUi(request.intent)) withAppFocus(() => focusCell(target.entity, target.field));
+      request.carried?.continueCarried(() => target !== null && completionMayUpdateUi(request.intent));
     });
   }, [rowInsertFocus, view, table, hasDraftRow, commitPending, props.busy, currentness]);
 
@@ -5868,19 +5868,19 @@ export function SheetShell(props: SheetShellProps) {
     return controlsLocked || rowCommandPendingRef.current || currentness !== "current" || cellDraftActive || formulaDraftActive || rowDraft?.needsReview === true || props.appearancePreference.getSnapshot().composing;
   }
 
-  async function addRow(redirectMissing = false, draftFocusField?: string): Promise<void> {
-    if (!view || !witness || !onInsertRow || rowInsertBlocked()) return;
+  async function addRow(redirectMissing = false, draftFocusField?: string, carried?: CarriedTableTab): Promise<void> {
+    if (!view || !witness || !onInsertRow || rowInsertBlocked()) return carried?.release();
     const draft = rowDraft?.occurrence === view.occurrence && rowDraft.collection === table?.collection.id
       ? rowDraft : { occurrence: view.occurrence, collection: view.table.collection.id, values: {} };
-    if (!hasDraftInput(draft.values)) return;
+    if (!hasDraftInput(draft.values)) return carried?.release();
     const missing = showMissingRowHint();
     if (missing) {
       setEditor(null);
       if (redirectMissing) focusDraftAfterRender(missing.id, completionIntent());
-      return;
+      return carried?.release();
     }
     const initializers = draftInitializers(sheetColumns, draft.values);
-    if (!initializers) return;
+    if (!initializers) return carried?.release();
     if (editor?.entity === DRAFT_ROW || (editor && editor.value === editor.original)) setEditor(null);
     rowCommandPendingRef.current = true;
     const intent = completionIntent();
@@ -5895,7 +5895,7 @@ export function SheetShell(props: SheetShellProps) {
         // Inputs are locked during dispatch. Clear only this submitted draft.
         setRowDraft((current) => current === rowDraft ? null : current);
         setRowInsertFocus({ intent, collection: view.table.collection.id, revision: view.revision,
-          previousEntities: rowSource(view.table).allRowsForNow().map(rowEntity), field: submittedField ?? columns[0]?.id ?? "", draftFocusField });
+          previousEntities: rowSource(view.table).allRowsForNow().map(rowEntity), field: submittedField ?? columns[0]?.id ?? "", draftFocusField, carried });
         // The new row is already in the installed projection. Keep it visible
         // under the active filter, in this table's own settings. A publication
         // that named no row keeps nothing.
@@ -5904,14 +5904,14 @@ export function SheetShell(props: SheetShellProps) {
         const refusal = result.refusalCode === "capacity_exceeded"
           ? { message: result.message }
           : draftRefusal(columns, draft.values, result.fieldType, result.message, column => column.display_name);
-        setRowError(refusal);
+        setRowError(refusal); carried?.release();
         if (refusal.fields?.[0]) focusDraftAfterRender(refusal.fields[0], intent);
       } else {
-        setRowDraft({ ...draft, needsReview: true });
+        setRowDraft({ ...draft, needsReview: true }); carried?.release();
         setRowError({ message: "The row request needs review. Refresh to check its outcome; it has not been retried." });
       }
     } catch {
-      setRowDraft({ ...draft, needsReview: true });
+      setRowDraft({ ...draft, needsReview: true }); carried?.release();
       setRowError({ message: "The row request could not be confirmed. Refresh to check its outcome before adding another row." });
     } finally {
       rowCommandPendingRef.current = false;
