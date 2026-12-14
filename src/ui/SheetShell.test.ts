@@ -22,12 +22,12 @@ import {
   missingKeyedGroupedSumDefinitionIds,
   salesEntryFocusTarget,
   salesCatalogLayoutEligible,
-  describeSavedCopyNameWhitespace,
   reportRenderResetKey,
   rowViewStatusText,
   shouldPublishAppearanceCompositionEnd,
   SheetShell,
 } from "./SheetShell.js";
+import { describeSavedCopyNameWhitespace } from "./saved-copy-name.js";
 import { cellDisplay, fieldClipboardText, fieldDisplay, parseBooleanDraft, scalarEditOf, seedTextOf } from "./field-display.js";
 import { encodeTsv } from "./clipboard.js";
 import { functionSuggestions } from "./formula-hints.js";
