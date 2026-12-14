@@ -51,8 +51,8 @@ import type { InterfaceProfileV1 } from "../application/interface-profile-contra
 import { LOCAL_RUNTIME_RELOAD_REQUIRED_MESSAGE, reportPresentationTextLimitViolation, savedCopiesAreVisible } from "../contracts.js";
 import { EDIT_CELLS_MAX, cutBlockRefusal, cutValueEdits, ClipboardRefusal, decodeTsv, encodeTsv, NATIVE_INSERTION_LIMIT_MESSAGE, pasteRefusal, rectangle, routePaste, stepAddress, transposeClipboardRows, type CellAddress, type CellRectangle } from "./clipboard.js";
 import { SelectionStatisticsBar } from "./SelectionStatisticsBar.js";
-import { selectionStatisticsRange, selectionStatisticsTargets } from "./selection-statistics.js";
-import type { SelectionStatisticsProjection, SelectionStatisticsRange } from "../../public/core-kit/runtime/protocol.js";
+import { selectionStatisticsRange } from "./selection-statistics.js";
+import type { SelectionStatisticsRange } from "../../public/core-kit/runtime/protocol.js";
 import { copiedEdges } from "./copied-area.js";
 import { CSV_DELIMITER_LABELS, CSV_ENCODING_LABELS, type CsvDelimiter, type CsvEncoding } from "./csv-text.js";
 import { edgeAddress, homeEndAddress, pageAddress, todayIsoDate, tabRunAfterMove, tabRunEnterTarget } from "./grid-navigation.js";
@@ -120,6 +120,7 @@ import { currentnessLabel, freshnessNotice, outcomeLabel, saveLabel, workStateLa
 import { availableGridScrollHeight, focusRevealNextScrollTop, focusRevealScrollDelta, focusRevealStillCurrent, scrollCellIntoGridNearest } from "./grid-scroll-reveal.js";
 import { salesCatalogFocusTarget, salesCatalogLayoutEligible, salesEntryFocusTarget } from "./sales-catalog-focus.js";
 import { clearHeldSharedButtons, clearOwnedSharedPointer, holdSharedButton, releaseSharedButton, releaseSharedKeyboardButton, sharedButtonFromTarget, sharedButtonIsEligible, type SharedButtonPointerOwner } from "./shared-button-hold.js";
+import { useSelectionStatistics } from "./use-selection-statistics.js";
 import { workFileOpenRefusal } from "./work-file-copy.js";
 import { closeSaveUnavailableReason, copyFailureReason, savedCloseIsConfirmed } from "./save-close.js";
 import { dropAppliedNotesDraft, isNotesDraftBound, keepNotesDraft as keptNotesDraft, markNotesConflicts, upsertNotesDraft, type NotesDraft } from "./notes-drafts.js";
@@ -3167,46 +3168,7 @@ export function SheetShell(props: SheetShellProps) {
     return { witness, area, rows: displayRows, columns, collection: table.collection.key,
       storedOrder: !gridSettings.filters?.length };
   }, [boundSelection, witness, table, currentness, tab, displayRows, columns, gridSettings.filters]);
-  const [selectionStatistics, setSelectionStatistics] = useState<{
-    selection: NonNullable<typeof statisticsSelection>; statistics: SelectionStatisticsProjection | "too-large";
-  } | null>(null);
-  const statisticsLive = useRef(statisticsSelection);
-  const statisticsInFlight = useRef(false);
-  const statisticsPending = useRef<(() => void) | null>(null);
-  const statisticsQuery = useRef(props.onQuerySelectionStatistics);
-  useLayoutEffect(() => { statisticsQuery.current = props.onQuerySelectionStatistics; });
-  useLayoutEffect(() => {
-    statisticsLive.current = dragSelecting ? null : statisticsSelection;
-    statisticsPending.current = null;
-    return () => { statisticsLive.current = null; statisticsPending.current = null; };
-  }, [statisticsSelection, dragSelecting]);
-  useEffect(() => {
-    if (!statisticsSelection || dragSelecting) return;
-    const selection = statisticsSelection;
-    const send = () => {
-      if (statisticsLive.current !== selection || !statisticsQuery.current) return;
-      if (statisticsInFlight.current) { statisticsPending.current = send; return; }
-      statisticsInFlight.current = true;
-      void (async () => {
-        try {
-          const result = await statisticsQuery.current!(selection.witness,
-            // Range anchors use stored order; filtered views need exact displayed targets.
-            selection.storedOrder
-              ? selectionStatisticsRange(selection.collection, selection.rows, selection.columns, selection.area)
-              : selectionStatisticsTargets(selection.rows, selection.columns, selection.area));
-          if (result && statisticsLive.current === selection) setSelectionStatistics({ selection, statistics: result });
-        } catch { /* An advisory read never interrupts the grid. */ }
-        finally {
-          statisticsInFlight.current = false;
-          const next = statisticsPending.current;
-          statisticsPending.current = null;
-          next?.();
-        }
-      })();
-    };
-    const timer = setTimeout(send, 150);
-    return () => { clearTimeout(timer); };
-  }, [statisticsSelection, dragSelecting]);
+  const selectionStatistics = useSelectionStatistics(statisticsSelection, dragSelecting, props.onQuerySelectionStatistics);
 
   // While a filter hides rows, the footer totals the rows shown. Work adds
   // them up; until it answers (or if it cannot), the footer keeps Work's
