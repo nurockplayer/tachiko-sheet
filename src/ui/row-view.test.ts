@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { FieldProjection } from "../../public/core-kit/experimental-client.js";
 import type { TableColumn, TableRow } from "./projection-access.js";
-import { autoFitWidth, clampColumnWidth, columnWidthToPx, columnWidthToUnits, COLUMN_WIDTH_MAX, COLUMN_WIDTH_MIN, pastePastVisibleRows, rowViewBlockRows, rowViewChoicesAllChecked, rowViewConditionError, rowViewDisplaySignature, rowViewFilterKeyAction, rowViewKeepingRows, rowViewOrder, rowViewPasteRefusal, rowViewRecordForOccurrence, rowViewSettingsForColumns, rowViewSettingsForFilter, rowViewWithWidth, rowViewValueChoices, storedSortRequest, type RowViewSettings } from "./row-view.js";
+import { autoFitWidth, clampColumnWidth, columnWidthToPx, columnWidthToUnits, COLUMN_WIDTH_MAX, COLUMN_WIDTH_MIN, pastePastVisibleRows, rowViewBlockRows, rowViewChoicesAllChecked, rowViewConditionError, rowViewDisplaySignature, rowViewFilterKeyAction, rowViewKeepingRows, rowViewOrder, rowViewPasteRefusal, rowViewRecordForOccurrence, rowViewSettingsForColumns, rowViewSettingsForFilter, rowViewWithWidth, rowViewValueChoices, storedSortRequest, updateGridViewRecord, type RowViewSettings } from "./row-view.js";
 
 const columns: TableColumn[] = [
   { id: "c-name", key: "name", display_name: "Name", field_type: "text", required: true },
@@ -332,5 +332,21 @@ describe("freeze view state", () => {
     expect(rowViewSettingsForColumns(settings, new Set(["c-name"])).freezeFirstColumn).toBe(true);
     const record = { occurrence: "one", byCollection: { table: settings } };
     expect(rowViewRecordForOccurrence(record, "two").byCollection).toEqual({});
+  });
+});
+
+describe("updateGridViewRecord", () => {
+  it("keeps the record when nothing changes and starts fresh for a new occurrence", () => {
+    const filters = [{ field: "c-title", kind: "contains" as const, text: "a" }];
+    const record = { occurrence: "occ-1", byCollection: { items: { filters } } };
+    expect(updateGridViewRecord(record, "occ-1", "items", (settings) => settings)).toBe(record);
+    expect(updateGridViewRecord(record, "occ-1", "other", () => ({ filters }))).toEqual({
+      occurrence: "occ-1",
+      byCollection: { items: { filters }, other: { filters } },
+    });
+    expect(updateGridViewRecord(record, "occ-2", "items", () => ({ filters }))).toEqual({
+      occurrence: "occ-2",
+      byCollection: { items: { filters } },
+    });
   });
 });

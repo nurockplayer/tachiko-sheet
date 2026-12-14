@@ -16,14 +16,13 @@ import {
   formulaOptionIndex,
   formulaTabKeepsField,
   missingKeyedGroupedSumDefinitionIds,
-  salesEntryFocusTarget,
-  salesCatalogLayoutEligible,
   reportRenderResetKey,
-  rowViewStatusText,
   shouldPublishAppearanceCompositionEnd,
   SheetShell,
 } from "./SheetShell.js";
 import { focusRevealNextScrollTop, focusRevealScrollDelta, focusRevealStillCurrent, scrollCellIntoGridNearest } from "./grid-scroll-reveal.js";
+import { rowViewStatusText } from "./row-view.js";
+import { salesCatalogLayoutEligible, salesEntryFocusTarget } from "./sales-catalog-focus.js";
 import { describeSavedCopyNameWhitespace } from "./saved-copy-name.js";
 import { cellDisplay, fieldClipboardText, fieldDisplay, parseBooleanDraft, scalarEditOf, seedTextOf } from "./field-display.js";
 import { encodeTsv } from "./clipboard.js";

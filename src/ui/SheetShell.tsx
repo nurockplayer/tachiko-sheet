@@ -118,12 +118,13 @@ import { suggestedCopyName } from "./copy-name.js";
 import { describeSavedCopyNameWhitespace, formatHomeSavedAt } from "./saved-copy-name.js";
 import { currentnessLabel, freshnessNotice, outcomeLabel, saveLabel, workStateLabel } from "./work-status-labels.js";
 import { availableGridScrollHeight, focusRevealNextScrollTop, focusRevealScrollDelta, focusRevealStillCurrent, scrollCellIntoGridNearest } from "./grid-scroll-reveal.js";
+import { salesCatalogFocusTarget, salesCatalogLayoutEligible, salesEntryFocusTarget } from "./sales-catalog-focus.js";
 import { workFileOpenRefusal } from "./work-file-copy.js";
 import { closeSaveUnavailableReason, copyFailureReason, savedCloseIsConfirmed } from "./save-close.js";
 import { dropAppliedNotesDraft, isNotesDraftBound, keepNotesDraft as keptNotesDraft, markNotesConflicts, upsertNotesDraft, type NotesDraft } from "./notes-drafts.js";
 import { chooseImportType, importColumnTypes, importConfirmationMessage, importRefusalMessage, largeImport, mixesNumbersAndText, sourcePreviewText, supportsAutoImport, suggestColumnType, type ImportColumnType, type ImportTypeChoice } from "./import-suggestions.js";
 import { GRID_WINDOW_THRESHOLD, gridPinnedRows, gridWindowAround, gridWindowRange, gridWindowScrollHeight, gridWindowSegments, measuredRowPitch, scrollTopToReveal, type GridWindowRange } from "./grid-window.js";
-import { autoFitWidth, clampColumnWidth, columnWidthToPx, columnWidthToUnits, COLUMN_WIDTH_MAX, COLUMN_WIDTH_MIN, rowViewBlockRows, rowViewDisplaySignature, rowViewChoicesAllChecked, rowViewConditionError, rowViewFilterKeyAction, rowViewKeepingRows, rowViewOrder, rowViewPasteRefusal, rowViewRecordForOccurrence, rowViewSettingsForColumns, rowViewSettingsForFilter, rowViewWithWidth, rowViewValueChoices, storedSortRequest, type RowViewComparison, type RowViewFilter, type RowViewRecord, type RowViewSettings } from "./row-view.js";
+import { autoFitWidth, clampColumnWidth, columnWidthToPx, columnWidthToUnits, COLUMN_WIDTH_MAX, COLUMN_WIDTH_MIN, rowViewBlockRows, rowViewDisplaySignature, rowViewChoicesAllChecked, rowViewConditionError, rowViewFilterKeyAction, rowViewKeepingRows, rowViewHistoryChange, rowViewOrder, rowViewPasteRefusal, rowViewRecordForOccurrence, rowViewStatusText, rowViewSettingsForColumns, rowViewSettingsForFilter, rowViewWithWidth, rowViewValueChoices, storedSortRequest, updateGridViewRecord, type RowViewComparison, type RowViewFilter, type RowViewRecord, type RowViewSettings } from "./row-view.js";
 import { ResultsPane, SalesTip } from "./ResultsPane.js";
 import { GroupTotalsPane, type GroupTotalsScopeChoice } from "./GroupTotalsPane.js";
 import { defaultGroupSetup, groupDimensions, groupScopeFor, groupableColumns, measureColumns, type GroupSetup } from "./group-totals.js";
@@ -259,79 +260,6 @@ export function missingKeyedGroupedSumDefinitionIds(
 ): string[] {
   const resultIds = new Set(results.map((result) => result.definitionId));
   return definitionIds.filter((definitionId) => !resultIds.has(definitionId));
-}
-
-export function salesEntryFocusTarget(view: WorkbookView, marker: SalesEntryTipMarker | null): { entity: string; field: string } | null {
-  if (!marker || marker.occurrence !== view.occurrence || marker.collection !== view.table.collection.key || marker.field !== "price") return null;
-  return catalogPriceFocusTarget(view);
-}
-
-export function salesCatalogFocusTarget(view: WorkbookView, marker: SalesCatalogLayoutMarker | null): { entity: string; field: string } | null {
-  if (!salesCatalogLayoutEligible(view, marker)) return null;
-  return catalogPriceFocusTarget(view);
-}
-
-function catalogPriceFocusTarget(view: WorkbookView): { entity: string; field: string } | null {
-  const columns = tableColumns(view.table);
-  const priceColumns = columns.filter((column) => column.key === "price");
-  const codeColumns = columns.filter((column) => column.key === "code");
-  if (priceColumns.length !== 1 || codeColumns.length !== 1) return null;
-  const priceColumn = priceColumns[0]!;
-  const codeColumn = codeColumns[0]!;
-  const penRows = rowSource(view.table).allRowsForNow().filter((row) => cellDisplay(row, codeColumn).text === "PEN");
-  if (penRows.length !== 1) return null;
-  const row = penRows[0]!;
-  const priceField = fieldForColumn(row, priceColumn.id);
-  return priceField ? { entity: rowEntity(row), field: priceField.target.field } : null;
-}
-
-export function salesCatalogLayoutEligible(view: WorkbookView, marker: SalesCatalogLayoutMarker | null): boolean {
-  if (!marker || marker.occurrence !== view.occurrence || marker.collectionId !== view.table.collection.id) return false;
-  const keys = tableColumns(view.table).map((column) => column.key);
-  return keys.length === 3 && new Set(keys).size === 3 && ["code", "category", "price"].every((key) => keys.includes(key));
-}
-
-/** One-line Table filter status. */
-export function rowViewStatusText(
-  columns: readonly Pick<TableColumn, "id">[],
-  settings: Pick<RowViewSettings, "filters">,
-  shownRows: number,
-  totalRows: number,
-): string | null {
-  return settings.filters?.some(filter => columns.some(column => column.id === filter.field))
-    ? `Showing ${shownRows} of ${totalRows} rows` : null;
-}
-
-function updateGridViewRecord(
-  current: RowViewRecord,
-  occurrence: string,
-  collection: string,
-  update: (settings: RowViewSettings) => RowViewSettings,
-): RowViewRecord {
-  const base = rowViewRecordForOccurrence(current, occurrence);
-  const previous = base.byCollection[collection] ?? {};
-  const next = update(previous);
-  if (next === previous) return base;
-  return { occurrence, byCollection: { ...base.byCollection, [collection]: next } };
-}
-
-function rowViewHistoryChange(
-  setGridViews: (update: (current: RowViewRecord) => RowViewRecord) => void,
-  keptRowsByFilter: WeakMap<readonly RowViewFilter[], RowViewSettings["kept"]>,
-  occurrence: string,
-  collection: string,
-  previous: RowViewSettings,
-  next: RowViewSettings,
-) {
-  return (direction: "undo" | "redo") => {
-    const settings = direction === "undo" ? previous : next;
-    const kept = settings.filters && keptRowsByFilter.get(settings.filters);
-    setGridViews(record => updateGridViewRecord(record, occurrence, collection, current => ({
-      ...current,
-      filters: settings.filters,
-      kept,
-    })));
-  };
 }
 
 /** Directory selection is a host-level capability; the attribute is not in the React types. */
