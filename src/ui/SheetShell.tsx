@@ -86,7 +86,6 @@ import type { A1TranslationNote, CellStyleChange, DateFormat, NumberFormat } fro
 import { columnRuleKind } from "./column-rule.js";
 import { duplicateLanding, supportsDuplicateTable } from "./duplicate-table.js";
 import { DRAFT_ROW, draftInitializers, draftKeyAction, draftReadiness, draftRefusal, firstMissingDraftColumn, hasDraftInput, type RowDraft } from "./row-entry-model.js";
-import { BriefFacts } from "./BriefFacts.js";
 import { AppearanceSelector } from "./AppearanceSelector.js";
 import { booleanText, cellDisplay, fieldClipboardText, formatNumberFor, type FieldDisplay, parseBooleanDraft, scalarEditOf, seedTextOf } from "./field-display.js";
 import {
@@ -116,6 +115,7 @@ import { canChangeRequiredness, completeBlankCount, requirednessRefusal } from "
 import { canRenameColumns } from "./column-rename-availability.js";
 import { suggestedCopyName } from "./copy-name.js";
 import { describeSavedCopyNameWhitespace, formatHomeSavedAt } from "./saved-copy-name.js";
+import { BriefPanel } from "./BriefPanel.js";
 import { currentnessLabel, freshnessNotice, outcomeLabel, saveLabel, workStateLabel } from "./work-status-labels.js";
 import { availableGridScrollHeight, focusRevealNextScrollTop, focusRevealScrollDelta, focusRevealStillCurrent, scrollCellIntoGridNearest } from "./grid-scroll-reveal.js";
 import { salesCatalogFocusTarget, salesCatalogLayoutEligible, salesEntryFocusTarget } from "./sales-catalog-focus.js";
@@ -7076,87 +7076,40 @@ export function SheetShell(props: SheetShellProps) {
 
   function renderBriefPanel(): ReactNode {
     if (!view) return null;
-    if (!selectedRow) return <div role="tabpanel" id={panelId("brief")} aria-labelledby={tabId("brief")} className="ts-panel ts-brief-panel">
-      <h1 className="ts-content-heading">Brief</h1>
-      <p className="ts-empty">Add a row in Table to see its linked facts here.</p>
-    </div>;
-    const entity = rowEntity(selectedRow);
+    const entity = selectedRow ? rowEntity(selectedRow) : "";
     // The number follows the worksheet address shown in the Table tab.
-    const displayIndex = rowIndexByEntity.get(entity);
-    return (
-      <div role="tabpanel" id={panelId("brief")} aria-labelledby={tabId("brief")} className="ts-panel ts-brief-panel">
-        {currentness === "current" ? null : <p className="ts-notice">{freshnessNotice(currentness)}</p>}
-        <h1 className="ts-content-heading">Brief</h1>
-        <p className="ts-content-meta">{displayIndex === undefined ? "Same record as Table" : `Row ${a1RowNumber(a1RowAxis.indices.get(entity)!, headerRow)} · same record as Table`}</p>
-        <div className="ts-brief-layout">
-          <section className="ts-brief-facts" aria-labelledby="brief-facts-heading">
-            <h2 className="ts-content-heading" id="brief-facts-heading">Linked facts</h2>
-            <BriefFacts
-              entity={entity}
-              occurrence={view.occurrence}
-              revision={view.revision}
-              currentness={currentness}
-              row={selectedRow}
-              columns={columns}
-            />
-          </section>
-          {notesField ? <section className="ts-brief-notes" aria-label="Decision notes">
-            <h2 className="ts-content-heading">Decision notes</h2>
-            <p className="ts-subtle">
-              Apply notes to the open work. Saving a copy is a separate action.
-            </p>
-            <label className="ts-field-label" htmlFor={notesId}>
-              Decision notes
-            </label>
-            <textarea
-              id={notesId}
-              className="ts-notes"
-              data-testid="notes-input"
-              rows={5}
-              value={notesValue}
-              disabled={!notesEditable}
-              // Read-only while a commit is pending, so an Apply's outcome
-              // never races newer typing.
-              readOnly={commitPending}
-              aria-describedby={notesEditable ? undefined : `${notesId}-hint`}
-              onChange={(event) => {
-                setLocalError(null);
-                if (view && selectedRow) {
-                  const target = { occurrence: view.occurrence, entity: rowEntity(selectedRow) };
-                  const value = event.currentTarget.value;
-                  setNotesDrafts((drafts) => upsertNotesDraft(drafts, target, value, notesCommitted));
-                }
-              }}
-              onKeyDown={onNotesKeyDown}
-            />
-            {notesEditable ? null : (
-              <p className="ts-hint" id={`${notesId}-hint`}>
-                {notesField
-                  ? "This notes field is not editable in the current work."
-                  : "This work has no notes column to write to."}
-              </p>
-            )}
-            <div className="ts-row-actions">
-              <button
-                type="button"
-                className="ts-button ts-button--primary"
-                onClick={() => void applyNotes()}
-                disabled={!notesEditable || controlsLocked || !notesDirty || !notesDraftBound}
-                title={notesDirty ? undefined : "Change the notes before applying."}
-              >
-                Apply notes
-              </button>
-              {notesStale ? (
-                <>
-                  <span className="ts-hint" role="status">These notes were changed after you started editing. Check them, then keep your draft to apply it.</span>
-                  <button type="button" className="ts-button" onClick={keepNotesDraft} disabled={controlsLocked}>Keep my draft</button>
-                </>
-              ) : <span className="ts-hint">{notesDirty ? "Unapplied notes draft" : "No unapplied notes"}</span>}
-            </div>
-          </section> : <p className="ts-subtle">This work has no notes column. Brief shows the linked facts for the selected row.</p>}
-        </div>
-      </div>
-    );
+    const rowMeta = rowIndexByEntity.get(entity) === undefined ? "Same record as Table" : `Row ${a1RowNumber(a1RowAxis.indices.get(entity)!, headerRow)} · same record as Table`;
+    return <BriefPanel
+      panelId={panelId("brief")}
+      labelledBy={tabId("brief")}
+      occurrence={view.occurrence}
+      revision={view.revision}
+      currentness={currentness}
+      columns={columns}
+      row={selectedRow}
+      entity={entity}
+      rowMeta={rowMeta}
+      notes={notesField ? {
+        id: notesId,
+        value: notesValue,
+        editable: notesEditable,
+        commitPending,
+        controlsLocked,
+        dirty: notesDirty,
+        draftBound: notesDraftBound,
+        stale: notesStale,
+        onChange: (value) => {
+          setLocalError(null);
+          if (view && selectedRow) {
+            const target = { occurrence: view.occurrence, entity: rowEntity(selectedRow) };
+            setNotesDrafts((drafts) => upsertNotesDraft(drafts, target, value, notesCommitted));
+          }
+        },
+        onKeyDown: onNotesKeyDown,
+        onApply: () => void applyNotes(),
+        onKeepDraft: keepNotesDraft,
+      } : null}
+    />;
   }
 
   function cleanupTargetLabel(target: FieldTarget): string {
