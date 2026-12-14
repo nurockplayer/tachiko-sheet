@@ -40,17 +40,17 @@ export async function runWindowedDraftCases({ page, ready, projection, checks })
     assert.ok(await grid.locator("tbody .ts-row").count() < 205, "rows are actually windowed");
     // Traverse window boundaries and stay on the final stored row.
     await grid.locator("tbody .ts-row td").first().focus();
-    // 204 moves from the first stored row reach the last one; one more would enter the draft row, which is open below the 10,000-row bound.
+    // 204 moves from the first stored row reach the last one; one more would enter the draft row, which is open below the row bound.
     for (let index = 0; index < 204; index++) await page.keyboard.press("ArrowDown");
     const lastCell = grid.locator('tbody tr[aria-rowindex="206"] td[data-work-field]');
     assert.equal(await lastCell.evaluate(node => node === document.activeElement), true);
     assert.equal(await lastCell.locator(".ts-cell-value").textContent(), "204");
     const before = await page.evaluate(() => window.__rowEvidence.workers.flatMap(worker => worker.requests).filter(message => ["insert_row", "paste_cells", "edit_cells"].includes(message.request?.type)).length);
     await lastCell.evaluate(node => {
-      const data = new DataTransfer(); data.setData("text/plain", Array(9797).fill("999").join("\n"));
+      const data = new DataTransfer(); data.setData("text/plain", Array(10_001).fill("999").join("\n"));
       node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
     });
-    await page.locator('.ts-clipboard-status[role="alert"]').filter({ hasText: "10,000-row limit" }).waitFor();
+    await page.locator('.ts-clipboard-status[role="alert"]').filter({ hasText: "The pasted block exceeds the 10,000-row limit. Nothing was pasted." }).waitFor();
     assert.equal(await page.evaluate(() => window.__rowEvidence.workers.flatMap(worker => worker.requests).filter(message => ["insert_row", "paste_cells", "edit_cells"].includes(message.request?.type)).length), before, "overflow never dispatches or chunks");
     assert.deepEqual((await projection(page)).rows, table.rows, "every stored identity and value is preserved");
     assert.equal(await lastCell.evaluate(node => node === document.activeElement), true, "refusal retains the ordinary grid focus");

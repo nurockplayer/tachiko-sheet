@@ -30,9 +30,18 @@ export async function runInsertionLimitFocusCases({ page, ready, projection, che
     });
     await page.locator('.ts-clipboard-status').filter({ hasText: "Added 9999 rows" }).waitFor();
     await settle();
+    // A plain table follows Work's 20,000-row working-size bound (#281 corpus 25);
+    // one more 10,000-row paste brings it to one row below that bound.
+    await page.locator('.ts-entry-row [data-entry-field]').first().evaluate(node => {
+      const data = new DataTransfer();
+      data.setData("text/plain", Array.from({ length: 10000 }, (_, i) => `more-${i}\tnote-${i}`).join("\n"));
+      node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    await page.locator('.ts-clipboard-status').filter({ hasText: "Added 10000 rows" }).waitFor();
+    await settle();
     const before = await projection(page);
     assert.equal(before.native_table_profile, true, "real working-size table is native");
-    assert.equal(before.rows.length, 9999, "stored records exclude the draft");
+    assert.equal(before.rows.length, 19999, "stored records exclude the draft");
     const column = before.columns[1];
     assert.ok(column, "use a non-first column to verify same-column focus");
     const beforeIds = new Set(before.rows.map(row => row.id));
@@ -72,22 +81,22 @@ export async function runInsertionLimitFocusCases({ page, ready, projection, che
         }
         await settle();
         const after = await projection(page);
-        assert.equal(after.rows.length, 10000);
+        assert.equal(after.rows.length, 20000);
         const inserted = after.rows.filter(row => !beforeIds.has(row.id));
         assert.equal(inserted.length, 1, "one inserted record");
         assert.equal(inserted[0].fields.find(field => field.target.field === column.id).stored.value, `${submit}-${newer}`);
         assert.equal(await page.locator(".ts-entry-row").count(), 0);
         assert.equal(await action("Add row").count(), 0);
         const limit = page.locator('.ts-native-insertion-limit[role="status"]');
-        assert.equal(await limit.textContent(), "This table has reached the 10,000-row limit for adding rows here. Nothing was changed.");
+        assert.equal(await limit.textContent(), "This table has reached the 20,000-row limit for adding rows here. Nothing was changed.");
         const target = newer ? destination : page.getByTestId(`cell:${inserted[0].id}:${column.id}`);
         assert.equal(await target.evaluate(node => document.activeElement === node), true,
           `${submit}: ${newer ? "preserve newer focus" : "focus inserted cell in the same column"}`);
         assert.equal(await page.evaluate(() => document.activeElement?.matches('td[data-work-field]') ?? false), true);
         await action("Undo").click(); await settle();
-        assert.deepEqual((await projection(page)).rows, before.rows, "one Undo restores all 9,999 original records");
+        assert.deepEqual((await projection(page)).rows, before.rows, "one Undo restores all 19,999 original records");
         assert.equal(await page.locator(".ts-entry-row").count(), 1);
-        checks.push(`insertion-limit-9999-to-10000-${submit === "Enter" ? "enter" : "button"}-${newer ? `newer-${newer}-focus-preserved` : "inserted-cell-focused"}`);
+        checks.push(`insertion-limit-19999-to-20000-${submit === "Enter" ? "enter" : "button"}-${newer ? `newer-${newer}-focus-preserved` : "inserted-cell-focused"}`);
       }
     }
     // #715: a refused keyboard Insert Rows near the top of a long table must be

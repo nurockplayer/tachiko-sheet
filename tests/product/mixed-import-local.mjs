@@ -7,7 +7,7 @@ import { observeTableProjections, observedTable } from "./table-projection-obser
 // installs data or invokes kit capabilities on the app's behalf.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -189,30 +189,33 @@ async function refusedImport(page, file, label) {
 }
 
 try {
-  // At Work's working-size row limit, Sheet prevents both insertion paths
-  // before dispatch. The full resident table and publication count stay exact.
+  // At Work's working-size row limit for a plain table (20,000 rows, Work
+  // capacity reading), Sheet prevents both insertion paths before dispatch.
+  // The full resident table and publication count stay exact.
   COLS = 1;
   const edgeProfile = await mkdtemp(path.join(work, "profile-edge-"));
   const edgePage = await start(edgeProfile);
-  await importSource(edgePage, path.join(fixtures, "source-10000x1.csv"));
+  const edgeSource = path.join(work, "source-20000x1.csv");
+  await writeFile(edgeSource, "Name\n" + Array.from({ length: 20000 }, (_, i) => `r${i + 1}`).join("\n") + "\n");
+  await importSource(edgePage, edgeSource);
   const beforeInsert = await observedTable(edgePage);
-  assert.equal(beforeInsert.rows.length, 10000);
+  assert.equal(beforeInsert.rows.length, 20000);
   const publications = () => edgePage.evaluate(() => window.__capacityEvidence.replies.published ?? 0);
   const writes = () => edgePage.evaluate(() => Object.entries(window.__capacityEvidence.requests)
     .filter(([type]) => ["insert_row", "paste_cells", "edit_cells"].includes(type)));
   const beforePublications = await publications();
   const beforeWrites = await writes();
-  const sentence = "This table has reached the 10,000-row limit for adding rows here. Nothing was changed.";
+  const sentence = "This table has reached the 20,000-row limit for adding rows here. Nothing was changed.";
   try {
     assert.equal(await grid(edgePage).locator(".ts-entry-row").count(), 0, "full table offers no Add row action");
     await edgePage.getByRole("status").filter({ hasText: sentence }).waitFor();
     assert.deepEqual(await observedTable(edgePage), beforeInsert, "entry limit changes no resident state");
     assert.equal(await publications(), beforePublications, "entry limit publishes nothing");
     assert.deepEqual(await writes(), beforeWrites, "entry limit dispatches no writer");
-    await capacitySnapshot(edgePage, "10000-row imported entry limit");
-    await reveal(edgePage, 9999);
-    await cellAt(edgePage, 9999, 0).evaluate(node => {
-      // Overwrite the last row and append one: 10,001 rows must be refused.
+    await capacitySnapshot(edgePage, "20000-row imported entry limit");
+    await reveal(edgePage, 19999);
+    await cellAt(edgePage, 19999, 0).evaluate(node => {
+      // Overwrite the last row and append one: 20,001 rows must be refused.
       const data = new DataTransfer(); data.setData("text/plain", "new\nnewer");
       node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
     });
@@ -220,8 +223,8 @@ try {
     assert.deepEqual(await observedTable(edgePage), beforeInsert, "paste refusal changes no resident state");
     assert.equal(await publications(), beforePublications, "paste refusal publishes nothing");
     assert.deepEqual(await writes(), beforeWrites, "paste refusal dispatches no writer");
-    await capacitySnapshot(edgePage, "10000-row imported paste refusal");
-  } catch (error) { await capacitySnapshot(edgePage, "10000-row imported refusal failure"); throw error; }
+    await capacitySnapshot(edgePage, "20000-row imported paste refusal");
+  } catch (error) { await capacitySnapshot(edgePage, "20000-row imported refusal failure"); throw error; }
   await context.close(); context = undefined;
   for (const [rows, cols] of [[320, 2], [1000, 16]]) {
     ROWS = rows; COLS = cols;
