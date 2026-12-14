@@ -254,3 +254,46 @@ function isBlank(row: TableRow, column: TableColumn, missing: boolean): boolean 
   if (field?.blank === true) return true;
   return !field?.formula && field?.stored?.kind === "text" && field.stored.value === "";
 }
+
+/** One-line Table filter status. */
+export function rowViewStatusText(
+  columns: readonly Pick<TableColumn, "id">[],
+  settings: Pick<RowViewSettings, "filters">,
+  shownRows: number,
+  totalRows: number,
+): string | null {
+  return settings.filters?.some(filter => columns.some(column => column.id === filter.field))
+    ? `Showing ${shownRows} of ${totalRows} rows` : null;
+}
+
+export function updateGridViewRecord(
+  current: RowViewRecord,
+  occurrence: string,
+  collection: string,
+  update: (settings: RowViewSettings) => RowViewSettings,
+): RowViewRecord {
+  const base = rowViewRecordForOccurrence(current, occurrence);
+  const previous = base.byCollection[collection] ?? {};
+  const next = update(previous);
+  if (next === previous) return base;
+  return { occurrence, byCollection: { ...base.byCollection, [collection]: next } };
+}
+
+export function rowViewHistoryChange(
+  setGridViews: (update: (current: RowViewRecord) => RowViewRecord) => void,
+  keptRowsByFilter: WeakMap<readonly RowViewFilter[], RowViewSettings["kept"]>,
+  occurrence: string,
+  collection: string,
+  previous: RowViewSettings,
+  next: RowViewSettings,
+) {
+  return (direction: "undo" | "redo") => {
+    const settings = direction === "undo" ? previous : next;
+    const kept = settings.filters && keptRowsByFilter.get(settings.filters);
+    setGridViews(record => updateGridViewRecord(record, occurrence, collection, current => ({
+      ...current,
+      filters: settings.filters,
+      kept,
+    })));
+  };
+}
