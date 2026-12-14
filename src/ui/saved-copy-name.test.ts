@@ -2,9 +2,8 @@ import { expect, it } from "vitest";
 import { describeSavedCopyNameWhitespace, formatHomeSavedAt } from "./saved-copy-name.js";
 
 it("formats a saved time as a long date and 24-hour time, and keeps an invalid value as given", () => {
-  const savedAt = "2026-09-13T08:05:00.000Z";
-  const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(savedAt));
-  expect(formatHomeSavedAt(savedAt)).toBe(`13 September 2026, ${time}`);
+  const savedAt = new Date(2026, 8, 13, 8, 5).toISOString();
+  expect(formatHomeSavedAt(savedAt)).toBe("13 September 2026, 08:05");
   expect(formatHomeSavedAt("not a date")).toBe("not a date");
 });
 
