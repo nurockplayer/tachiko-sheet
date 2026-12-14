@@ -119,6 +119,15 @@ it.each([
       const alert = [...container.querySelectorAll('[role="alert"]')].find(node => node.textContent === message);
       expect(alert?.parentElement).toBe(grid.parentElement);
       expect(alert?.compareDocumentPosition(grid)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+      // The refusal is about this sheet: another sheet, or coming back, shows none.
+      const other = { ...view.table.collection, id: "other", key: "other", display_name: "Other", entity_count: 1 };
+      const otherView = { ...view, collections: [view.table.collection, other], table: { ...view.table, collection: other, rows: [view.table.rows[0]!] } };
+      const alerts = () => [...container.querySelectorAll('[role="alert"]')].filter(node => node.textContent === message);
+      await act(async () => render(otherView));
+      expect(alerts()).toEqual([]);
+      await act(async () => render({ ...view, collections: otherView.collections }));
+      expect(alerts()).toEqual([]);
     } else {
       expect(firstCell?.getAttribute("data-work-entity")).toBe("inserted-a");
       expect(container.querySelector('[role="alert"]')).toBeNull();

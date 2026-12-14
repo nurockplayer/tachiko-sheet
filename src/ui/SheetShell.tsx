@@ -5823,11 +5823,10 @@ export function SheetShell(props: SheetShellProps) {
     return cellEditSlot(row, column);
   }
 
+  // A row message (draft or Insert Rows refusal) belongs to the sheet that raised it.
+  useEffect(() => { setRowError(null); }, [view?.occurrence, view?.table.collection.id]);
   useEffect(() => {
-    if ((view && rowDraft && (rowDraft.occurrence !== view.occurrence || rowDraft.collection !== view.table.collection.id)) || (!view && currentness === "current")) {
-      setRowDraft(null);
-      setRowError(null);
-    }
+    if ((view && rowDraft && (rowDraft.occurrence !== view.occurrence || rowDraft.collection !== view.table.collection.id)) || (!view && currentness === "current")) setRowDraft(null);
   }, [view?.occurrence, view?.table.collection.id, currentness, rowDraft]);
 
   function discardRowDraft(): void {
