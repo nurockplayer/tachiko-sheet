@@ -116,6 +116,7 @@ import { canRenameColumns } from "./column-rename-availability.js";
 import { suggestedCopyName } from "./copy-name.js";
 import { describeSavedCopyNameWhitespace, formatHomeSavedAt } from "./saved-copy-name.js";
 import { BriefPanel } from "./BriefPanel.js";
+import { InteropPanel } from "./InteropPanel.js";
 import { currentnessLabel, freshnessNotice, outcomeLabel, saveLabel, workStateLabel } from "./work-status-labels.js";
 import { availableGridScrollHeight, focusRevealNextScrollTop, focusRevealScrollDelta, focusRevealStillCurrent, scrollCellIntoGridNearest } from "./grid-scroll-reveal.js";
 import { salesCatalogFocusTarget, salesCatalogLayoutEligible, salesEntryFocusTarget } from "./sales-catalog-focus.js";
@@ -147,7 +148,6 @@ type ActiveTab = "table" | "summary" | "report" | "brief" | "interop";
 const SAVE_BOUND_DESCRIPTION = "Save changes to this copy (like Excel's Save). The file you opened from is not changed.";
 const SAVE_UNBOUND_DESCRIPTION = "Save your work as a copy you can reopen here. The file you opened from is not changed.";
 const SAVE_COPY_DESCRIPTION = "Keep this copy and save another one (like Excel's Save As).";
-const PREPARE_XLSX_DESCRIPTION = "Prepare XLSX makes a new Excel file; the file you opened from is not changed, and your work here still needs Save.";
 
 // Work e434dc38, packages/browser-client/runtime/src/interop_adapter.rs (input byte limits).
 // Home uses ordinary import; MB here follows Work's binary byte limits.
@@ -7125,53 +7125,27 @@ export function SheetShell(props: SheetShellProps) {
     const allFields = rows.flatMap((row) => row.fields.filter((field) => field.editable_scalar === "text").map((field) => field.target));
     const entities = rows.map(rowEntity);
     const keyFields = columns.map((column) => column.id);
-    const preview = interop?.cleanupPreview ?? null;
-    return <div role="tabpanel" id={panelId("interop")} aria-labelledby={tabId("interop")} className="ts-panel ts-interop">
-      <h2 className="ts-content-heading">Import &amp; export</h2>
-      <section className="ts-interop-section" aria-label="Import & export changes and warnings">
-        <h3 className="ts-content-heading">Changes and warnings</h3>
-        {interop?.ledger.length ? <ul className="ts-ledger">{interop.ledger.map((finding, index) => <li key={`${finding.code}-${index}`}><strong>{findingCategoryLabel(finding.category)}</strong>: {findingMessage(finding.message, finding.code, finding.location)}</li>)}</ul> : <p className="ts-empty">No import or export details are available for this work.</p>}
-      </section>
-      <section className="ts-interop-section" aria-label="Cleanup preview">
-        <h3 className="ts-content-heading">Cleanup</h3>
-        <p className="ts-subtle">Review the proposed cleanup. Nothing changes until you apply this preview.</p>
-        <div className="ts-row-actions">
-          <button type="button" className="ts-button" disabled={controlsLocked || allFields.length === 0} onClick={() => witness && void onPreviewTrim(witness, allFields)}>Preview trimming spaces</button>
-          <button type="button" className="ts-button" disabled={controlsLocked || entities.length < 2 || keyFields.length === 0} onClick={() => witness && void onPreviewDeduplicate(witness, entities, keyFields)}>Preview removing duplicate rows</button>
-        </div>
-        {preview ? (
-          <div className="ts-preview" data-testid="cleanup-preview">
-            <p>{preview.changes.length} cell changes and {preview.removed_entities.length} rows would change.</p>
-            {preview.changes.length ? (
-              <table className="ts-interop-targets" aria-label="Cleanup targets">
-                <thead><tr><th scope="col">Target</th></tr></thead>
-                <tbody>{preview.changes.map((change, index) => {
-                  return <tr key={`${change.target.entity}-${change.target.field}-${index}`}>
-                    <td>{cleanupTargetLabel(change.target)}</td>
-                  </tr>;
-                })}</tbody>
-              </table>
-            ) : null}
-            <div className="ts-row-actions">
-              <button type="button" className="ts-button" onClick={onCancelCleanup}>Cancel preview</button>
-              <button type="button" className="ts-button ts-button--primary" disabled={controlsLocked || !witness} onClick={() => witness && !refuseWhileCellDraft("applying a cleanup preview") && void onCommitCleanup(witness, preview.preview_id)}>Apply preview</button>
-            </div>
-          </div>
-        ) : null}
-      </section>
-      <section className="ts-interop-section" aria-label="Download spreadsheet">
-        <h3 className="ts-content-heading">Download</h3>
-        <p className="ts-subtle">Prepare a file from your current work. Review what it includes and any changes or warnings before downloading. {PREPARE_XLSX_DESCRIPTION}</p>
-        <div className="ts-row-actions">
-          <button type="button" className="ts-button" disabled={workFileDownloadLocked} onClick={(event) => void prepareDownload("ro", event.currentTarget)}>Download work file (.ro)</button>
-          <button type="button" className="ts-button" disabled={spreadsheetDownloadLocked} aria-describedby={spreadsheetDraftLocked ? spreadsheetDraftLockId : !interop?.metadata ? exportUnavailableId : undefined} onClick={(event) => void prepareDownload("csv", event.currentTarget)}>Prepare CSV</button>
-          <button type="button" className="ts-button" disabled={spreadsheetDownloadLocked} aria-describedby={spreadsheetDraftLocked ? spreadsheetDraftLockId : !interop?.metadata ? exportUnavailableId : undefined} onClick={(event) => void prepareDownload("xlsx", event.currentTarget)}>Prepare XLSX</button>
-        </div>
-        {spreadsheetDraftLocked ? <p className="ts-hint" id={spreadsheetDraftLockId}>Finish or cancel unfinished edits before preparing a CSV or XLSX download.</p> : null}
-        {!interop?.metadata ? <p className="ts-hint" id={exportUnavailableId}>CSV downloads the active table. XLSX downloads all supported tables. Summaries and charts are not included. {view.openedFromWorkFile ? "Download the work file to keep these changes." : "Save a copy to keep your work on this device."}</p> : null}
-        {interop?.downloadStatus === "failed" ? <p className="ts-dialog-error" role="alert">{interop.downloadError ?? "The download failed; the current work is still open and unsaved changes were preserved."}</p> : null}
-      </section>
-    </div>;
+    return <InteropPanel
+      panelId={panelId("interop")}
+      labelledBy={tabId("interop")}
+      interop={interop}
+      controlsLocked={controlsLocked}
+      hasWitness={witness !== null}
+      canPreviewTrim={allFields.length > 0}
+      canPreviewDeduplicate={entities.length >= 2 && keyFields.length > 0}
+      cleanupTargetLabel={cleanupTargetLabel}
+      onPreviewTrim={() => witness && void onPreviewTrim(witness, allFields)}
+      onPreviewDeduplicate={() => witness && void onPreviewDeduplicate(witness, entities, keyFields)}
+      onCancelCleanup={onCancelCleanup}
+      onApplyCleanup={(previewId) => witness && !refuseWhileCellDraft("applying a cleanup preview") && void onCommitCleanup(witness, previewId)}
+      workFileDownloadLocked={workFileDownloadLocked}
+      spreadsheetDownloadLocked={spreadsheetDownloadLocked}
+      spreadsheetDraftLocked={spreadsheetDraftLocked}
+      spreadsheetDraftLockId={spreadsheetDraftLockId}
+      exportUnavailableId={exportUnavailableId}
+      openedFromWorkFile={Boolean(view.openedFromWorkFile)}
+      onPrepareDownload={(format, trigger) => void prepareDownload(format, trigger)}
+    />;
   }
 
   function renderSummaryPanel(): ReactNode {
