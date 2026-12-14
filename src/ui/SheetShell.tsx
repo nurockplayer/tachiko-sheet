@@ -119,6 +119,7 @@ import { describeSavedCopyNameWhitespace, formatHomeSavedAt } from "./saved-copy
 import { currentnessLabel, freshnessNotice, outcomeLabel, saveLabel, workStateLabel } from "./work-status-labels.js";
 import { availableGridScrollHeight, focusRevealNextScrollTop, focusRevealScrollDelta, focusRevealStillCurrent, scrollCellIntoGridNearest } from "./grid-scroll-reveal.js";
 import { salesCatalogFocusTarget, salesCatalogLayoutEligible, salesEntryFocusTarget } from "./sales-catalog-focus.js";
+import { clearHeldSharedButtons, clearOwnedSharedPointer, holdSharedButton, releaseSharedButton, releaseSharedKeyboardButton, sharedButtonFromTarget, sharedButtonIsEligible, type SharedButtonPointerOwner } from "./shared-button-hold.js";
 import { workFileOpenRefusal } from "./work-file-copy.js";
 import { closeSaveUnavailableReason, copyFailureReason, savedCloseIsConfirmed } from "./save-close.js";
 import { dropAppliedNotesDraft, isNotesDraftBound, keepNotesDraft as keptNotesDraft, markNotesConflicts, upsertNotesDraft, type NotesDraft } from "./notes-drafts.js";
@@ -293,56 +294,12 @@ export function shouldPublishAppearanceCompositionEnd(
     sameAppearanceChoice(snapshot.selection, queued);
 }
 
-function sharedButtonFromTarget(target: EventTarget | null): HTMLButtonElement | null {
-  if (!(target instanceof Element)) return null;
-  return target.closest<HTMLButtonElement>(".ts-app .ts-button, .ts-app .ts-home-copy-action");
-}
-
-type SharedButtonPointerOwner = { button: HTMLButtonElement; pointerId: number };
-
-function sharedButtonIsEligible(button: HTMLButtonElement): boolean {
-  return !button.disabled && button.getAttribute("aria-disabled") !== "true" && button.getAttribute("aria-busy") !== "true";
-}
-
-function holdSharedButton(target: EventTarget | null): HTMLButtonElement | null {
-  const button = sharedButtonFromTarget(target);
-  if (!button || !sharedButtonIsEligible(button)) return null;
-  button.setAttribute("data-ts-held", "");
-  return button;
-}
-
-function clearOwnedSharedPointer(ownerRef: { current: SharedButtonPointerOwner | null }, pointerId?: number): void {
-  const owner = ownerRef.current;
-  if (!owner || (pointerId !== undefined && owner.pointerId !== pointerId)) return;
-  owner.button.removeAttribute("data-ts-held");
-  ownerRef.current = null;
-}
-
 function historyFocusDestinationIsUsable(element: HTMLElement | null, shell: HTMLElement | null): element is HTMLElement {
   if (!element || !shell?.contains(element) || !element.isConnected || element.getClientRects().length === 0) return false;
   if (element.closest("[hidden], [inert]") || element.getAttribute("aria-disabled") === "true") return false;
   if (element.matches(":disabled")) return false;
   const style = window.getComputedStyle(element);
   return style.display !== "none" && style.visibility !== "hidden";
-}
-
-function releaseSharedButton(target: EventTarget | null, ownerRef: { current: SharedButtonPointerOwner | null }): void {
-  const button = sharedButtonFromTarget(target);
-  button?.removeAttribute("data-ts-held");
-  if (button && ownerRef.current?.button === button) clearOwnedSharedPointer(ownerRef);
-}
-
-function releaseSharedKeyboardButton(target: EventTarget | null, ownerRef: { current: SharedButtonPointerOwner | null }): void {
-  const button = sharedButtonFromTarget(target);
-  if (button && ownerRef.current?.button === button) return;
-  button?.removeAttribute("data-ts-held");
-}
-
-function clearHeldSharedButtons(ownerRef: { current: SharedButtonPointerOwner | null }): void {
-  clearOwnedSharedPointer(ownerRef);
-  document.querySelectorAll<HTMLButtonElement>(".ts-app .ts-button[data-ts-held], .ts-app .ts-home-copy-action[data-ts-held]").forEach((button) => {
-    button.removeAttribute("data-ts-held");
-  });
 }
 
 export function SheetShell(props: SheetShellProps) {
