@@ -13,6 +13,7 @@ interface PendingTableTab {
 }
 
 type EditorInput = HTMLInputElement | HTMLTextAreaElement;
+export type CarriedTableTab = ReturnType<ReturnType<typeof createPendingTableTab>["begin"]>;
 
 export function createPendingTableTab() {
   let pending: PendingTableTab | null = null;

@@ -174,7 +174,8 @@ export function headerlessWorksheetMount({ headerless = true } = {}) {
         editor.dispatchEvent(new Event("input", { bubbles: true }));
       });
     };
-    return { container, cell, focus, key, type, onWrite, onCommit, onEditCells, onSave, onCreateCopy, currentView: () => view };
+    const setView = (next: WorkbookView) => { view = next; draw(); };
+    return { container, cell, focus, key, type, onWrite, onCommit, onEditCells, onSave, onCreateCopy, currentView: () => view, setView };
   }
   return mount;
 }

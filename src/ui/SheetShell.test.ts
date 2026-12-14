@@ -181,6 +181,69 @@ describe("native table keyboard navigation", () => {
     expect(onInsertRow).toHaveBeenCalledExactlyOnceWith(expect.anything(), "release_items",
       expect.arrayContaining([{ field: "c-impact", input: { kind: "number", input: "q" } }]));
   });
+
+  async function queueDuringAllocation(keys: string[], onInsertRow: NonNullable<SheetShellProps["onInsertRow"]>) {
+    const view = makeView();
+    view.table.native_table_profile = true;
+    view.table.columns = view.table.columns.slice(0, 2);
+    view.table.rows = view.table.rows.map(row => ({ ...row, fields: row.fields.slice(0, 2) }));
+    const ui = await mount(view, { importedSourceName: null, onInsertRow });
+    const cell = (id: string) => ui.container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+    const nextFrame = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+    await act(async () => cell("table-space:B5").focus());
+    await ui.type("x");
+    await ui.key("Tab");
+    await nextFrame();
+
+    const write = ui.onWrite.getMockImplementation()!;
+    let confirmColumn!: () => void;
+    const columnPending = new Promise<void>(resolve => { confirmColumn = resolve; });
+    ui.onWrite.mockImplementationOnce(async (...args) => { await columnPending; return write(...args); });
+    await ui.type("y");
+    await ui.key("Tab");
+    for (const key of keys) await ui.key(key);
+    return { ui, nextFrame, confirm: () => act(async () => confirmColumn()) };
+  }
+
+  it("still commits from the editor after a replayed commit fails (#761)", async () => {
+    const { ui, nextFrame, confirm } = await queueDuringAllocation(["z", "Enter", "q", "Enter"], async () => ({ kind: "confirmed" }));
+    ui.onWrite.mockRejectedValueOnce(new Error("The work is offline."));
+    await confirm();
+    await nextFrame();
+    await nextFrame();
+    expect(ui.onWrite).toHaveBeenLastCalledWith(expect.anything(), "release_items", 3, 3, "z");
+    const writes = ui.onWrite.mock.calls.length;
+
+    await ui.key("Enter");
+    await nextFrame();
+    expect(ui.onWrite).toHaveBeenCalledTimes(writes + 1);
+    expect(ui.onWrite).toHaveBeenLastCalledWith(expect.anything(), "release_items", 3, 3, "z");
+  });
+
+  it("replays every entry of a chain typed during allocation (#761)", async () => {
+    let insertedView!: (view: WorkbookView) => void;
+    let current!: () => WorkbookView;
+    let inserted = 0;
+    const onInsertRow = vi.fn<NonNullable<SheetShellProps["onInsertRow"]>>(async () => {
+      const view = current();
+      const id = `row-inserted-${inserted += 1}`;
+      insertedView({ ...view, revision: `${view.revision}+${id}`, table: { ...view.table, rows: [...view.table.rows, { id, key: id, fields: [] }] } });
+      return { kind: "confirmed", addedEntities: [id] };
+    });
+    const { ui, nextFrame, confirm } = await queueDuringAllocation(["z", "Enter", "q", "Enter", "r", "Enter"], onInsertRow);
+    insertedView = ui.setView;
+    current = ui.currentView;
+    await confirm();
+    for (let frame = 0; frame < 8; frame += 1) await nextFrame();
+
+    expect(ui.onWrite).toHaveBeenLastCalledWith(expect.anything(), "release_items", 3, 3, "z");
+    expect(onInsertRow).toHaveBeenCalledExactlyOnceWith(expect.anything(), "release_items",
+      expect.arrayContaining([{ field: "c-impact", input: { kind: "number", input: "q" } }]));
+    // After an inserted row, focus returns to the first draft cell, as it does without queued keys;
+    // r lands there and its Enter asks for the required impact instead of being dropped.
+    expect(ui.container.querySelector(`[data-testid="cell:${DRAFT_ROW}:c-title"]`)?.textContent).toBe("r");
+    expect(ui.container.textContent).toContain("Add impact to add this row.");
+  });
 });
 
 describe("headerless worksheets use the existing grid", () => {
