@@ -127,7 +127,7 @@ export function makeProps(overrides: Partial<SheetShellProps> = {}): SheetShellP
   };
 }
 
-export function headerlessWorksheetMount() {
+export function headerlessWorksheetMount({ headerless = true } = {}) {
   let dispose: (() => Promise<void>) | undefined;
   afterEach(async () => { await dispose?.(); dispose = undefined; });
 
@@ -137,7 +137,7 @@ export function headerlessWorksheetMount() {
     document.body.append(container);
     const root = createRoot(container);
     let view = initial ?? makeView();
-    view = { ...view, table: { ...view.table, collection: { ...view.table.collection, headerless: true, data_start_row: 1 },
+    view = { ...view, table: { ...view.table, collection: { ...view.table.collection, headerless, data_start_row: headerless ? 1 : 2 },
       ...(initial ? {} : { rows: [], columns: [] }) } };
     const onCommit = vi.fn<SheetShellProps["onCommit"]>(async () => ({ accepted: true }));
     const onEditCells = vi.fn<NonNullable<SheetShellProps["onEditCells"]>>(async () => ({ kind: "confirmed" }));

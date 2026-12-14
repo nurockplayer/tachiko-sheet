@@ -58,6 +58,7 @@ import { CSV_DELIMITER_LABELS, CSV_ENCODING_LABELS, type CsvDelimiter, type CsvE
 import { edgeAddress, homeEndAddress, pageAddress, todayIsoDate, tabRunAfterMove, tabRunEnterTarget } from "./grid-navigation.js";
 import { rowInsertFocusTarget } from "./row-insert-focus.js";
 import { blankCellCommitOffset, focusWrittenCell, startBlankCellEdit } from "./blank-cell-keys.js";
+import { createPendingTableTab } from "./pending-table-tab.js";
 import { DEFAULT_NATIVE_INSERTION_ROW_LIMIT, nativeInsertionFits, nativeInsertionLimitReached } from "../runtime/native-insertion-limit.js";
 import { isTableSwitchShortcut, tableTabIndex, tableTabName } from "./workbook-tabs.js";
 import { historyCommandForKey } from "./history-keyboard.js";
@@ -70,7 +71,7 @@ import { TemplatePicker } from "./TemplatePicker.js";
 import { A1_HEADER_ROW, a1ColumnLetter, a1GeometryFor, a1RowNumber } from "./a1-geometry.js";
 import { visibilityAxis, visibilityGap, visibilityTargets } from "./grid-visibility.js";
 import { A1_TOO_MANY_ROWS, a1EditorStillCurrent, a1GoToTarget, a1NoteText, a1References, a1ReferencedRanges, a1RefusalText, cycleA1Reference, isTachikoFormulaSource, utf8SpanToUtf16 } from "./a1-formula.js";
-import type { A1TranslationNote } from "../../public/core-kit/runtime/protocol.js";
+import { openingDraftNote } from "./opening-draft-recovery.js";
 import { ShortcutHelpDialog } from "./ShortcutHelpDialog.js";
 import { DeleteTableDialog } from "./DeleteTableDialog.js";
 import { RenameTableDialog } from "./RenameTableDialog.js";
@@ -81,7 +82,7 @@ import { ColumnFormatDialog } from "./ColumnFormatDialog.js";
 import { FormatCellsDialog } from "./FormatCellsDialog.js";
 import { CellFormatControls } from "./CellFormatControls.js";
 import { columnFormatSettlement, nextStripAlignment, nextStripNumberFormat, stripNumberActionDisabled, type StripNumberAction } from "./column-format.js";
-import type { CellStyleChange, DateFormat, NumberFormat } from "../../public/core-kit/runtime/protocol.js";
+import type { A1TranslationNote, CellStyleChange, DateFormat, NumberFormat } from "../../public/core-kit/runtime/protocol.js";
 import { columnRuleKind } from "./column-rule.js";
 import { duplicateLanding, supportsDuplicateTable } from "./duplicate-table.js";
 import { DRAFT_ROW, draftInitializers, draftKeyAction, draftReadiness, draftRefusal, firstMissingDraftColumn, hasDraftInput, type RowDraft } from "./row-entry-model.js";
@@ -980,6 +981,7 @@ export function SheetShell(props: SheetShellProps) {
   const settleFormulaHandoffRef = useRef<() => void>(() => {});
   const focusWorksheetCellRef = useRef<(row: number, column: number) => void>(() => {});
   const focusWrittenCellRef = useRef<(at: CellAddress, offset?: CellAddress) => GridPosition | null>(() => null);
+  const [pendingTableTab] = useState(createPendingTableTab);
   const newTableFocusIntentRef = useRef<number | null>(null);
   const duplicateFocusIntentRef = useRef<number | null>(null);
   const [addSheetFocus, setAddSheetFocus] = useState<{ generation: number; occurrence: string; source: string } | null>(null);
@@ -2918,6 +2920,7 @@ export function SheetShell(props: SheetShellProps) {
     focusWrittenCellRef.current = (at, offset) => focusWrittenCell(at, offset, {
       table, sheetColumns, columns, rowIndexByEntity, focusTableSpace, focusCell,
     });
+    pendingTableTab.connectReplay(clipboardPosition, (entity, field, text) => entity === DRAFT_ROW ? beginDraftEdit(columns.find(column => column.id === field)!, text) : beginEdit(entity, field, text), editorInputRef, !controlsLocked);
     settleFormulaHandoff();
   });
 
@@ -2995,10 +2998,13 @@ export function SheetShell(props: SheetShellProps) {
 
   useEffect(() => {
     const onUserIntent = (event: Event) => {
+      if (appFocusingRef.current) return;
       // Typing in the live editor is not a new choice; a click on the
       // disabled editor while its commit is pending is.
       const editorInput = editorInputRef.current;
-      if (appFocusingRef.current || (event.target === editorInput && editorInput && !editorInput.disabled)) return;
+      const captured = pendingTableTab.captureKey(event, editorInput, focusIntentRef.current, () => props.appearancePreference.getSnapshot().composing);
+      if (captured === "handled") return;
+      if (captured !== "cancel" && event.target === editorInput && editorInput && !editorInput.disabled) return;
       focusIntentRef.current += 1;
     };
     // focusin also covers focus moved by assistive technology or script.
@@ -3007,7 +3013,7 @@ export function SheetShell(props: SheetShellProps) {
     return () => {
       for (const type of events) document.removeEventListener(type, onUserIntent, true);
     };
-  }, []);
+  }, [pendingTableTab, props.appearancePreference]);
 
   // The scrollport's height follows the window and panel layout; a taller
   // viewport must render more rows, not reveal blank spacer.
@@ -3262,7 +3268,7 @@ export function SheetShell(props: SheetShellProps) {
     cellDraftActive || formulaDraftActive || rowDraftActive || anyNotesDraft || (copyOpen && copyName.trim() !== "") ||
     (renameTable !== null && renameTableDraftActive) || (newTableOpen && newTableDraftActive) || (duplicateOpen && duplicateDraftActive) || columnDialog !== null || ruleDialog !== null || alignmentDialog !== null || formatDialog !== null;
   const errorMessage = props.startupUnavailable ? null : localError ?? copyError ??
-    (salesEntryOutcome?.kind === "refused" ? null : message && message.length > 0 ? message : null);
+    (salesEntryOutcome?.kind === "refused" || (openingLoadFailed && props.openingWindowStopped) ? null : message && message.length > 0 ? message : null);
   const importErrorMessage = interop?.importInspection
     ? (importError && message && message.length > 0 ? importConfirmationMessage(message, interop.importInspection.source.ledger) : importError)
     : importError;
@@ -4321,7 +4327,7 @@ export function SheetShell(props: SheetShellProps) {
 
   async function commitEditor(): Promise<boolean> {
     const editor = editorRef.current;
-    if (editor && openingRowsLoading && !queuedOpeningEditor.current && (openingLoadFailed || !storedCellEditorLocked(editor))) {
+    if (editor && openingRowsLoading && !queuedOpeningEditor.current && (openingLoadFailed ? !props.openingWindowStopped : !storedCellEditorLocked(editor))) {
       setOpeningCommitPending(true);
       return new Promise<boolean>((resolve, reject) => {
         queuedOpeningEditor.current = { instance: editor.instance, viewKey, resume: commit => void commit().then(resolve, reject) };
@@ -5077,14 +5083,15 @@ export function SheetShell(props: SheetShellProps) {
         ? tabRunEnterTarget(start, position, readGridOrder(), columns.length) : null;
       const nextRun = event.key === "Tab" && !unallocated ? tabRunAfterMove(start, position, offsetGridPosition(position, step)) : null;
       const intent = completionIntent();
+      const tableTab = pendingTableTab.begin(event.key === "Tab" && direction === 1 && unallocated && unallocated.column >= sheetColumns.length - 1
+        ? intent.generation : null);
       void commitEditor().then((accepted) => {
-        if (accepted && completionMayUpdateUi(intent)) withAppFocus(() => {
+        if (!accepted || !completionMayUpdateUi(intent)) { tableTab.release(); return; }
+        withAppFocus(() => {
           tabRunStartRef.current = nextRun;
           if (unallocated && !returnTarget) {
-            const offset = blankCellCommitOffset(event.key, direction);
-            requestAnimationFrame(() => {
-              if (completionMayUpdateUi(intent)) withAppFocus(() => { tabRunStartRef.current = focusWrittenCellRef.current(unallocated, offset); });
-            });
+            tableTab.focusAfterCommit(() => completionMayUpdateUi(intent), withAppFocus, start, tabRunStartRef,
+              () => focusWrittenCellRef.current(unallocated, blankCellCommitOffset(event.key, direction)));
           } else if (returnTarget) { setSelectedEntity(returnTarget.entity); focusCell(returnTarget.entity, returnTarget.field); }
           else if (worksheet) {
             const at = address(position);
@@ -5095,6 +5102,7 @@ export function SheetShell(props: SheetShellProps) {
             });
           } else if (!moveFocus(event, position, step)) focusCell(position.entity, position.field);
         });
+        tableTab.continueCarried(() => completionMayUpdateUi(intent));
       });
     }
   }
@@ -7843,7 +7851,7 @@ export function SheetShell(props: SheetShellProps) {
         </div> : null}
         {controlsLocked ? (
           <p className="ts-hint ts-operation-notice" id={lockNoteId} role="note">
-            {currentness === "unknown" ? openingLoadFailed ? "Press Enter to refresh and apply your draft, or Escape to cancel it." : "The current work is not confirmed. Use Refresh to recheck it before editing."
+            {currentness === "unknown" ? openingLoadFailed ? openingDraftNote(props.openingWindowStopped, hostCopy.startupFailedRetry) : "The current work is not confirmed. Use Refresh to recheck it before editing."
               : openingRowsLoading ? "Loading the remaining rows. You can edit loaded cells."
               : "An operation is in progress; editing is disabled until it finishes."}
           </p>

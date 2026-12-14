@@ -413,6 +413,8 @@ export interface SheetShellProps {
   requestByteLimit: number;
   view: WorkbookView | null;
   openingWindowRows?: number;
+  /** The runtime channel stopped while the opening window loaded; no read can succeed again. */
+  openingWindowStopped?: boolean;
   capacity?: { rows: number; maximum: number } | null;
   busy: boolean;
   dirty: boolean;

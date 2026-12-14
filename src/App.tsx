@@ -9,7 +9,7 @@ import { readWorkFile, requireWorkFileName, sameWorkFileOmissions, workFileOmiss
 import { createMutationCompletion, settledSaveStatus, salesRevisionHasChanged, type MutationRecovery } from "./app/mutation-completion.js";
 import { preparedDownloadIsCurrent, type PreparedDownload } from "./application/prepared-download.js";
 import type { AutoSumSelection } from "../public/core-kit/experimental-client.js";
-import type { FieldConstraintInput, FormulaCopy, GroupDimension, GroupScope, SelectionStatisticsRange } from "../public/core-kit/runtime/protocol.js";
+import type { CellAlignment, CellStyleChange, DateFormat, FieldConstraintInput, FormulaCopy, GroupDimension, GroupScope, NumberFormat, SelectionStatisticsRange } from "../public/core-kit/runtime/protocol.js";
 import {
   UnknownOperationOutcomeError,
   type AnySavedCopy,
@@ -57,7 +57,6 @@ import {
   type ViewWitness,
   type WorkbookView,
 } from "./contracts.js";
-import type { DateFormat, NumberFormat, CellAlignment, CellStyleChange } from "../public/core-kit/runtime/protocol.js";
 import {
   OpenedProjectionRecoveryError,
   NoResidentWorkError,
@@ -65,6 +64,7 @@ import {
   RuntimeStartupError,
 } from "./runtime/session.js";
 import { SheetShell } from "./ui/SheetShell.js";
+import { nativeRuntimeStopped } from "./ui/opening-draft-recovery.js";
 import { rowSource } from "./ui/row-source.js";
 import { cutValueEdits } from "./ui/clipboard.js";
 import { csvSampleLines, detectCsvDelimiter, guessCsvEncoding, toUtf8Bytes, type CsvDelimiter, type CsvEncoding } from "./ui/csv-text.js";
@@ -339,8 +339,7 @@ function describe(error: unknown, fallback: string): string {
 }
 
 export function describeExportRefusal(error: unknown): string {
-  // Public runtime failures carry located diagnostics. Do not expose the
-  // transport error/code in place of the actual reason the file was refused.
+  // Show the located reason the file was refused, never the transport error or code.
   const failure = (error as { failure?: { code?: string; message?: string; diagnostics?: Array<{ path: string; message: string }> } } | null)?.failure;
   if (failure?.code === "stale_revision") {
     return "The work changed before the file was prepared. Refresh the work and prepare it again.";
@@ -411,7 +410,7 @@ async function loadFixtureFiles(base: string): Promise<CanonicalProjectFile[]> {
 export function App({ runtime, copies, appearancePreference }: AppProps) {
   const hostFiles = useHostFiles();
   const [view, setView] = useState<WorkbookView | null>(null);
-  const [openingWindow, setOpeningWindow] = useState<{ view: WorkbookView; totalRows: number } | null>(null);
+  const [openingWindow, setOpeningWindow] = useState<{ view: WorkbookView; totalRows: number; stopped?: boolean } | null>(null);
   const [capacity, setCapacity] = useState<CapacityReading | null>(null);
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -963,6 +962,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       return { kind: "confirmed" };
     } catch (error) {
       retainDraft = presented && draftDirtyRef.current;
+      if (retainDraft && nativeRuntimeStopped(error)) setOpeningWindow(opening => opening && { ...opening, stopped: true });
       if (error instanceof RuntimeStartupError) {
         startupUnavailableRef.current = true;
         setStartupUnavailable(true);
@@ -2615,6 +2615,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
           requestByteLimit={runtime.requestByteLimit}
           view={view ?? openingWindow?.view ?? null}
           openingWindowRows={view ? undefined : openingWindow?.totalRows}
+          openingWindowStopped={openingWindow?.stopped}
           busy={busy}
           dirty={dirty}
           currentness={currentness}

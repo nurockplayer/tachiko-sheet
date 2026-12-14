@@ -73,6 +73,11 @@ describe("buildLastChange", () => {
     expect(buildLastChange(before([]), publication, { ...after(6), revision: "r3" })).toEqual({ kind: "stale" });
   });
 
+  it("returns stale when the before view belongs to another revision than the publication base", () => {
+    const view = before([field(input, 2), field(total, 4)]);
+    expect(buildLastChange({ ...view, revision: "r0" }, publication, after(6))).toEqual({ kind: "stale" });
+  });
+
   it("distinguishes unknown before values from projected blanks", () => {
     expect(buildLastChange(before([], [input.field]), publication, after(6))).toMatchObject({
       direct: [{ target: input, was: "", now: "3" }],
