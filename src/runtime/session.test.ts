@@ -478,7 +478,7 @@ class FakeClient {
     if (hook !== undefined) return hook(input);
     this.#requireOpen();
     this.#requireRevision(input.expectedRevision);
-    return { revision: input.expectedRevision, source: input.text, notes: [] };
+    return { revision: input.expectedRevision, source: input.text, notes: [], origin: "generated" };
   }
 
   async queryCapacity(revision: string): Promise<CapacityProjection> {
@@ -2565,7 +2565,7 @@ describe("translateA1Formula", () => {
 
   it("rejects a reply at another revision", async () => {
     const { runtime, client, view } = await opened();
-    client.hooks.translateA1Formula = async (input) => ({ revision: "rev-other", source: input.text, notes: [] });
+    client.hooks.translateA1Formula = async (input) => ({ revision: "rev-other", source: input.text, notes: [], origin: "generated" });
 
     await expect(failure(runtime.translateA1Formula(witnessOf(view), REQUEST)))
       .resolves.toMatchObject({ name: "SheetSessionError", code: "incoherent-reply" });
