@@ -151,6 +151,36 @@ describe("native table keyboard navigation", () => {
     expect(ui.onWrite).toHaveBeenLastCalledWith(expect.anything(), "release_items", 3, 3, expected);
     expect(document.activeElement).toBe(cell(`cell:${DRAFT_ROW}:c-impact`));
   });
+
+  it("keeps keys typed after Enter during allocation for the next row (#756)", async () => {
+    const view = makeView();
+    view.table.native_table_profile = true;
+    view.table.columns = view.table.columns.slice(0, 2);
+    view.table.rows = view.table.rows.map(row => ({ ...row, fields: row.fields.slice(0, 2) }));
+    const onInsertRow = vi.fn<NonNullable<SheetShellProps["onInsertRow"]>>(async () => ({ kind: "confirmed" }));
+    const ui = await mount(view, { importedSourceName: null, onInsertRow });
+    const cell = (id: string) => ui.container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+    const nextFrame = () => act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+    await act(async () => cell("table-space:B5").focus());
+    await ui.type("x");
+    await ui.key("Tab");
+    await nextFrame();
+
+    const write = ui.onWrite.getMockImplementation()!;
+    let confirmColumn!: () => void;
+    const columnPending = new Promise<void>(resolve => { confirmColumn = resolve; });
+    ui.onWrite.mockImplementationOnce(async (...args) => { await columnPending; return write(...args); });
+    await ui.type("y");
+    await ui.key("Tab");
+    for (const key of ["z", "Enter", "q", "Enter"]) await ui.key(key);
+    await act(async () => confirmColumn());
+    await nextFrame();
+    await nextFrame();
+
+    expect(ui.onWrite).toHaveBeenLastCalledWith(expect.anything(), "release_items", 3, 3, "z");
+    expect(onInsertRow).toHaveBeenCalledExactlyOnceWith(expect.anything(), "release_items",
+      expect.arrayContaining([{ field: "c-impact", input: { kind: "number", input: "q" } }]));
+  });
 });
 
 describe("headerless worksheets use the existing grid", () => {

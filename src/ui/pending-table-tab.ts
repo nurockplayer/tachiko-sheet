@@ -17,13 +17,21 @@ type EditorInput = HTMLInputElement | HTMLTextAreaElement;
 export function createPendingTableTab() {
   let pending: PendingTableTab | null = null;
   let resumeEntry: (entry: TableTabEntry) => void = () => {};
+  // Work can confirm an allocation before the render that unlocks editing; a
+  // replay that waits for that render is not silently refused.
+  let replayReady = true;
+  let deferredResume: (() => void) | null = null;
 
   return {
     connectReplay(
       clipboardPosition: (target: EventTarget | null, includeUnallocated: boolean) => GridNavigationPosition | null,
       beginEdit: (entity: string, field: string, text: string) => void,
       editorInputRef: { current: EditorInput | null },
+      ready: boolean,
     ): void {
+      replayReady = ready;
+      if (ready && deferredResume) queueMicrotask(deferredResume);
+      if (ready) deferredResume = null;
       resumeEntry = ({ text, commit }) => {
         const destination = clipboardPosition(document.activeElement, true);
         if (!destination) return;
@@ -65,18 +73,35 @@ export function createPendingTableTab() {
 
     begin(generation: number | null) {
       // The adjacent cell cannot receive input until Work confirms allocation.
-      const tab = generation === null ? null : {
-        generation,
-        entries: pending?.collecting === false ? pending.entries : [],
+      // A replayed commit that allocates nothing still carries the keys queued behind it.
+      const queued = pending?.collecting === false ? pending : null;
+      const tab = generation === null && !queued?.entries.length ? null : {
+        generation: generation ?? queued!.generation,
+        entries: queued?.entries ?? [],
         collecting: true,
       };
       if (tab) pending = tab;
       const release = () => {
         if (tab && pending === tab) pending = null;
       };
+      const resume = (isCurrent: () => boolean) => {
+        if (!tab || pending !== tab) return;
+        if (!isCurrent()) return release();
+        if (!replayReady) {
+          deferredResume = () => resume(isCurrent);
+          return;
+        }
+        tab.collecting = false;
+        const entry = tab.entries.shift();
+        if (entry) resumeEntry(entry);
+        release();
+      };
 
       return {
         release,
+        continueCarried(isCurrent: () => boolean): void {
+          if (generation === null && tab) requestAnimationFrame(() => resume(isCurrent));
+        },
         focusAfterCommit(
           isCurrent: () => boolean,
           withAppFocus: (move: () => void) => void,
@@ -91,12 +116,9 @@ export function createPendingTableTab() {
               startRef.current = writtenPosition && start?.entity === writtenPosition.entity ? start : writtenPosition;
               movedAcross = writtenPosition !== null;
             });
-            if (tab && movedAcross) {
-              tab.collecting = false;
-              const entry = tab.entries.shift();
-              if (entry) resumeEntry(entry);
-            }
-            release();
+            if (generation === null) return;
+            if (movedAcross) resume(isCurrent);
+            else release();
           });
         },
       };
