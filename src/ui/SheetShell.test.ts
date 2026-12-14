@@ -15,10 +15,6 @@ import {
   formulaOptionsUi,
   formulaOptionIndex,
   formulaTabKeepsField,
-  scrollCellIntoGridNearest,
-  focusRevealNextScrollTop,
-  focusRevealScrollDelta,
-  focusRevealStillCurrent,
   missingKeyedGroupedSumDefinitionIds,
   salesEntryFocusTarget,
   salesCatalogLayoutEligible,
@@ -27,6 +23,7 @@ import {
   shouldPublishAppearanceCompositionEnd,
   SheetShell,
 } from "./SheetShell.js";
+import { focusRevealNextScrollTop, focusRevealScrollDelta, focusRevealStillCurrent, scrollCellIntoGridNearest } from "./grid-scroll-reveal.js";
 import { describeSavedCopyNameWhitespace } from "./saved-copy-name.js";
 import { cellDisplay, fieldClipboardText, fieldDisplay, parseBooleanDraft, scalarEditOf, seedTextOf } from "./field-display.js";
 import { encodeTsv } from "./clipboard.js";
