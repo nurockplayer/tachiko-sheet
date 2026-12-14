@@ -116,6 +116,7 @@ import { canChangeRequiredness, completeBlankCount, requirednessRefusal } from "
 import { canRenameColumns } from "./column-rename-availability.js";
 import { suggestedCopyName } from "./copy-name.js";
 import { describeSavedCopyNameWhitespace, formatHomeSavedAt } from "./saved-copy-name.js";
+import { currentnessLabel, freshnessNotice, outcomeLabel, saveLabel, workStateLabel } from "./work-status-labels.js";
 import { workFileOpenRefusal } from "./work-file-copy.js";
 import { closeSaveUnavailableReason, copyFailureReason, savedCloseIsConfirmed } from "./save-close.js";
 import { dropAppliedNotesDraft, isNotesDraftBound, keepNotesDraft as keptNotesDraft, markNotesConflicts, upsertNotesDraft, type NotesDraft } from "./notes-drafts.js";
@@ -8411,41 +8412,6 @@ export function SheetShell(props: SheetShellProps) {
       /> : null}
     </div>
   );
-}
-
-function currentnessLabel(currentness: SheetShellProps["currentness"], resultsNeedAttention = false): string {
-  if (currentness === "current") return resultsNeedAttention ? "Results need attention" : "Up to date";
-  if (currentness === "pending") return "Updating…";
-  return "Needs refresh";
-}
-
-function freshnessNotice(currentness: SheetShellProps["currentness"]): string {
-  return currentness === "pending"
-    ? "These values are being updated; wait for confirmation before editing."
-    : "These values could not be confirmed. Refresh before editing.";
-}
-
-function saveLabel(saveStatus: SheetShellProps["saveStatus"]): string {
-  switch (saveStatus) {
-    case "saving":
-      return "Saving…";
-    case "saved":
-      return "Saved on this device";
-    case "failed":
-      return "Save failed";
-    default:
-      return "Not saved yet";
-  }
-}
-
-function workStateLabel(dirty: boolean): string {
-  return dirty ? "Edited — not saved" : "Unchanged";
-}
-
-function outcomeLabel(outcome: SheetShellProps["outcome"]): string {
-  if (outcome === "pending") return "Applying changes…";
-  if (outcome === "unknown") return "Outcome needs review";
-  return "";
 }
 
 const INFORMATIONAL_FINDINGS = new Set<string>(["native_equivalent", "preserved_readable"]);
