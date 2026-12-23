@@ -125,7 +125,7 @@ import { useSelectionStatistics } from "./use-selection-statistics.js";
 import { workFileOpenRefusal } from "./work-file-copy.js";
 import { closeSaveUnavailableReason, copyFailureReason, savedCloseIsConfirmed } from "./save-close.js";
 import { dropAppliedNotesDraft, isNotesDraftBound, keepNotesDraft as keptNotesDraft, markNotesConflicts, upsertNotesDraft, type NotesDraft } from "./notes-drafts.js";
-import { chooseImportType, importColumnTypes, importConfirmationMessage, importRefusalMessage, largeImport, mixesNumbersAndText, sourcePreviewText, supportsAutoImport, suggestColumnType, type ImportColumnType, type ImportTypeChoice } from "./import-suggestions.js";
+import { chooseImportType, importColumnTypes, importConfirmationMessage, IMPORT_LIMITS_DESCRIPTION, importRefusalMessage, largeImport, mixesNumbersAndText, sourcePreviewText, supportsAutoImport, suggestColumnType, type ImportColumnType, type ImportTypeChoice } from "./import-suggestions.js";
 import { GRID_WINDOW_THRESHOLD, gridPinnedRows, gridWindowAround, gridWindowRange, gridWindowScrollHeight, gridWindowSegments, measuredRowPitch, scrollTopToReveal, type GridWindowRange } from "./grid-window.js";
 import { autoFitWidth, clampColumnWidth, columnWidthToPx, columnWidthToUnits, COLUMN_WIDTH_MAX, COLUMN_WIDTH_MIN, rowViewBlockRows, rowViewDisplaySignature, rowViewChoicesAllChecked, rowViewConditionError, rowViewFilterKeyAction, rowViewKeepingRows, rowViewHistoryChange, rowViewOrder, rowViewPasteRefusal, rowViewRecordForOccurrence, rowViewStatusText, rowViewSettingsForColumns, rowViewSettingsForFilter, rowViewWithWidth, rowViewValueChoices, storedSortRequest, updateGridViewRecord, type RowViewComparison, type RowViewFilter, type RowViewRecord, type RowViewSettings } from "./row-view.js";
 import { ResultsPane, SalesTip } from "./ResultsPane.js";
@@ -148,10 +148,6 @@ type ActiveTab = "table" | "summary" | "report" | "brief" | "interop";
 const SAVE_BOUND_DESCRIPTION = "Save changes to this copy (like Excel's Save). The file you opened from is not changed.";
 const SAVE_UNBOUND_DESCRIPTION = "Save your work as a copy you can reopen here. The file you opened from is not changed.";
 const SAVE_COPY_DESCRIPTION = "Keep this copy and save another one (like Excel's Save As).";
-
-// Work e434dc38, packages/browser-client/runtime/src/interop_adapter.rs (input byte limits).
-// Home uses ordinary import; MB here follows Work's binary byte limits.
-const HOME_IMPORT_LIMITS_DESCRIPTION = "CSV text or Excel files up to 2 MB; an Excel file can unpack to at most 8 MB. Larger plain sheets also have a 1 MB limit on cell text. Some styles and features are not imported.";
 
 /** Rendered width of a sized column without a stored width; matches `.ts-grid--sized`. */
 const SIZED_COLUMN_DEFAULT_WIDTH = 160;
@@ -5975,7 +5971,7 @@ export function SheetShell(props: SheetShellProps) {
           </div>
           <div className="ts-home-other-row">
             <span className="ts-home-other-icon" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M5 2.5h7l3 3v12H5z" /><path d="M12 2.5v3h3M7.5 10h5M7.5 13h5" /></svg></span>
-            <span className="ts-home-other-copy"><strong>Import a CSV or Excel file</strong><span>You check the columns and their types before anything is added. Up to 32 sheets of 32 columns and 128 rows each (1,024 rows in all). One plain sheet without formulas can hold up to 8,406 rows and 25,218 cells. {HOME_IMPORT_LIMITS_DESCRIPTION}</span></span>
+            <span className="ts-home-other-copy"><strong>Import a CSV or Excel file</strong><span>You check the columns and their types before anything is added. {IMPORT_LIMITS_DESCRIPTION} Some styles and features are not imported.</span></span>
             <label className={`ts-button ts-home-file-action${fileActionsLocked ? " ts-home-file-action--disabled" : ""}`} aria-disabled={fileActionsLocked}>
               <span>Choose file…</span>
               <input ref={spreadsheetInputRef} id={spreadsheetInputId} type="file" accept=".csv,.xlsx,.tsv,.txt,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={fileActionsLocked} onClick={async (event) => {

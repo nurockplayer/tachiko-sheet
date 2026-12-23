@@ -102,6 +102,9 @@ export function mixesNumbersAndText(rows: readonly SourceCell[][], column: numbe
   return false;
 }
 
+/** Work's working-size import limits (`WORKING_LIMITS`, `MAX_WORKING_*_BYTES`), in the person's words. */
+export const IMPORT_LIMITS_DESCRIPTION = "A workbook can hold up to 32 sheets of 32 columns each, with 10,000 rows, 100,000 filled cells and 100,000 formulas in all. One sheet without formulas can hold up to 20,000 rows. The file can be up to 16 MB, and an Excel file can unpack to at most 64 MB.";
+
 const BEYOND_LIMITS = /\b(?:TableRows|TableFields|PopulatedCells|TotalEntities) capacity exceeded|Text capacity requires|capacity requires|exceeds 8,406|row exceeds 8,406|CSV exceeds|exceeds .*(row|column|cell) bounds|25,218|25218|logical cells|(?:cell column|worksheet row).*exceeds profile|XML structure exceeds bounded profile|bounded Text\/Number capacity rectangle/i;
 const DAMAGED = /unclosed quoted field|Missing ZIP|invalid ZIP|not a valid|malformed|truncated/i;
 
@@ -115,7 +118,7 @@ export function importRefusalMessage(error: unknown): string {
   if (failure && isCapacityFailure(failure)) return importCapacityMessage(failure);
   const capacity = failure?.code === "capacity_exceeded";
   const lead = capacity || BEYOND_LIMITS.test(detail)
-    ? "This file is outside what this beta can open: up to 32 sheets, each with up to 32 columns and 128 data rows (1,024 rows in all), with up to 32 formulas. One headered sheet of plain Text, finite Number, Date or Yes/No values without formulas can instead hold 1–16 columns, up to 8,406 rows and 25,218 cells (including missing cells). Other file-size, style and feature limits also apply."
+    ? `This file is outside what this beta can open. ${IMPORT_LIMITS_DESCRIPTION}`
     : DAMAGED.test(detail)
       ? "This file could not be read. It may be damaged, or not a valid CSV or Excel (.xlsx) file."
       : "The spreadsheet could not be inspected.";
