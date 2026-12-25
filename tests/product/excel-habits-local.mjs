@@ -2332,6 +2332,32 @@ const cases = [
     await waitForCellText(page, id(1, 2), "2");
     assert.equal(fieldAt(await projection(page), 1, 2)?.formula ?? null, null, "V pasted the formula");
   } },
+  { id: "40b", name: "Paste Special formulas into another column pastes the value and says so", tier: "B", budgetMs: 60_000, waitMs: 10_000, run: async (page) => {
+    // Sheet #676: F into another column used to refuse and paste nothing.
+    await newTable(page, "Paste formula across", [{ name: "Qty", type: "number" }, { name: "Price", type: "number" }, { name: "Total", type: "number" }]);
+    for (let row = 0; row < 2; row += 1) await addRow(page, [String(row + 2), "3"], row + 1);
+    const sums = await projection(page);
+    const at = (row, column) => cellIdFor(sums, row, column);
+    const step = async (label, wait) => { try { await wait; } catch (error) { throw new Error(`${label}: ${error.message}; cell shows ${JSON.stringify(await page.evaluate(() => document.querySelector(".ts-clipboard-status")?.textContent))}`); } };
+    await page.getByTestId(at(0, 2)).press("F2");
+    await page.getByTestId("cell-editor").waitFor();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("=A2*B2");
+    await page.keyboard.press("Enter");
+    await step("wait 1 6", waitForCellText(page, at(0, 2), "6"));
+    await page.getByTestId(at(0, 2)).click();
+    await page.keyboard.press("ControlOrMeta+c");
+    await settle(page);
+    await page.getByTestId(at(1, 1)).click();
+    await page.keyboard.press("Control+Alt+v");
+    await page.getByRole("menuitem", { name: "Paste", exact: true }).click();
+    await step("wait 2 6", waitForCellText(page, at(1, 1), "6"));
+    await page.locator(".ts-clipboard-status").filter({ hasText: "Pasted the value because the formula cannot be moved to that column." }).waitFor();
+    assert.equal(fieldAt(await projection(page), 1, 1)?.formula ?? null, null, "a formula landed in the Price column");
+    await settle(page);
+    await page.keyboard.press("Control+z");
+    await step("wait 3 3", waitForCellText(page, at(1, 1), "3"));
+  } },
   { id: "41", name: "Change reference mode", tier: "B", run: async (page) => {
     await newTable(page, "Cycle", [{ name: "Qty", type: "number" }, { name: "Price", type: "number" }, { name: "Total", type: "number" }]);
     await addRow(page, ["2", "3"], 1);
@@ -4222,7 +4248,7 @@ function withTimeout(promise, ms) {
 const results = [];
 let harnessBroke = false;
 const baseIds = Array.from({ length: 52 }, (_, index) => String(index + 1).padStart(2, "0"));
-const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22d", "22c", ...baseIds.slice(22, 40), "40a", ...baseIds.slice(40, 47), "47b", ...baseIds.slice(47), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X14b", "X13", "X15", "X15b", "X15c", "X16", "X16b", "X16c", "X17", "X18", "X11", "X11b"];
+const expectedIds = [...baseIds.slice(0, 21), "21a", "22", "22a", "22b", "22d", "22c", ...baseIds.slice(22, 40), "40a", "40b", ...baseIds.slice(40, 47), "47b", ...baseIds.slice(47), "53", "N1", "N2", "N3", "N4", "N16", "N24", "X8", "X8b", "X8c", "X8d", "X9", "X9b", "X10", "X10b", "X12", "X14", "X14b", "X13", "X15", "X15b", "X15c", "X16", "X16b", "X16c", "X17", "X18", "X11", "X11b"];
 if (cases.length !== expectedIds.length || cases.some((testCase, index) => testCase.id !== expectedIds[index] || !testCase.name)) {
   console.error(`HARNESS: expected this case order: ${expectedIds.join(", ")} (got ${cases.length} cases).`);
   await browser.close();
