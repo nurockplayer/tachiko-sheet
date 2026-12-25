@@ -24,7 +24,8 @@ function writeXlsx(file, sheetName, headers, rows, options = {}) {
 import json, sys, zipfile
 MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 REL = "http://schemas.openxmlformats.org/package/2006/relationships"
-target, sheet_name, headers, rows, options = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), json.loads(sys.argv[4]), json.loads(sys.argv[5])
+target, sheet_name, headers, options = sys.argv[1], sys.argv[2], json.loads(sys.argv[3]), json.loads(sys.argv[4])
+rows = json.load(sys.stdin)
 def text(value):
     return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 def column(index):
@@ -56,7 +57,7 @@ with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         entry = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
         entry.compress_type = zipfile.ZIP_DEFLATED
         archive.writestr(entry, content.encode())
-`, file, sheetName, JSON.stringify(headers), JSON.stringify(rows), JSON.stringify(options)]);
+`, file, sheetName, JSON.stringify(headers), JSON.stringify(options)], { input: JSON.stringify(rows) });
   return file;
 }
 
@@ -143,33 +144,44 @@ try {
   }
   console.log(JSON.stringify({ case: "#133 recognizable CSV import: preview, suggestions, names, 65-row mixed types", status: "PASS" }));
 
+  // #772: an Excel file with a declared column width and more rows than an
+  // ordinary import takes still opens, and keeps the width.
   // Work #638/#639: a sheet over the import limit is refused with its own
   // name and the limit, before any preview or work opens.
-  const overLimitWork = await mkdtemp(path.join(tmpdir(), "tachiko-over-limit-"));
+  const sizeWork = await mkdtemp(path.join(tmpdir(), "tachiko-import-size-"));
   try {
-    // A declared column width (as Excel files normally carry) takes the sheet
-    // out of the single-table Text-capacity exception, so the shared
-    // 128-rows-per-sheet admission applies to it.
-    const workbook = writeXlsx(path.join(overLimitWork, "orders-200.xlsx"), "Orders", ["Item", "Note"],
-      Array.from({ length: 200 }, (_, index) => [`item ${index + 1}`, `note ${index + 1}`]), { width: 12 });
-    const overContext = await browser.newContext();
-    await installDistRoutes(overContext, dist);
-    const overPage = await overContext.newPage();
-    overPage.setDefaultTimeout(15_000);
-    await overPage.goto(LOCAL_ORIGIN);
-    await waitForColdHome(overPage);
-    await (await homeImportInput(overPage)).setInputFiles(workbook);
-    const refusal = overPage.locator('p.ts-dialog-error[role="alert"]');
+    const orders = (count) => writeXlsx(path.join(sizeWork, `orders-${count}.xlsx`), "Orders", ["Item", "Note"],
+      Array.from({ length: count }, (_, index) => [`item ${index + 1}`, `note ${index + 1}`]), { width: 40 });
+    const sizeContext = await browser.newContext();
+    await installDistRoutes(sizeContext, dist);
+    const sizePage = await sizeContext.newPage();
+    sizePage.setDefaultTimeout(15_000);
+    await sizePage.goto(LOCAL_ORIGIN);
+    await waitForColdHome(sizePage);
+    await (await homeImportInput(sizePage)).setInputFiles(orders(20_001));
+    const refusal = sizePage.locator('p.ts-dialog-error[role="alert"]');
     await refusal.waitFor();
-    const message = await refusal.textContent();
-    assert.match(message, /^This file is outside what this beta can open: the sheet “Orders” has at least 200 rows; Tachiko can import up to 128 rows per sheet\. The workbook was not imported\./,
+    assert.match(await refusal.textContent(), /^This file is outside what this beta can open: the sheet “Orders” has at least 20,001 rows; Tachiko can import up to 20,000 rows per sheet\. The workbook was not imported\./,
       "the refusal names the sheet, says how much was found and the limit, and that nothing was imported");
-    assert.equal(await overPage.getByRole("dialog", { name: "Review import preview", exact: true }).count(), 0, "an over-limit workbook opens no preview");
-    assert.equal(await overPage.locator('[data-testid="project-ready"]').count(), 0, "an over-limit workbook opens no work");
-    await overContext.close();
-    console.log(JSON.stringify({ case: "#638/#639 over-limit import: names the sheet and the 128-row limit, imports nothing", status: "PASS" }));
+    const review = sizePage.getByRole("dialog", { name: "Review import preview", exact: true });
+    assert.equal(await review.count(), 0, "an over-limit workbook opens no preview");
+    assert.equal(await sizePage.locator('[data-testid="project-ready"]').count(), 0, "an over-limit workbook opens no work");
+    console.log(JSON.stringify({ case: "#638/#639 over-limit import: names the sheet and the 20,000-row limit, imports nothing", status: "PASS" }));
+
+    await (await homeImportInput(sizePage)).setInputFiles(orders(200));
+    await review.waitFor();
+    assert.equal(await review.getByText("First 5 of 200 rows").count(), 1);
+    await review.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(sizePage);
+    const table = sizePage.getByRole("grid", { name: "Table", exact: true });
+    await table.getByText("item 1", { exact: true }).waitFor();
+    assert.equal(await table.getByText("item 200", { exact: true }).count(), 1, "the last row is in the table");
+    const width = await table.locator("thead th").filter({ hasText: "Item" }).evaluate((header) => header.getBoundingClientRect().width);
+    assert.ok(width > 250, `the 40-character Excel column width is kept, not the 160 px default (${width} px)`);
+    await sizeContext.close();
+    console.log(JSON.stringify({ case: "#772 formatted 200-row XLSX: previews, opens and keeps its column width", status: "PASS" }));
   } finally {
-    await rm(overLimitWork, { recursive: true, force: true });
+    await rm(sizeWork, { recursive: true, force: true });
   }
 
   // Work #639/#640: a literal SpreadsheetML escape in cell text decodes to the

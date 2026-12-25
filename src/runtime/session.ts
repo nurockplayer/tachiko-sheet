@@ -412,7 +412,8 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
 
   /**
    * The complete table at `revision`. Work refuses a whole-table read above
-   * 1,000 rows (`use_window_query`), and display text is available on windows.
+   * 1,000 rows (`use_window_query`) or its byte cap (`query_too_large`), and
+   * display text is available on windows.
    * Until the grid reads windows itself (capacity A-04, #246), assemble Work's
    * unfiltered, unsorted windows in the same order as `queryTable`. Every
    * window is pinned to `revision` (a stale one is refused by Work), and a
@@ -437,7 +438,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
             ? window.columns_revision : null, display: false };
         }
       } catch (error) {
-        if (!hasFailureCode(kit, error, "use_window_query")) throw error;
+        if (!hasFailureCode(kit, error, "use_window_query") && !hasFailureCode(kit, error, "query_too_large")) throw error;
       }
     }
     // Keep the Worker fed while the page receives and decodes earlier windows.
@@ -1772,21 +1773,33 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       try {
         source = await dispatch(kit, () => inspect.call(client, bytes.slice(0), format, options));
       } catch (error) {
-        if (!hasFailureCode(kit, error, "capacity_exceeded")) throw error;
-        source = await inspectLosslessWorkingSize(kit, client, bytes, format, options, error);
+        if (!refusedByWork(kit, error)) throw error;
+        source = await inspectWorkingSize(kit, client, bytes, format, options);
       }
       return source;
     });
   }
 
-  async function inspectLosslessWorkingSize(
-    kit: CoreKit, client: PublicClient, bytes: ArrayBuffer, format: SpreadsheetFormat,
-    options: ImportOptions, capacityRefusal: unknown,
+  /**
+   * Whether Work itself refused an ordinary import, so the larger working-size
+   * profile is worth trying. This doesn't look at the code: besides
+   * `capacity_exceeded`, Work reports size limits as `query_too_large`,
+   * `unsupported_project`, `invalid_tracker_operation` or `invalid_project`
+   * (tachiko-work#1422). A file refused for another reason is refused again at
+   * working size, and that refusal is the one shown.
+   */
+  function refusedByWork(kit: CoreKit, error: unknown): boolean {
+    return typeof kit.DesignerRuntimeError === "function" && error instanceof kit.DesignerRuntimeError;
+  }
+
+  // Work keeps widths, number formats and cell styles at this size too, and
+  // lists whatever it cannot keep in the import findings.
+  async function inspectWorkingSize(
+    kit: CoreKit, client: PublicClient, bytes: ArrayBuffer, format: SpreadsheetFormat, options: ImportOptions,
   ): Promise<SourceWorkbook> {
     const inspect = capability(client.inspectSpreadsheet, "spreadsheet inspection");
-    let source;
     try {
-      source = await dispatch(kit, () => inspect.call(client, bytes.slice(0), format, options, "working_size"));
+      return await dispatch(kit, () => inspect.call(client, bytes.slice(0), format, options, "working_size"));
     } catch (error) {
       // Inspection is read-only: a lost reply leaves resident work intact.
       if (error instanceof UnknownOperationOutcomeError) {
@@ -1794,18 +1807,6 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
       }
       throw error;
     }
-    // Working-size metadata carries no presentation. Only use it when there
-    // is no source presentation to lose; retain Work's original refusal otherwise.
-    // Work excludes header cells from rows and reports their styling in the ledger.
-    // style_profile also occurs on full-fidelity import; basic styles are checked below.
-    if (source.ledger.some(finding => finding.code === "checkbox_presentation" ||
-      finding.code.endsWith("_not_preserved")) ||
-      source.sheets.some(sheet => sheet.columns.some(column => column.width !== null) ||
-      sheet.rows.some(row => row.some(({ style }) => style.number_format !== null || style.bold ||
-        style.fill !== null || style.wrap || style.border || style.alignment !== null)))) {
-      throw capacityRefusal;
-    }
-    return source;
   }
 
   function importSpreadsheet(
@@ -1828,8 +1829,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
             dispatch(kit, () => importSheet.call(client, bytes.slice(0), format, options, selection)),
           );
         } catch (error) {
-          if (!hasFailureCode(kit, error, "capacity_exceeded")) throw error;
-          await afterNotReplaced(requestedAt, inspectLosslessWorkingSize(kit, client, bytes, format, options, error));
+          if (!refusedByWork(kit, error)) throw error;
           const workingImport = capability(client.importSpreadsheetWorkingSize, "working-size spreadsheet import");
           imported = await afterNotReplaced(requestedAt,
             dispatch(kit, () => workingImport.call(client, bytes.slice(0), format, options, selection)));

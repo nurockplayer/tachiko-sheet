@@ -1353,52 +1353,29 @@ describe("createSheetRuntime", () => {
     expect(await runtime.read()).toEqual(view);
   });
 
-  it.each([
-    { width: 12 }, { number_format: "0.00" }, { bold: true }, { fill: "#ff0000" },
-    { wrap: true }, { border: true }, { alignment: "right" },
-  ])("retains the capacity refusal when working-size would drop %j", async presentation => {
-    const { client, runtime, view } = await opened();
-    const refusal = new FakeDesignerRuntimeError("capacity_exceeded", client.currentRevision);
-    const source = { sheets: [{ columns: [{ width: null, ...("width" in presentation ? presentation : {}) }],
-      rows: [[{ style: { number_format: null, bold: false, fill: null, wrap: false, border: false, alignment: null,
-        ...(!("width" in presentation) ? presentation : {}) } }]] }], ledger: [] };
-    const inspect = vi.fn(async (_bytes: ArrayBuffer, _format: string, _options: unknown, profile?: string) => {
-      if (!profile) throw refusal;
-      return source;
-    });
-    const fallback = vi.fn();
-    Object.assign(client, { inspectSpreadsheet: inspect, importSpreadsheet: async () => { throw refusal; },
-      importSpreadsheetWorkingSize: fallback });
-    const args = [new ArrayBuffer(4), "xlsx", { delimiter: ",", header: true }] as const;
-    await expect(runtime.inspectSpreadsheet(...args)).rejects.toBe(refusal);
-    await expect(runtime.importSpreadsheet(...args, { column_types: [], extra_columns: [] })).rejects.toBe(refusal);
-    expect(fallback).not.toHaveBeenCalled();
-    expect(await runtime.read()).toEqual(view);
-  });
-
-  it.each(["header_style_not_preserved", "checkbox_presentation", "other_style_not_preserved"])(
-    "retains the original capacity refusal for ledger-only presentation loss: %s", async code => {
-      const { client, runtime, view } = await opened();
-      const refusal = new FakeDesignerRuntimeError("capacity_exceeded", client.currentRevision);
-      const source = { sheets: [], ledger: [{ category: "lossy_on_export", code,
-        location: "source", message: "Source presentation remains source-only", blocking: false }] };
+  it.each(["capacity_exceeded", "query_too_large", "unsupported_project", "invalid_tracker_operation", "invalid_project"])(
+    "opens at working size when the ordinary import refuses with %s, formatting included", async code => {
+      const { client, runtime } = await opened();
+      const refusal = new FakeDesignerRuntimeError(code, client.currentRevision);
+      const source = { sheets: [{ columns: [{ width: 12 }], rows: [[{ style: { number_format: "0.00", bold: true,
+        fill: "#ff0000", wrap: true, border: true, alignment: "right" } }]] }], ledger: [{ category: "lossy_on_export",
+        code: "header_style_not_preserved", location: "Sheet1!A1", message: "Header styling stays in the source", blocking: false }] };
       const inspect = vi.fn(async (_bytes: ArrayBuffer, _format: string, _options: unknown, profile?: string) => {
         if (!profile) throw refusal;
         return source;
       });
-      const fallback = vi.fn();
+      const reached = new Error("working-size import reached");
+      const workingImport = vi.fn(async () => { throw reached; });
       Object.assign(client, { inspectSpreadsheet: inspect, importSpreadsheet: async () => { throw refusal; },
-        importSpreadsheetWorkingSize: fallback });
+        importSpreadsheetWorkingSize: workingImport });
       const args = [new ArrayBuffer(4), "xlsx", { delimiter: ",", header: true }] as const;
-      await expect(runtime.inspectSpreadsheet(...args)).rejects.toBe(refusal);
-      await expect(runtime.importSpreadsheet(...args, { column_types: [], extra_columns: [] })).rejects.toBe(refusal);
-      expect(fallback).not.toHaveBeenCalled();
-      expect(await runtime.read()).toEqual(view);
+      const selection = { column_types: [], extra_columns: [] };
+      await expect(runtime.inspectSpreadsheet(...args)).resolves.toBe(source);
+      await expect(runtime.importSpreadsheet(...args, selection)).rejects.toThrow();
+      expect(workingImport).toHaveBeenCalledExactlyOnceWith(expect.any(ArrayBuffer), "xlsx", args[2], selection);
     });
 
-  it.each(["lost", "refused", "capacity"].flatMap(reply =>
-    ["inspect", "import"].map(entry => ({ reply, entry })),
-  ))("preserves resident work when $entry working-size inspection is $reply", async ({ reply, entry }) => {
+  it.each(["lost", "refused", "capacity"])("preserves resident work when working-size inspection is %s", async reply => {
     const { client, runtime, view } = await opened();
     const refusal = new FakeDesignerRuntimeError("capacity_exceeded", client.currentRevision);
     const inspectionError = reply === "lost" ? new Error("lost inspection reply")
@@ -1407,16 +1384,9 @@ describe("createSheetRuntime", () => {
       if (!profile) throw refusal;
       throw inspectionError;
     });
-    const fallback = vi.fn();
-    Object.assign(client, {
-      importSpreadsheet: async () => { throw refusal; },
-      inspectSpreadsheet: inspect,
-      importSpreadsheetWorkingSize: fallback,
-    });
+    Object.assign(client, { inspectSpreadsheet: inspect });
 
-    const args = [new ArrayBuffer(4), "xlsx", { delimiter: ",", header: true }] as const;
-    const result = entry === "inspect" ? runtime.inspectSpreadsheet(...args)
-      : runtime.importSpreadsheet(...args, { column_types: [], extra_columns: [] });
+    const result = runtime.inspectSpreadsheet(new ArrayBuffer(4), "xlsx", { delimiter: ",", header: true });
     if (reply === "lost") {
       await expect(result).rejects.toMatchObject({
         message: "Spreadsheet inspection is unavailable. Please try again.",
@@ -1425,31 +1395,23 @@ describe("createSheetRuntime", () => {
     } else {
       await expect(result).rejects.toBe(inspectionError);
     }
-    expect(inspect).toHaveBeenCalledTimes(entry === "inspect" ? 2 : 1);
+    expect(inspect).toHaveBeenCalledTimes(2);
     expect(inspect).toHaveBeenLastCalledWith(expect.any(ArrayBuffer), "xlsx",
       { delimiter: ",", header: true }, "working_size");
-    expect(fallback).not.toHaveBeenCalled();
     await expect(runtime.exportOpaque(witnessOf(view))).resolves.toMatchObject({ revision: view.revision });
     expect(await runtime.read()).toEqual(view);
   });
 
-  it("uses working-size inspection only after a typed capacity refusal", async () => {
-    const { client, runtime } = await opened();
-    const source = { sheets: [], ledger: [{ category: "lossy_on_export", code: "style_profile",
-      location: "xl/styles.xml", message: "Basic styles retained; font family remains source-only", blocking: false }] };
-    const refusal = new FakeDesignerRuntimeError("capacity_exceeded", client.currentRevision);
+  it("shows the working-size refusal for a file neither profile can read", async () => {
+    const { client, runtime, view } = await opened();
+    const damaged = new FakeDesignerRuntimeError("invalid_project", client.currentRevision);
     const inspect = vi.fn(async (_bytes: ArrayBuffer, _format: string, _options: unknown, profile?: string) => {
-      if (!profile) throw refusal;
-      return source;
+      throw profile ? damaged : new FakeDesignerRuntimeError("capacity_exceeded", client.currentRevision);
     });
     Object.assign(client, { inspectSpreadsheet: inspect });
-    await expect(runtime.inspectSpreadsheet(new ArrayBuffer(4), "csv", { delimiter: ",", header: true })).resolves.toBe(source);
+    await expect(runtime.inspectSpreadsheet(new ArrayBuffer(4), "csv", { delimiter: ",", header: true })).rejects.toBe(damaged);
     expect(inspect.mock.calls.map(call => call[3])).toEqual([undefined, "working_size"]);
-    const invalid = new FakeDesignerRuntimeError("invalid_project", client.currentRevision);
-    inspect.mockRejectedValue(invalid);
-    inspect.mockClear();
-    await expect(runtime.inspectSpreadsheet(new ArrayBuffer(4), "csv", { delimiter: ",", header: true })).rejects.toBe(invalid);
-    expect(inspect).toHaveBeenCalledTimes(1);
+    expect(await runtime.read()).toEqual(view);
   });
 
   it("canonical imported reopen forwards metadata and preserves Work's collection order", async () => {
@@ -1869,7 +1831,10 @@ describe("Work file adapter admission and export", () => {
       client.hooks.openProject = async () => { throw rejection; };
       await expect(runtime.openOpaque(new ArrayBuffer(0))).rejects.toBe(rejection);
     } else {
-      Object.assign(client, { importSpreadsheet: vi.fn(async () => { throw rejection; }) });
+      Object.assign(client, {
+        importSpreadsheet: async () => { throw rejection; },
+        importSpreadsheetWorkingSize: async () => { throw rejection; },
+      });
       await expect(runtime.importSpreadsheet(new ArrayBuffer(0), "csv", { delimiter: ",", header: true }, { column_types: [], extra_columns: [] })).rejects.toBe(rejection);
     }
     const retained = await runtime.read();

@@ -39,13 +39,23 @@ async function realClient() {
 const options = { delimiter: ",", header: true };
 const selection = { column_types: [["text", "number", "number"]] as ("text" | "number")[][], extra_columns: [[]] };
 
-function largeXlsx(rows: number, columns: number) {
+/** `formula` makes B2 a formula; `excel` adds the row `spans` Excel writes; `unpacked` is over 8 MiB unpacked. */
+function largeXlsx(rows: number, columns: number, variant: "plain" | "formula" | "excel" | "unpacked" = "plain") {
   const oracle = fileURLToPath(new URL("../../acceptance/mixed-import/oracle.py", import.meta.url));
   const bytes = execFileSync("python3", ["-c", `
-import runpy, sys
+import io, runpy, sys, zipfile
 oracle = runpy.run_path(sys.argv[1])
-sys.stdout.buffer.write(oracle["xlsx_bytes"](oracle["values"](int(sys.argv[2]), int(sys.argv[3]))))
-`, oracle, String(rows), String(columns)]);
+data = oracle["xlsx_bytes"](oracle["values"](int(sys.argv[2]), int(sys.argv[3])))
+change = {"formula": (b'<c r="B2" t="n"><v>', b'<c r="B2" t="n"><f>0+1</f><v>'), "excel": (b'<row ', b'<row spans="1:%d" ' % int(sys.argv[3])),
+  "unpacked": (b'<sheetData>', b' ' * (9 << 20) + b'<sheetData>')}.get(sys.argv[4])
+if change:
+  source, output = zipfile.ZipFile(io.BytesIO(data)), io.BytesIO()
+  with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+    for name in source.namelist():
+      archive.writestr(name, source.read(name).replace(*change))
+  data = output.getvalue()
+sys.stdout.buffer.write(data)
+`, oracle, String(rows), String(columns), variant]);
   return Uint8Array.from(bytes).buffer;
 }
 
@@ -227,7 +237,7 @@ describe("working-size imported sessions with the vendored kit", () => {
     } finally { client.close(); }
   }, 30_000);
 
-  it("preserves full-fidelity metadata and refuses a styled capacity fallback without replacing work", async () => {
+  it("opens styled XLSX files over the ordinary size and keeps their formatting", async () => {
     const client = await realClient();
     const runtime = createSheetRuntime(async () => ({ ...kit, createExperimentalDesignerClient: () => client }));
     const textSelection = { column_types: [["text" as const]], extra_columns: [[]] };
@@ -239,11 +249,9 @@ describe("working-size imported sessions with the vendored kit", () => {
       expect(imported.metadata.sheets[0]!.columns[0]).toHaveProperty("width", null);
       expect(imported.metadata.sheets[0]!.rows).toHaveLength(200);
       expect(imported.metadata.sheets[0]!.rows[0]!.styles).toHaveLength(1);
-      const before = await runtime.read();
-      const occurrence = await client.observeOccurrence();
       for (const kind of ["width", "style", "format", "header", "plain"] as const) {
-        // Build the source directly: capacity-profile export correctly refuses
-        // presentation, so it cannot manufacture this admission regression.
+        // Build the source directly: capacity-profile export refuses
+        // presentation, so it cannot produce these files.
         const file = execFileSync("python3", ["-I", "-c", String.raw`
 import io, sys, zipfile
 kind = sys.argv[1]
@@ -291,13 +299,58 @@ sys.stdout.buffer.write(output.getvalue())
           expect(preview.sheets[0]!.rows.every(row => row.every(cell => !cell.style.bold))).toBe(true);
           expect(preview.ledger).toContainEqual(expect.objectContaining({ code: "header_style_not_preserved" }));
         }
-        await expect(runtime.inspectSpreadsheet(bytes, "xlsx", options)).rejects.toMatchObject({ failure: { code: "capacity_exceeded" } });
-        await expect(runtime.importSpreadsheet(bytes, "xlsx", options, textSelection)).rejects.toMatchObject({ failure: { code: "capacity_exceeded" } });
-        expect(await client.observeOccurrence()).toEqual(occurrence);
-        expect(await runtime.read()).toEqual(before);
+        expect(await runtime.inspectSpreadsheet(bytes, "xlsx", options)).toEqual(preview);
+        const styled = await runtime.importSpreadsheet(bytes, "xlsx", options, textSelection, true);
+        const { columns, rows, collection } = styled.view.table;
+        expect(collection.entity_count).toBe(200);
+        if (kind === "width") expect(columns[0]!.width).toBe(12 * 256);
+        if (kind === "style") expect(rows.every(row => row.styles?.[0]?.bold)).toBe(true);
+        // A number format on Text has no Work equivalent, and header styling stays
+        // in the original file: both open, and both are named in the findings.
+        if (kind === "format") expect(styled.ledger).toContainEqual(expect.objectContaining({ code: "presentation_not_kept" }));
+        if (kind === "header") expect(styled.ledger).toContainEqual(expect.objectContaining({ code: "header_style_not_preserved" }));
       }
     } finally { client.close(); }
   }, 30_000);
+
+  // 67 x 10 is the median workbook size (#292). These pass every ordinary limit
+  // but not its 64 KiB reply bound, which Work reports under other codes.
+  // The last file is small but passes the ordinary 8 MiB unpacked limit.
+  it.each([
+    [60, 5, "formula", "accepted", "unsupported_project"],
+    [67, 10, "formula", "query_too_large", "unsupported_project"],
+    [67, 10, "excel", "query_too_large", "invalid_tracker_operation"],
+    [40, 5, "unpacked", "invalid_project", "invalid_project"],
+  ] as const)("opens a %i x %i %s XLSX that an ordinary import refuses", async (rows, columns, variant, inspected, refused) => {
+    const client = await realClient();
+    const runtime = createSheetRuntime(async () => ({ ...kit, createExperimentalDesignerClient: () => client }));
+    const file = largeXlsx(rows, columns, variant);
+    const types = { column_types: [Array.from({ length: columns }, (_, column) => column % 2 === 0 ? "text" as const : "number" as const)], extra_columns: [[]] };
+    const codeOf = (work: Promise<unknown>) => work.then(() => "accepted", (error: { failure?: { code: string } }) => error.failure?.code);
+    try {
+      expect(await codeOf(client.inspectSpreadsheet(file.slice(0), "xlsx", options))).toBe(inspected);
+      expect(await codeOf(client.importSpreadsheet(file.slice(0), "xlsx", options, types))).toBe(refused);
+      expect((await runtime.inspectSpreadsheet(file, "xlsx", options)).sheets[0]!.rows).toHaveLength(rows);
+      const imported = await runtime.importSpreadsheet(file, "xlsx", options, types, true);
+      expect(imported.view.table.collection.entity_count).toBe(rows);
+      expect(imported.view.table.columns).toHaveLength(columns);
+      if (variant === "formula") expect(imported.view.table.rows[0]!.fields[1]!.formula).not.toBeNull();
+    } finally { client.close(); }
+  }, 30_000);
+
+  it("shows a table of under 1,000 rows whose whole-table reply is over Work's 16 MiB limit", async () => {
+    const client = await realClient();
+    const runtime = createSheetRuntime(async () => ({ ...kit, createExperimentalDesignerClient: () => client }));
+    const row = Array.from({ length: 16 }, () => "x".repeat(1_020)).join(",");
+    const header = Array.from({ length: 16 }, (_, column) => `C${column}`).join(",");
+    const csv = new TextEncoder().encode([header, ...Array.from({ length: 950 }, () => row)].join("\n")).buffer;
+    try {
+      const imported = await runtime.importSpreadsheet(csv, "csv", options,
+        { column_types: [Array.from({ length: 16 }, () => "text" as const)], extra_columns: [[]] });
+      expect(imported.view.table.rows).toHaveLength(950);
+      expect((await runtime.read()).table.rows).toHaveLength(950);
+    } finally { client.close(); }
+  }, 60_000);
 
   it("admits 20,000 rows and preserves resident work after a 20,001-row refusal", async () => {
     const client = await realClient();
