@@ -6,12 +6,34 @@ import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fetchCoreKit } from './core-kit-fetch.mjs';
 
 // Every receipt is bound to one tested artifact. Adding a successor requires
 // review of its exact producer handback and artifact review; a URL pattern or
 // self-consistent lock file is not qualification evidence. Keep the previous
 // tuple for an explicit rollback, never mix receipts between qualified kits.
 const qualifiedArtifacts = [
+  {
+    // The immutable snapshot's release receipt binds its manifest to Work main CI.
+    sourceCommit: 'a98329572cdbba93a27777ef77d9c1b90c3a6a88',
+    artifactManifestSha256: '456e46be357c20b472298f86170b7d0997ef7141a67df9f245e92df4d4487d2a',
+    review: 'https://github.com/nurockplayer/tachiko-work/releases/tag/core-kit-a98329572cdbba93a27777ef77d9c1b90c3a6a88',
+    handback: 'https://github.com/nurockplayer/tachiko-work/releases/tag/core-kit-a98329572cdbba93a27777ef77d9c1b90c3a6a88',
+  },
+  {
+    // The immutable snapshot's release receipt binds its manifest to Work main CI.
+    sourceCommit: 'facad51e30d7744a8b705ce7adf1bc7dadc6cbf5',
+    artifactManifestSha256: '788a5ae8559f86def8eaa6193483c4d5e52e2e176bbe009607744911c4b59cba',
+    review: 'https://github.com/nurockplayer/tachiko-work/releases/tag/core-kit-facad51e30d7744a8b705ce7adf1bc7dadc6cbf5',
+    handback: 'https://github.com/nurockplayer/tachiko-work/releases/tag/core-kit-facad51e30d7744a8b705ce7adf1bc7dadc6cbf5',
+  },
+  {
+    // The immutable snapshot's release receipt binds its manifest to Work main CI.
+    sourceCommit: '64f201e24214a8067655fdbfcc2a5a37d3b317d0',
+    artifactManifestSha256: 'b5d91cfe7a77aa0f6e3d1bf47ea271954f66e8c33fd80cbe92bc60c4d7c8d132',
+    review: 'https://github.com/nurockplayer/tachiko-work/releases/tag/core-kit-64f201e24214a8067655fdbfcc2a5a37d3b317d0',
+    handback: 'https://github.com/nurockplayer/tachiko-work/releases/tag/core-kit-64f201e24214a8067655fdbfcc2a5a37d3b317d0',
+  },
   {
     // The Work 64f201e2 vendoring commit records both exports.
     sourceCommit: '64f201e24214a8067655fdbfcc2a5a37d3b317d0',
@@ -454,6 +476,7 @@ export async function verifyCoreKit() {
   const lockPath = process.env.WORK_CORE_KIT_LOCK ?? path.join(root, 'core-kit.lock.json');
   const lock = JSON.parse(await readFile(lockPath, 'utf8'));
   validateCoreKitProvenance(lock);
+  if (!process.env.WORK_CORE_KIT && !process.env.WORK_CORE_KIT_LOCK) await fetchCoreKit(root);
   const artifactReview = lock.qualificationArtifactReview;
   const kit = path.resolve(process.env.WORK_CORE_KIT ?? path.join(root, lock.defaultKit));
   const manifestPath = path.join(kit, 'artifact-manifest.json');

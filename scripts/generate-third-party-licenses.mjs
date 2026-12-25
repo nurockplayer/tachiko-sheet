@@ -18,6 +18,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fetchCoreKit } from './core-kit-fetch.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, '..');
@@ -526,6 +527,7 @@ async function main() {
   for (const arg of args) if (!known.has(arg)) fail(`unknown argument: ${arg}`);
   const check = args.includes('--check');
 
+  await fetchCoreKit(repoRoot);
   const work = await mkdtemp(path.join(tmpdir(), 'tachiko-sheet-notices-'));
   try {
     const vendorDir = path.join(work, 'vendor');
