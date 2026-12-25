@@ -412,7 +412,8 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
 
   /**
    * The complete table at `revision`. Work refuses a whole-table read above
-   * 1,000 rows (`use_window_query`), and display text is available on windows.
+   * 1,000 rows (`use_window_query`) or its byte cap (`query_too_large`), and
+   * display text is available on windows.
    * Until the grid reads windows itself (capacity A-04, #246), assemble Work's
    * unfiltered, unsorted windows in the same order as `queryTable`. Every
    * window is pinned to `revision` (a stale one is refused by Work), and a
@@ -437,7 +438,7 @@ export function createSheetRuntime(loadKit: KitLoader): SheetRuntime {
             ? window.columns_revision : null, display: false };
         }
       } catch (error) {
-        if (!hasFailureCode(kit, error, "use_window_query")) throw error;
+        if (!hasFailureCode(kit, error, "use_window_query") && !hasFailureCode(kit, error, "query_too_large")) throw error;
       }
     }
     // Keep the Worker fed while the page receives and decodes earlier windows.

@@ -292,6 +292,13 @@ sys.stdout.buffer.write(output.getvalue())
           expect(plain.view.table.collection.entity_count).toBe(200);
           continue;
         }
+        if (kind === "width") expect(preview.sheets[0]!.columns[0]!.width).toBe(12);
+        if (kind === "style") expect(preview.sheets[0]!.rows[0]![0]!.style.bold).toBe(true);
+        if (kind === "format") expect(preview.sheets[0]!.rows[0]![0]!.style.number_format).toBe("0.00");
+        if (kind === "header") {
+          expect(preview.sheets[0]!.rows.every(row => row.every(cell => !cell.style.bold))).toBe(true);
+          expect(preview.ledger).toContainEqual(expect.objectContaining({ code: "header_style_not_preserved" }));
+        }
         expect(await runtime.inspectSpreadsheet(bytes, "xlsx", options)).toEqual(preview);
         const styled = await runtime.importSpreadsheet(bytes, "xlsx", options, textSelection, true);
         const { columns, rows, collection } = styled.view.table;
@@ -330,6 +337,20 @@ sys.stdout.buffer.write(output.getvalue())
       if (variant === "formula") expect(imported.view.table.rows[0]!.fields[1]!.formula).not.toBeNull();
     } finally { client.close(); }
   }, 30_000);
+
+  it("shows a table of under 1,000 rows whose whole-table reply is over Work's 16 MiB limit", async () => {
+    const client = await realClient();
+    const runtime = createSheetRuntime(async () => ({ ...kit, createExperimentalDesignerClient: () => client }));
+    const row = Array.from({ length: 16 }, () => "x".repeat(1_020)).join(",");
+    const header = Array.from({ length: 16 }, (_, column) => `C${column}`).join(",");
+    const csv = new TextEncoder().encode([header, ...Array.from({ length: 950 }, () => row)].join("\n")).buffer;
+    try {
+      const imported = await runtime.importSpreadsheet(csv, "csv", options,
+        { column_types: [Array.from({ length: 16 }, () => "text" as const)], extra_columns: [[]] });
+      expect(imported.view.table.rows).toHaveLength(950);
+      expect((await runtime.read()).table.rows).toHaveLength(950);
+    } finally { client.close(); }
+  }, 60_000);
 
   it("admits 20,000 rows and preserves resident work after a 20,001-row refusal", async () => {
     const client = await realClient();
