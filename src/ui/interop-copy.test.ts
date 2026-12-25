@@ -196,6 +196,14 @@ describe("native table download disclosures", () => {
 
 
 describe("producer presentation disclosures", () => {
+  it("explains which styles stay in the original file only for the exact style profile", () => {
+    const original = "Basic bold/italic/RGB solid fill/wrap/border sides/alignment/number format retained; font family, theme colors and other layout details are source-only";
+    expect(findingMessage(original, "style_profile")).toBe(
+      "Tachiko supports basic bold and italic text, solid RGB fills, wrapping, border sides, alignment and common number formats. Font families, font colors, theme colors and other layout details stay only in the original file.",
+    );
+    const changed = original + ". A new limitation applies.";
+    expect(findingMessage(changed, "style_profile")).toBe(changed);
+  });
   it("states which stored column presentation downloads", () => {
     expect(findingMessage("Stored date formats, alignment, wrap and column widths are exported; other presentation and view sorting/filtering are excluded.")).toBe(
       "Date formats, text alignment, wrapping and column widths are included. Other formatting, sorting and filters are not included.",

@@ -3,6 +3,8 @@ import type { FidelityFinding } from "../../public/core-kit/runtime/interop-prot
 /** Display copy only. The original finding, category and blocking flag stay
  * unchanged for import/export decisions, saved copies and diagnostic evidence. */
 const FINDING_WORDING: Readonly<Record<string, string>> = Object.freeze({
+  "Basic bold/italic/RGB solid fill/wrap/border sides/alignment/number format retained; font family, theme colors and other layout details are source-only":
+    "Tachiko supports basic bold and italic text, solid RGB fills, wrapping, border sides, alignment and common number formats. Font families, font colors, theme colors and other layout details stay only in the original file.",
   "Stored date formats, alignment, wrap and column widths are exported; other presentation and view sorting/filtering are excluded.":
     "Date formats, text alignment, wrapping and column widths are included. Other formatting, sorting and filters are not included.",
   "Some cell presentation exceeded the import bound; values were retained.":
