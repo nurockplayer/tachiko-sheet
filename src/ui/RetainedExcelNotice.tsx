@@ -11,10 +11,10 @@ export function retainedGrid(history: LocalHistorySnapshot, view: WorkbookView |
   if (!view || view.occurrence !== history.occurrence || view.revision !== history.revision ||
       !retained || (!retained.cells.length && !retained.unavailable)) return null;
   const indices = new Map(columns.map((column, index) => [column.id, index]));
-  const visible = retained.cells.filter(cell => cell.schema === view.table.collection.id &&
-    rows.has(cell.entity) && indices.has(cell.field)).sort((a, b) =>
+  const sheet = retained.cells.filter(cell => cell.schema === view.table.collection.id);
+  const visible = sheet.filter(cell => rows.has(cell.entity) && indices.has(cell.field)).sort((a, b) =>
     rows.get(a.entity)! - rows.get(b.entity)! || indices.get(a.field)! - indices.get(b.field)!);
-  const byKey = new Map(visible.map(cell => [cellKey(cell.entity, cell.field), cell]));
+  const byKey = new Map(sheet.map(cell => [cellKey(cell.entity, cell.field), cell]));
   return { retained, visible, byKey };
 }
 
@@ -29,13 +29,13 @@ export function RetainedExcelNotice({ grid, focusedKey, disabled, onSelect }: {
   const index = selected ? visible.indexOf(selected) : -1;
   const count = retained.cells.length;
   return <div className="ts-retained-excel">
-    <span>{count === 1 ? "1 cell keeps" : `${count} cells keep`} Excel’s last value in this workbook. These results will not recalculate.</span>
+    {count > 0 && <span>{count === 1 ? "1 marked cell keeps" : `${count} marked cells keep`} Excel’s last value. {count === 1 ? "It" : "These results"} will not recalculate.</span>}
     {count !== visible.length && <span>{visible.length} visible on this sheet.</span>}
     {visible.length > 0 && <button type="button" className="ts-button" disabled={disabled}
       aria-label="Next retained Excel result" onClick={() => onSelect(visible[(index + 1) % visible.length]!)}>
-      Next result{selected ? ` (${index + 1}/${visible.length})` : ""}
+      Next result{index >= 0 ? ` (${index + 1}/${visible.length})` : ""}
     </button>}
-    {retained.unavailable > 0 && <span>Of {retained.imported} imported results, {retained.unavailable} could not be located and are not marked.</span>}
+    {retained.unavailable > 0 && <span>Tachiko imported {retained.imported} {retained.imported === 1 ? "formula" : "formulas"} as Excel’s last value. These values will not recalculate. {retained.unavailable} could not be located for marking.</span>}
     {selected && <span className="ts-retained-original">{selected.formula
       ? <>Original Excel formula <code>{selected.formula}</code></> : "Original formula unavailable"}</span>}
   </div>;

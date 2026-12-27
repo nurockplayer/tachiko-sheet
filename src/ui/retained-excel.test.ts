@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import type { FidelityFinding, ImportedWorkbook, SourceWorkbook } from "../contracts.js";
 import { confirmHistoryCommand, confirmScalarHistory, historyAfterImport, observeLocalHistory } from "../application/local-history.js";
 import { entityA, entityB, makeProps, makeView } from "./sheet-shell.test.fixtures.js";
+import { retainedGrid, RetainedExcelNotice } from "./RetainedExcelNotice.js";
 import { SheetShell } from "./SheetShell.js";
 
 const finding = (location: string): FidelityFinding => ({
@@ -99,7 +101,25 @@ describe("retained Excel results", () => {
     imported.ledger.push({ ...finding("Q!1"), message: "101 findings of this kind on Q!1; the first 100 are listed" });
     expect(historyAfterImport(imported, source).retainedExcel).toMatchObject({ imported: 101, unavailable: 99 });
     imported.metadata = { version: 2, sheets: imported.metadata.sheets };
-    expect(historyAfterImport(imported, source).retainedExcel).toMatchObject({ imported: 101, unavailable: 101, cells: [] });
+    const history = historyAfterImport(imported, source);
+    expect(history.retainedExcel).toMatchObject({ imported: 101, unavailable: 101, cells: [] });
+    const grid = retainedGrid(history, imported.view, new Map(), [])!;
+    const notice = renderToStaticMarkup(createElement(RetainedExcelNotice, { grid, focusedKey: null, disabled: false, onSelect() {} }));
+    expect(notice).toContain("101");
+    expect(notice).toContain("not recalculate");
+    expect(notice).not.toContain("0 cells keep");
+    expect(notice).not.toContain("<button");
+  });
+
+  it("keeps hidden selections identifiable while skipping them and other sheets in navigation", () => {
+    const { imported, source, view } = fixture();
+    const history = historyAfterImport(imported, source);
+    const hidden = retainedGrid(history, view, new Map([[entityB, 0]]), view.table.columns)!;
+    expect(hidden.visible).toEqual([]);
+    expect(hidden.byKey.size).toBe(1);
+    const other = structuredClone(view);
+    other.table.collection.id = "another-sheet";
+    expect(retainedGrid(history, other, new Map([[entityA, 0]]), other.table.columns)?.byKey.size).toBe(0);
   });
 
   it("tracks deletion and large publications by stable cell, only restoring through confirmed history", () => {

@@ -27,7 +27,8 @@ export function retainedAtImport({ metadata, ledger, view }: ImportedWorkbook, s
       const match = /^(.+)!([A-Z]+)([1-9]\d*)$/s.exec(finding.location);
       if (!match) continue;
       const index = source.sheets.findIndex(sheet => sheet.name === match[1]);
-      const original = source.sheets[index], sheet = metadata.sheets[index];
+      const original = source.sheets[index];
+      const sheet: (typeof metadata.sheets)[number] = metadata.sheets[index];
       if (!original || !sheet || sheet.name !== original.name || sheet.has_header !== original.has_header ||
           !view.collections.some(collection => collection.id === sheet.schema_id)) continue;
       const row = Number(match[3]) - (original.layout?.rows_above_header ?? 0) - Number(sheet.has_header) - 1;
