@@ -1,5 +1,5 @@
 import type { FieldTarget, InteropState } from "../contracts.js";
-import { findingCategoryLabel, findingMessage } from "./interop-copy.js";
+import { findingCategoryLabel, findingMessage, importWarningText, isKeptFormulaValue } from "./interop-copy.js";
 
 const PREPARE_XLSX_DESCRIPTION = "Prepare XLSX makes a new Excel file; the file you opened from is not changed, and your work here still needs Save.";
 
@@ -38,7 +38,7 @@ export function InteropPanel(props: InteropPanelProps) {
     <h2 className="ts-content-heading">Import &amp; export</h2>
     <section className="ts-interop-section" aria-label="Import & export changes and warnings">
       <h3 className="ts-content-heading">Changes and warnings</h3>
-      {interop?.ledger.length ? <ul className="ts-ledger">{interop.ledger.map((finding, index) => <li key={`${finding.code}-${index}`}><strong>{findingCategoryLabel(finding.category)}</strong>: {findingMessage(finding.message, finding.code, finding.location)}</li>)}</ul> : <p className="ts-empty">No import or export details are available for this work.</p>}
+      {interop?.ledger.length ? <ul className="ts-ledger">{interop.ledger.map((finding, index) => <li key={`${finding.code}-${index}`}><strong>{findingCategoryLabel(finding.category)}</strong>: {isKeptFormulaValue(finding) ? importWarningText(finding) : findingMessage(finding.message, finding.code, finding.location)}</li>)}</ul> : <p className="ts-empty">No import or export details are available for this work.</p>}
     </section>
     <section className="ts-interop-section" aria-label="Cleanup preview">
       <h3 className="ts-content-heading">Cleanup</h3>

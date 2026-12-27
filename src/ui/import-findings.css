@@ -1,0 +1,9 @@
+.ts-import-findings-title { margin: 0 0 8px; font-size: 14px; font-weight: 600; line-height: 20px; }
+.ts-import-review { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.ts-import-review > .ts-ledger { flex: 1 0 100%; }
+.ts-import-review > .ts-hint { flex: 1 1 0; }
+.ts-import-review > .ts-button { flex: 0 0 auto; }
+.ts-modal--import .ts-ledger li { min-width: 0; overflow-wrap: anywhere; }
+/* With warnings to announce, the first rows and column type still fit at 1200x700. */
+.ts-modal--import:has(.ts-import-review) .ts-dialog-intro { gap: 12px; }
+.ts-modal--import:has(.ts-import-review) .ts-dialog-scroll { margin-top: 16px; }

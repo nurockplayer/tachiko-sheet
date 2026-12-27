@@ -52,6 +52,13 @@ parts = {
         body,
     ),
 }
+if options.get("excelMetadata"):
+    book = "xl/workbook.xml"
+    sheet = "xl/worksheets/sheet1.xml"
+    if options.get("cachedFormula"):
+        parts[sheet] = parts[sheet].replace('<c r="B2" t="str"><v>1</v></c>', '<c r="B2"><v>1</v></c>').replace('<c r="C2" t="str"><v>10</v></c>', '<c r="C2"><v>10</v></c>').replace('<c r="D2" t="str"><v>10</v></c>', '<c r="D2"><f>IF(B2="","",B2*C2)</f><v>10</v></c>')
+    parts[book] = parts[book].replace("<sheets>", '<fileVersion appName="xl"/><workbookPr/><bookViews><workbookView/></bookViews><sheets>').replace("</workbook>", '<calcPr calcId="124519"/></workbook>')
+    parts[sheet] = parts[sheet].replace("<sheetData>", '<sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><sheetData>').replace("<row ", '<row spans="1:2" ')
 with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
     for name, content in sorted(parts.items()):
         entry = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
@@ -146,6 +153,63 @@ try {
 
   // #772: an Excel file with a declared column width and more rows than an
   // ordinary import takes still opens, and keeps the width.
+  // #778: Excel's repeated worksheet metadata must not bury the user's data.
+  const previewWork = await mkdtemp(path.join(tmpdir(), "tachiko-import-preview-"));
+  try {
+    const file = writeXlsx(path.join(previewWork, "orders.xlsx"), "Orders", ["Item", "Note"],
+      Array.from({ length: 300 }, (_, i) => [`item ${i + 1}`, "in stock"]), { excelMetadata: true });
+    const ordersContext = await browser.newContext({ viewport: { width: 1200, height: 700 } });
+    await installDistRoutes(ordersContext, dist);
+    const ordersPage = await ordersContext.newPage();
+    await ordersPage.goto(LOCAL_ORIGIN);
+    await waitForColdHome(ordersPage);
+    await (await homeImportInput(ordersPage)).setInputFiles(file);
+    const review = ordersPage.getByRole("dialog", { name: "Review import preview" });
+    await review.waitFor();
+    const first = review.getByRole("cell", { name: "item 1", exact: true });
+    const type = review.locator(".ts-import-column select").first();
+    for (const target of [first, type]) {
+      assert.ok(await target.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }), "first data cell and column type are visible before scrolling");
+    }
+    assert.doesNotMatch(await review.innerText(), /}fileVersion|}sheetViews|row@spans/);
+    const metadata = review.locator("details").filter({ hasText: "}fileVersion" });
+    await metadata.locator("summary").press("Enter");
+    assert.match(await metadata.innerText(), /}sheetViews/);
+    assert.match(await metadata.innerText(), /row@spans/);
+    await review.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(ordersPage);
+    const ordersGrid = ordersPage.getByRole("grid", { name: "Table", exact: true });
+    await ordersGrid.getByText("item 1", { exact: true }).click();
+    await ordersPage.keyboard.press("Control+End");
+    await ordersGrid.getByText("item 300", { exact: true }).waitFor();
+    await ordersContext.close();
+
+    // The core may only identify a kept formula after the user confirms types.
+    const cached = writeXlsx(path.join(previewWork, "cached.xlsx"), "Orders", ["Item", "Qty", "Price", "Total"],
+      [["PEN", "1", "10", "10"]], { excelMetadata: true, cachedFormula: true });
+    const cachedContext = await browser.newContext();
+    await installDistRoutes(cachedContext, dist);
+    const cachedPage = await cachedContext.newPage();
+    await cachedPage.goto(LOCAL_ORIGIN);
+    await waitForColdHome(cachedPage);
+    await (await homeImportInput(cachedPage)).setInputFiles(cached);
+    await cachedPage.getByRole("dialog", { name: "Review import preview" }).getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(cachedPage);
+    await cachedPage.getByRole("tab", { name: "Import & export", exact: true }).click();
+    const warning = cachedPage.getByRole("region", { name: "Import & export changes and warnings" })
+      .getByRole("listitem").filter({ hasText: "Orders!D2" });
+    assert.equal(await warning.count(), 1, "kept value names the actual Excel cell");
+    assert.match(await warning.innerText(), /(?:not|n’t|n't) recalculate/i);
+    assert.match(await warning.innerText(), /IF\(B2/);
+    await cachedContext.close();
+    console.log(JSON.stringify({ case: "#778 Excel preview shows data and types before scrolling", status: "PASS" }));
+  } finally {
+    await rm(previewWork, { recursive: true, force: true });
+  }
+
   // Work #638/#639: a sheet over the import limit is refused with its own
   // name and the limit, before any preview or work opens.
   const sizeWork = await mkdtemp(path.join(tmpdir(), "tachiko-import-size-"));

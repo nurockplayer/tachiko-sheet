@@ -116,6 +116,7 @@ import { canRenameColumns } from "./column-rename-availability.js";
 import { suggestedCopyName } from "./copy-name.js";
 import { describeSavedCopyNameWhitespace, formatHomeSavedAt } from "./saved-copy-name.js";
 import { BriefPanel } from "./BriefPanel.js";
+import { ImportFindings } from "./ImportFindings.js";
 import { InteropPanel } from "./InteropPanel.js";
 import { currentnessLabel, freshnessNotice, outcomeLabel, saveLabel, workStateLabel } from "./work-status-labels.js";
 import { availableGridScrollHeight, focusRevealNextScrollTop, focusRevealScrollDelta, focusRevealStillCurrent, scrollCellIntoGridNearest } from "./grid-scroll-reveal.js";
@@ -8033,27 +8034,20 @@ export function SheetShell(props: SheetShellProps) {
             })()}
           </div>
           <div className="ts-dialog-scroll">
-            {(() => {
-              // Changes, losses and refusals stay in view; notes that only
-              // confirm faithful reading are available on request.
-              const ledger = interop.importInspection.source.ledger;
-              const attention = ledger.filter((finding) => finding.blocking || !INFORMATIONAL_FINDINGS.has(finding.category));
+            <ImportFindings ledger={interop.importInspection.source.ledger} summaryChoice={(() => {
               // Work leaves a recognised Total row out unless asked; the choice
               // stays visible once made, when the finding is gone.
               const keepSummaryRows = interop.importInspection.keepSummaryRows === true;
-              const summaryChoice = keepSummaryRows || ledger.some((finding) => finding.code === "summary_row_excluded");
-              return <>
-                {summaryChoice ? <div className="ts-dialog-field ts-import-summary-choice"><label>
-                  <input type="checkbox" checked={keepSummaryRows} disabled={importPending || controlsLocked}
-                    onChange={(event) => {
-                      carriedImportTypesRef.current = importChoice?.basis === importSuggestions ? { file: spreadsheetFileRef.current, choice: importChoice } : null;
-                      void inspectSpreadsheet(spreadsheetFileRef.current, { keepSummaryRows: event.currentTarget.checked });
-                    }} />
-                  {" "}Keep the Total row as data
-                </label></div> : null}
-                {attention.length ? <ul className="ts-ledger" aria-label="Import preview changes and warnings">{attention.map((finding, index) => <li key={`${finding.code}-${index}`}>{finding.location}: {findingMessage(finding.message, finding.code, finding.location)}</li>)}</ul> : <p className="ts-hint ts-dialog-success">Nothing in this file needs your attention before import.</p>}
-              </>;
-            })()}
+              const summaryChoice = keepSummaryRows || interop.importInspection.source.ledger.some((finding) => finding.code === "summary_row_excluded");
+              return summaryChoice ? <div className="ts-dialog-field ts-import-summary-choice"><label>
+                <input type="checkbox" checked={keepSummaryRows} disabled={importPending || controlsLocked}
+                  onChange={(event) => {
+                    carriedImportTypesRef.current = importChoice?.basis === importSuggestions ? { file: spreadsheetFileRef.current, choice: importChoice } : null;
+                    void inspectSpreadsheet(spreadsheetFileRef.current, { keepSummaryRows: event.currentTarget.checked });
+                  }} />
+                {" "}Keep the Total row as data
+              </label></div> : null;
+            })()}>
             <div className="ts-import-columns">{interop.importInspection.source.sheets.map((sheet, sheetIndex) => <section key={sheet.name}><h3 className="ts-h2">{sheet.name}</h3>{sheet.rows.length ? <div className="ts-import-preview-scroll"><table className="ts-import-preview" aria-label={`First rows of ${sheet.name}`}><thead><tr>{sheet.columns.map((column, columnIndex) => <th key={columnIndex} scope="col">{column.name}</th>)}</tr></thead><tbody>{sheet.rows.slice(0, 5).map((row, rowIndex) => <tr key={rowIndex}>{sheet.columns.map((_, columnIndex) => <td key={columnIndex}>{sourcePreviewText(row[columnIndex]?.value)}</td>)}</tr>)}</tbody></table><p className="ts-hint">{sheet.rows.length > 5 ? `First 5 of ${sheet.rows.length.toLocaleString("en-US")} rows` : `${sheet.rows.length} row${sheet.rows.length === 1 ? "" : "s"}`}</p></div> : null}{sheet.columns.map((column, columnIndex) => <label className="ts-import-column" key={column.name}>{column.name}{importSuggestions[sheetIndex]?.[columnIndex] === "number" ? <span className="ts-import-suggested"> · Number suggested from its values</span> : null}<select value={importTypes[sheetIndex]?.[columnIndex] ?? "text"} disabled={importPending} onChange={(event) => { const nextType = event.currentTarget.value as ImportColumnType | "auto"; setImportChoice((current) => chooseImportType(current, importSuggestions, sheetIndex, columnIndex, nextType)); }}>
               {importFormat === "xlsx" && supportsAutoImport(sheet.rows, columnIndex) ? <option value="auto">Keep as in Excel</option> : null}
               <option value="text">Text</option>
@@ -8061,10 +8055,7 @@ export function SheetShell(props: SheetShellProps) {
               <option value="boolean">Boolean</option>
               <option value="date">Date</option>
             </select>{importFormat === "xlsx" && importTypes[sheetIndex]?.[columnIndex] === "auto" && mixesNumbersAndText(sheet.rows, columnIndex) ? <span className="ts-hint">Numbers stay numbers and text stays text, as in your file.</span> : null}</label>)}</section>)}</div>
-            {(() => {
-              const notes = interop.importInspection.source.ledger.filter((finding) => !finding.blocking && INFORMATIONAL_FINDINGS.has(finding.category));
-              return notes.length ? <details className="ts-import-notes"><summary>Import details ({notes.length})</summary><ul className="ts-ledger" aria-label="Import details">{notes.map((finding, index) => <li key={`${finding.code}-${index}`}>{finding.location}: {findingMessage(finding.message, finding.code, finding.location)}</li>)}</ul></details> : null;
-            })()}
+            </ImportFindings>
           </div>
           {importErrorMessage ? <p className="ts-dialog-error ts-dialog-error--import" role="alert">{importErrorMessage}</p> : null}
           <div className="ts-dialog-actions"><button type="button" className="ts-button" onClick={cancelImport} disabled={importPending}>Cancel</button><button ref={importRetryButtonRef} type="button" className="ts-button ts-button--primary" data-autofocus={interop.importInspection.source.ledger.length ? undefined : "true"} onClick={() => void importCandidate()} disabled={controlsLocked || importPending} aria-busy={importPending}>Import file</button></div>
@@ -8131,8 +8122,6 @@ export function SheetShell(props: SheetShellProps) {
     </div>
   );
 }
-
-const INFORMATIONAL_FINDINGS = new Set<string>(["native_equivalent", "preserved_readable"]);
 
 function explain(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message.length > 0) return `${fallback} (Details: ${error.message})`;

@@ -386,7 +386,10 @@ const cases = {
     await button(p, 'Open sales example').click(); await ready(p); await edit(p, 27);
     await copy(p, 'Q4', true); const expected = await edit(p, 31); await button(p, 'Save').click(); await saved(p);
     assert.equal(await p.getByRole('dialog').count(), 0);
-    await terminate(); p = await start(); assert.equal(await button(p, 'Open saved Q4').count(), 1);
+    await terminate(); p = await start();
+    // Home renders before the saved-copy list has finished reading IndexedDB.
+    await p.getByText('Checking saved copies…', { exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(await button(p, 'Open saved Q4').count(), 1);
     assert.equal(Object.values(await records(p)).flat().length, 1); await open(p, 'Q4'); await oracle(p, 'Q4', expected);
     const next = await edit(p, 33); await p.keyboard.press('Meta+s'); await saved(p); await close(p); await open(p, 'Q4'); await oracle(p, 'Q4', next);
     await edit(p, 35); await p.keyboard.press('Control+s'); await saved(p);
