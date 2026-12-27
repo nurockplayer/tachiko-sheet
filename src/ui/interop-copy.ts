@@ -148,7 +148,7 @@ export function findingMessage(message: string, code?: string, location?: string
     return "This row totals the column above it and becomes a live table footer. To import it as a data row, choose “Keep the Total row as data”.";
   }
   if (code === "unsupported_formula_kept_value") {
-    const kept = /^Kept Excel's last calculated value of (=.+); it will not recalculate in Tachiko, and export writes the value\.(?: [^.]+\.)? Tachiko calculates numeric arithmetic, comparisons, binary MIN\/MAX, IF, AND, OR, NOT, ROUND, ISBLANK(?:, YEAR, MONTH, DAY, WEEKDAY, DAYS, SUM, AVERAGE or COUNT over one whole column, SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference, and exact VLOOKUP, XLOOKUP or INDEX\/MATCH over whole columns with numeric results \(IFNA supplies a missing-key fallback\)| and SUM, AVERAGE or COUNT over one whole column|, SUM, AVERAGE or COUNT over one whole column, and SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference)\.$/.exec(message);
+    const kept = /^Kept Excel's last calculated value of (=.+); it will not recalculate in Tachiko, and export writes the value\.(?: [^.]+\.)? Tachiko calculates numeric arithmetic, comparisons, binary MIN\/MAX, IF, AND, OR, NOT, ROUND, ISBLANK(?:, YEAR, MONTH, DAY, WEEKDAY, DAYS, SUM, AVERAGE or COUNT over one whole column, SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference, and exact VLOOKUP, XLOOKUP or INDEX\/MATCH over whole columns with numeric results \(IFNA supplies a missing-key fallback\)|, YEAR, MONTH, DAY, WEEKDAY, DAYS, SUM, AVERAGE or COUNT over one whole column, SUM, AVERAGE, COUNT, MIN or MAX over a supported partial vertical range, SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference, and exact VLOOKUP, XLOOKUP or INDEX\/MATCH over aligned data ranges with numeric results \(IFNA supplies a missing-key fallback\)| and SUM, AVERAGE or COUNT over one whole column|, SUM, AVERAGE or COUNT over one whole column, and SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference)\.$/.exec(message);
     if (kept) return `Tachiko kept the value Excel last calculated for ${kept[1]}. It is a plain value now: it will not recalculate, and downloads write the value, not the formula.`;
   }
   if (code === "native_tables_formula_value_only") {
@@ -172,6 +172,78 @@ export function findingMessage(message: string, code?: string, location?: string
     return "The saved summary and its calculated values are not included. Save a copy of your work to keep them.";
   }
   return Object.hasOwn(FINDING_WORDING, message) ? FINDING_WORDING[message]! : message;
+}
+
+const MAIN_NAMESPACE = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}";
+const WORKBOOK_CONSTRUCT = "Source workbook construct is not represented or emitted; original source retains it";
+const WORKSHEET_CONSTRUCT = "Source worksheet construct is not represented or emitted; original source retains it";
+const GRID_ATTRIBUTE = "Source row/column attribute is not represented or emitted; original source retains it";
+
+/** How many findings Work counted when it lists only the first 100 of a kind; null for an ordinary finding. */
+function omittedFindingsTotal({ message, location }: FidelityFinding): number | null {
+  const total = /^(\d+) findings of this kind on /.exec(message)?.[1];
+  return total && message === `${total} findings of this kind on ${location}; the first 100 are listed` ? Number(total) : null;
+}
+
+/** Findings in a ledger, including those Work counted without listing. */
+export function findingCount(findings: readonly FidelityFinding[]): number {
+  return findings.reduce((count, finding) => {
+    const total = omittedFindingsTotal(finding);
+    return count + (total === null ? 1 : total - 100);
+  }, 0);
+}
+
+/** `<sheet>:<construct>` split at the construct; worksheet names cannot contain a colon. */
+function sheetConstruct(location: string): [sheet: string, construct: string] | null {
+  const colon = location.indexOf(":");
+  return colon > 0 ? [location.slice(0, colon), location.slice(colon + 1)] : null;
+}
+
+const INERT_WORKBOOK_CONSTRUCTS: Readonly<Record<string, string>> = {
+  [`${MAIN_NAMESPACE}fileVersion`]: "workbook_layout_rules",
+  [`${MAIN_NAMESPACE}bookViews`]: "workbook_layout_rules",
+  [`${MAIN_NAMESPACE}calcPr`]: "workbook_layout_rules",
+  [`${MAIN_NAMESPACE}workbookPr`]: "workbook_properties",
+};
+const INERT_WORKSHEET_CONSTRUCTS: Readonly<Record<string, string>> = {
+  [`${MAIN_NAMESPACE}sheetViews`]: "worksheet_layout_rules",
+  [`${MAIN_NAMESPACE}sheetFormatPr`]: "worksheet_layout_rules",
+  [`${MAIN_NAMESPACE}pageMargins`]: "worksheet_layout_rules",
+  "row@spans": "unmapped_grid_attribute",
+};
+
+/**
+ * Metadata Excel writes into every file, with nothing to review. Code,
+ * construct and producer wording must all match: the same codes also cover
+ * losses that matter, and anything unrecognised stays a warning.
+ */
+export function isInertExcelMetadata(finding: FidelityFinding): boolean {
+  const [part, construct] = sheetConstruct(finding.location) ?? [];
+  if (finding.blocking || finding.category !== "unsupported_safe_disabled" || !part || !construct) return false;
+  const workbook = part === "xl/workbook.xml";
+  const code = (workbook ? INERT_WORKBOOK_CONSTRUCTS : INERT_WORKSHEET_CONSTRUCTS)[construct];
+  const message = workbook ? WORKBOOK_CONSTRUCT : construct === "row@spans" ? GRID_ATTRIBUTE : WORKSHEET_CONSTRUCT;
+  return code === finding.code && (finding.message === message || omittedFindingsTotal(finding) !== null);
+}
+
+const WORKSHEET_LOSSES: Readonly<Record<string, readonly [element: string, subject: string]>> = {
+  merged_cells: ["mergeCells", "Merged cells are"],
+  conditional_formats: ["conditionalFormatting", "Conditional formatting is"],
+  worksheet_protection: ["sheetProtection", "Sheet protection is"],
+  validation_rules: ["dataValidations", "Data validation is"],
+  filter_rules: ["autoFilter", "The filter is"],
+  table_rules: ["tableParts", "Excel table settings are"],
+  worksheet_hyperlinks: ["hyperlinks", "Links are"],
+};
+
+/** An import finding with its sheet or cell; unrecognised ones keep Work's exact location and wording. */
+export function importWarningText({ code, location, message }: FidelityFinding): string {
+  const [sheet, construct] = sheetConstruct(location) ?? [];
+  const loss = Object.hasOwn(WORKSHEET_LOSSES, code) ? WORKSHEET_LOSSES[code]! : null;
+  if (loss && construct === `${MAIN_NAMESPACE}${loss[0]}` && message === WORKSHEET_CONSTRUCT) {
+    return `${sheet}: ${loss[1]} not imported or included in downloads. The original file still has this.`;
+  }
+  return `${location}: ${findingMessage(message, code, location)}`;
 }
 
 /** A Rust-quoted name without its quotes; the quoted text when it cannot be read. */
