@@ -181,7 +181,9 @@ export function createMutationCompletion(port: MutationCompletionPort) {
         const next = confirmed.view;
         port.acceptPublication?.(confirmed.publication);
         published = true;
-        port.installHistory(confirmScalarHistory(before.history, next, confirmed.publication, command.recordHistory, before.view));
+        if (command.recordHistory || before.history.retainedExcel) {
+          port.installHistory(confirmScalarHistory(before.history, next, confirmed.publication, command.recordHistory, before.view));
+        }
         port.clearResults();
         port.endInitial(command.witness.occurrence);
         port.installView(next);
