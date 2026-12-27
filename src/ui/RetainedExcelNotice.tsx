@@ -35,7 +35,9 @@ export function RetainedExcelNotice({ grid, focusedKey, disabled, onSelect }: {
       aria-label="Next retained Excel result" onClick={() => onSelect(visible[(index + 1) % visible.length]!)}>
       Next result{index >= 0 ? ` (${index + 1}/${visible.length})` : ""}
     </button>}
-    {retained.unavailable > 0 && <span>Tachiko imported {retained.imported} {retained.imported === 1 ? "formula" : "formulas"} as Excel’s last value. These values will not recalculate. {retained.unavailable} could not be located for marking.</span>}
+    {retained.historical
+      ? <span>At import, {retained.imported} {retained.imported === 1 ? "formula was" : "formulas were"} saved as static Excel values. These values do not recalculate. Tachiko cannot verify their current locations.</span>
+      : retained.unavailable > 0 && <span>Tachiko imported {retained.imported} {retained.imported === 1 ? "formula" : "formulas"} as Excel’s last value. These values will not recalculate. {retained.unavailable} could not be located for marking.</span>}
     {selected && <span className="ts-retained-original">{selected.formula
       ? <>Original Excel formula <code>{selected.formula}</code></> : "Original formula unavailable"}</span>}
   </div>;

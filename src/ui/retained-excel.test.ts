@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import type { FidelityFinding, ImportedWorkbook, SourceWorkbook } from "../contracts.js";
-import { confirmHistoryCommand, confirmScalarHistory, historyAfterImport, observeLocalHistory } from "../application/local-history.js";
+import { confirmHistoryCommand, confirmScalarHistory, historyAfterImport, historyAfterLocalOpen, observeLocalHistory } from "../application/local-history.js";
 import { entityA, entityB, makeProps, makeView } from "./sheet-shell.test.fixtures.js";
 import { retainedGrid, RetainedExcelNotice } from "./RetainedExcelNotice.js";
 import { SheetShell } from "./SheetShell.js";
@@ -28,6 +28,21 @@ function fixture() {
 }
 
 describe("retained Excel results", () => {
+  it.each([1, 101, 300])("shows only import history for %i formulas on local reopen", total => {
+    const { view } = fixture();
+    const ledger = Array.from({ length: Math.min(total, 100) }, (_, i) => finding(`Q!1!B${i + 4}`));
+    if (total > 100) ledger.push({ ...finding("Q!1"), message: `${total} findings of this kind on Q!1; the first 100 are listed` });
+    const history = historyAfterLocalOpen(view, ledger);
+    const grid = retainedGrid(history, view, new Map([[entityA, 0]]), view.table.columns)!;
+    expect(grid.byKey.size).toBe(0);
+    const notice = renderToStaticMarkup(createElement(RetainedExcelNotice, { grid, focusedKey: null, disabled: false, onSelect() {} }));
+    expect(notice).toContain(`At import, ${total} formula`);
+    expect(notice).toContain("not recalculate");
+    expect(notice).toContain("cannot verify their current locations");
+    expect(notice).not.toContain("<button");
+    expect(historyAfterLocalOpen(view, []).retainedExcel).toBeUndefined();
+  });
+
   it("navigates by identity in reordered rows and keeps original text out of the input", async () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     const { imported, source, view } = fixture();
