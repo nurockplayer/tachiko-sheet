@@ -1,6 +1,6 @@
 import { useRef, type ReactNode } from "react";
 import type { FidelityFinding } from "../../public/core-kit/runtime/interop-protocol.js";
-import { findingCount, findingMessage, importWarningText, isInertExcelMetadata, isKeptFormulaValue, worksheetLossText } from "./interop-copy.js";
+import { KEPT_EXCEL_SAVE_NOTE, findingCount, findingMessage, importWarningText, isInertExcelMetadata, isKeptFormulaValue, worksheetLossText } from "./interop-copy.js";
 import "./import-findings.css";
 
 const INFORMATIONAL_FINDINGS = new Set<string>(["native_equivalent", "preserved_readable"]);
@@ -65,7 +65,7 @@ export function ImportFindings({ ledger, summaryChoice, children }: {
     {summaryChoice}
     {warnings.length ? <div className="ts-import-review">
       {first.length ? warningList(WARNINGS_LABEL, first) : null}
-      {keptValues ? <p className="ts-hint">{keptValues === 1 ? "1 formula" : `${keptValues.toLocaleString("en-US")} formulas`} kept Excel’s last value and won’t recalculate. Downloads write the value, not the formula. Saving to the original Excel file is checked separately.</p> : null}
+      {keptValues ? <p className="ts-hint">{keptValues === 1 ? "1 formula" : `${keptValues.toLocaleString("en-US")} formulas`} kept Excel’s last value and won’t recalculate. {KEPT_EXCEL_SAVE_NOTE}</p> : null}
       {first.length && rest.length && restTotal <= SHORT_REMAINDER ? <p className="ts-hint">{restCount} more {restTotal === 1 ? "change or warning is" : "changes and warnings are"} listed after the data.</p> : rest.length ? <button type="button" className="ts-button" onClick={() => {
         warningsHeadingRef.current?.focus({ preventScroll: true });
         warningsHeadingRef.current?.scrollIntoView({ block: "start" });

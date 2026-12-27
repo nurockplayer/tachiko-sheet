@@ -27,7 +27,7 @@ import type {
 } from "../application/appearance-preference.js";
 import type {
   Currentness,
-  CellEdit,
+  CellEdit, ScalarEdit,
   CellStyleRows,
   CommitOutcome,
   FieldTarget,
@@ -50,6 +50,7 @@ import type {
 import type { InterfaceProfileV1 } from "../application/interface-profile-contract.js";
 import { LOCAL_RUNTIME_RELOAD_REQUIRED_MESSAGE, reportPresentationTextLimitViolation, savedCopiesAreVisible } from "../contracts.js";
 import { EDIT_CELLS_MAX, cutBlockRefusal, cutValueEdits, ClipboardRefusal, decodeTsv, encodeTsv, NATIVE_INSERTION_LIMIT_MESSAGE, pasteRefusal, rectangle, routePaste, stepAddress, transposeClipboardRows, type CellAddress, type CellRectangle } from "./clipboard.js";
+import { RETAINED_REASON, retainedGrid, RetainedExcelNotice } from "./RetainedExcelNotice.js";
 import { SelectionStatisticsBar } from "./SelectionStatisticsBar.js";
 import { selectionStatisticsRange } from "./selection-statistics.js";
 import type { SelectionStatisticsRange } from "../../public/core-kit/runtime/protocol.js";
@@ -101,7 +102,7 @@ import { ReportCanvas } from "./ReportCanvas.js";
 import { rowSource } from "./row-source.js";
 import { copyColumnNames, sourceNames } from "./source-names.js";
 import { bindingCatalogNames } from "./binding-catalog-names.js";
-import { blankCellEditable, completionFor, cellEditSlot, cellEditorOptions, cellEditorUnchanged, cellOptionMatches, cellOptionsKeyAction, type CellOptionsUi, CellClearRefusal, emptyCellEdit, pastedCellEdit, type CellEditSlot } from "./cell-edit-slot.js";
+import { blankCellEditable, completionFor, cellEditSlot, cellEditorOptions, cellEditorUnchanged, cellOptionMatches, cellOptionsKeyAction, type CellOptionsUi, CellClearRefusal, emptyCellEdit, pastedCellEdit, retainedValueEdit, type CellEditSlot } from "./cell-edit-slot.js";
 import { clearCellEdits } from "./clear-cells.js";
 import { fillDownPlan, FillDownRefusal } from "./fill-down.js";
 import { adjacentFillBottom, fillDragTarget } from "./fill-handle.js";
@@ -1246,6 +1247,8 @@ export function SheetShell(props: SheetShellProps) {
     const [entity, field] = focusedKey?.split("\u0000") ?? [];
     return entity && field ? { entity, field } : null;
   }, [focusedKey]);
+  const retained = useMemo(() => retainedGrid(localHistory, view, rowIndexByEntity, columns),
+    [localHistory, view, rowIndexByEntity, columns]);
   const focusedEntity = focusedPosition?.entity;
   const focusedEntityVisible = Boolean(focusedEntity && (focusedEntity === DRAFT_ROW
     ? hasDraftRow
@@ -1352,7 +1355,9 @@ export function SheetShell(props: SheetShellProps) {
   const renderedText = renderedFormulas?.witness === witness && renderedFormulas.geometry === formulaGeometry
     ? renderedFormulas.sources.get(formulaKey) : undefined;
   const formulaText = enteredText ?? (showA1 ? renderedText : projectedFormulaState.source);
-  const formulaState = { ...projectedFormulaState, source: formulaText ?? "" };
+  const retainedTarget = retained?.byKey.get(formulaKey);
+  const retainedSlot = retainedTarget && cellEditSlot(storedRowFor(retainedTarget.entity)!, sheetColumns[columnAxis.indices.get(retainedTarget.field)!]!);
+  const formulaState = { ...projectedFormulaState, source: retainedSlot?.original ?? formulaText ?? "" };
   // A changed, identity-bound draft is unapplied user input: it blocks the same
   // operations as an open cell editor instead of silently vanishing with a new
   // revision. An unchanged bar value is only a selection, not a draft.
@@ -3542,30 +3547,20 @@ export function SheetShell(props: SheetShellProps) {
     };
   }
 
-  /**
-   * Send one formula source through the existing updateFormula path. A
-   * translated Excel formula and the unmodified Tachiko path share it.
-   * Returns whether Work accepted the commit.
-   */
-  async function commitFormulaSource(
-    source: string,
-    then: "stay" | "next" | "previous" = "stay",
-  ): Promise<boolean> {
+  // Both bar paths use the same pending gate, refusal handling and focus handoff.
+  async function commitBarEdit(edit: ScalarEdit | { kind: "clear" }, then: "stay" | "next" | "previous"): Promise<boolean> {
     // A second Enter can arrive before React has committed the pending state;
     // the ref is the synchronous gate.
     if (formulaCommitInFlightRef.current) return false;
     formulaCommitInFlightRef.current = true;
     try {
-      return await commitFormulaSourceOnce(source, then);
+      return await commitBarEditOnce(edit, then);
     } finally {
       formulaCommitInFlightRef.current = false;
     }
   }
 
-  async function commitFormulaSourceOnce(
-    source: string,
-    then: "stay" | "next" | "previous" = "stay",
-  ): Promise<boolean> {
+  async function commitBarEditOnce(edit: ScalarEdit | { kind: "clear" }, then: "stay" | "next" | "previous"): Promise<boolean> {
     const state = formulaState;
     if (!witness || !state.target) return false;
     setA1Note(null);
@@ -3578,15 +3573,19 @@ export function SheetShell(props: SheetShellProps) {
     const startingViewKey = viewKey ?? "";
     setFormulaRefusal(null);
     setLocalError(null);
-    // Sheet forwards the source unchanged; Work parses, validates and stores it.
-    const outcome = await runCommit(state.target, { kind: "formula", source });
+    let outcome: CommitOutcome | null;
+    if (edit.kind === "clear") {
+      const target = state.target;
+      if (!onEditCells || !await publishCells(() => onEditCells(witness, [{ target, input: edit }]), 1, "Cleared", "clear")) return false;
+      outcome = { accepted: true };
+    } else outcome = await runCommit(state.target, edit);
     if (!outcome || !outcome.accepted) {
       // The refusal belongs to this cell and this revision. A changed identity
       // means the projection moved on; never show this message under it.
       if (formulaIdentityRef.current !== state.identity) return false;
       // A refusal keeps the user's text in the bar and Work's words verbatim,
       // with Work's own character position when it supplies one.
-      const hint = formulaColumnNameHint(source, outcome?.sourcePosition, columns);
+      const hint = edit.kind === "formula" ? formulaColumnNameHint(edit.source, outcome?.sourcePosition, columns) : null;
       setFormulaRefusal({
         identity: state.identity,
         message: [outcome?.message ?? "The formula was not applied.", hint].filter(Boolean).join(" "),
@@ -3655,6 +3654,12 @@ export function SheetShell(props: SheetShellProps) {
     }
     const typed = formulaBarDraftValue(state, formulaDraft);
     const { source, offset } = formulaBarSource(typed);
+    if (retainedSlot && typed !== state.source && !typed.trimStart().startsWith("=")) {
+      const edit = retainedValueEdit(retainedSlot, typed);
+      if (typeof edit === "string") setFormulaRefusal({ identity: state.identity, message: edit });
+      else await commitBarEdit(edit, then);
+      return;
+    }
     if (typed === state.source || source === projectedFormulaState.source) {
       if (showA1 && then === "stay" && formulaCellIsDisplayed(focusedPosition)) {
         cancelFormulaEdit();
@@ -3664,13 +3669,8 @@ export function SheetShell(props: SheetShellProps) {
       }
       return;
     }
-    // Text without a bracketed Tachiko reference may be Excel's A1 syntax:
-    // Work reads it against the stored grid before anything is committed.
-    // `state.editable` already means this table admits formulas — a check that
-    // must not use `native_table_profile`, because the first formula withdraws
-    // that profile while Work keeps accepting formulas in the same table.
-    // Only text naming an address or a range can need Work's geometry; a
-    // formula with no address commits exactly as it did before translation.
+    // Only addresses and ranges need Work's stored A1 geometry. The first
+    // formula can withdraw native_table_profile while formulas remain editable.
     const references = a1References(source);
     if (onTranslateA1Formula && table && state.editable && !isTachikoFormulaSource(source) && (references.rows.length > 0 || references.range)) {
       const geometry = a1GeometryFor(table.rows, sheetColumns, state.target.entity, references, requestByteLimit, headerRow);
@@ -3708,14 +3708,14 @@ export function SheetShell(props: SheetShellProps) {
         return;
       }
       if (translation) {
-        if (await commitFormulaSource(translation.source, then)) {
+        if (await commitBarEdit({ kind: "formula", source: translation.source }, then)) {
           rememberFormulaInput(state.target, translation.source, typed, translation.notes);
           setA1Note(a1NoteText(translation.notes));
         }
         return;
       }
     }
-    if (await commitFormulaSource(source, then) && isTachikoFormulaSource(source)) {
+    if (await commitBarEdit({ kind: "formula", source }, then) && isTachikoFormulaSource(source)) {
       rememberFormulaInput(state.target, source, typed);
     }
   }
@@ -6512,6 +6512,11 @@ export function SheetShell(props: SheetShellProps) {
               onChange={changeFormulaDraft}
               onKeyDown={onFormulaKeyDown}
             />
+            {retained && <RetainedExcelNotice grid={retained} focusedKey={focusedKey}
+              disabled={controlsLocked || historyInteractionLocked} onSelect={({ entity, field }) => {
+                setCellSelection(null);
+                focusCell(entity, field);
+              }} />}
             {rowError?.aboveGrid ? <p className="ts-dialog-error ts-row-error" role="alert">{rowError.message}</p> : null}
             <div className="ts-grid-scroll" ref={gridScrollRef} tabIndex={onSetTableVisibility && (!displayRows.length || !columns.length) ? -1 : undefined} onKeyDown={event => { if (event.target === event.currentTarget) visibilityShortcut(event, null); }} onWheelCapture={cancelPasteReveal} onTouchMoveCapture={cancelPasteReveal} onScroll={() => { if (gridWindowed) onGridScroll(); schedulePasteReveal(); repositionOpenColumnMenu(); }}>
               {/* React removes old keyed rows/spacers before adding their replacements.
@@ -6900,6 +6905,8 @@ export function SheetShell(props: SheetShellProps) {
     if (frozenColumnClass(column.id)) classes.push("ts-frozen-first-column");
     if (display.calculationFailed) classes.push("ts-cell--calc-failed");
     if (formulaCell) classes.push("ts-cell--formula");
+    const marked = retained?.byKey.has(key);
+    if (marked) classes.push("ts-cell--retained-excel");
     const coordinate = { row: rowIndexByEntity.get(entity) ?? -1, column: columnIndex };
     const rangeSelected = !draft && selectionRectangle && coordinate.row >= selectionRectangle.top && coordinate.row <= selectionRectangle.bottom && coordinate.column >= selectionRectangle.left && coordinate.column <= selectionRectangle.right;
     // Highlight the same stored rows Work resolves when the formula is applied.
@@ -6938,7 +6945,7 @@ export function SheetShell(props: SheetShellProps) {
         data-address={worksheet ? `${a1ColumnLetter(sheetColumnIndex)}${referencedRow}` : undefined}
         data-entry-field={draft ? column.id : undefined}
         aria-label={draft ? `New row ${column.display_name} (${column.field_type === "boolean" ? "Yes/No" : column.field_type === "number" ? "Number" : column.field_type === "date" ? "Date" : "Text"})` : undefined}
-        aria-description={draft ? undefined : display.description}
+        aria-description={draft ? undefined : marked ? [RETAINED_REASON, display.description].join(" ").trim() : display.description}
         aria-invalid={draft && !rowError?.missing && rowError?.fields?.includes(column.id) ? true : undefined}
         aria-describedby={draft && rowError?.fields?.includes(column.id) ? editing ? "ts-row-error" : `ts-draft-message-${column.id}` : undefined}
         data-work-occurrence={view.occurrence}
@@ -6951,7 +6958,7 @@ export function SheetShell(props: SheetShellProps) {
         tabIndex={focusedKey === key || (!focusedEntityVisible && isFirstCell(entity, column)) ? 0 : -1}
         aria-selected={Boolean(rangeSelected) || (!selectionRectangle && focusedKey === key)}
         aria-readonly={!editable}
-        title={display.title === display.description ? undefined : display.title ?? undefined}
+        title={marked ? [RETAINED_REASON, display.title].join(" ").trim() : display.title === display.description ? undefined : display.title ?? undefined}
         onMouseDown={(event) => {
           // A press inside the cell's own editor belongs to that editor: its
           // native caret placement must survive, and it inserts no reference.

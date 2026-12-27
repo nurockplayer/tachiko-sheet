@@ -159,10 +159,10 @@ describe("Excel import preview findings (#778)", () => {
   it("states the retained Excel formula risk before the data and names each cell", async () => {
     await withReview([kept("B2"), kept("B9")], container => {
       const risk = container.querySelector(".ts-import-review p")!;
-      expect(risk.textContent).toBe("2 formulas kept Excel’s last value and won’t recalculate. Downloads write the value, not the formula. Saving to the original Excel file is checked separately.");
+      expect(risk.textContent).toBe("2 formulas kept Excel’s last value and won’t recalculate. A new Excel download writes the value. Saving in place can preserve the original formula.");
       expect(precedes(risk, container.querySelector(".ts-import-columns")!)).toBe(true);
       expect(Array.from(warnings(container)!.children, item => item.textContent)).toEqual(["B2", "B9"].map(cell =>
-        `Orders!${cell}: Tachiko kept the value Excel last calculated for =TODAY(). It is a plain value now: it will not recalculate, and downloads write the value, not the formula. Importing does not change the original Excel file.`));
+        `Orders!${cell}: Tachiko kept the value Excel last calculated for =TODAY(). It will not recalculate in Tachiko. A new Excel download writes the value. Saving in place can preserve the original formula. Importing does not change the original Excel file.`));
     });
   });
 
@@ -174,7 +174,7 @@ describe("Excel import preview findings (#778)", () => {
       await act(async () => container.querySelector<HTMLElement>("#ts-tab-interop")!.click());
       const region = container.querySelector('[aria-label="Import & export changes and warnings"]')!;
       expect(Array.from(region.querySelectorAll("li"), item => item.textContent)).toEqual([
-        'Export limitations: Orders!D2: Tachiko kept the value Excel last calculated for =IF(B2="","",B2*C2). It is a plain value now: it will not recalculate, and downloads write the value, not the formula. Importing does not change the original Excel file.',
+        'Export limitations: Orders!D2: Tachiko kept the value Excel last calculated for =IF(B2="","",B2*C2). It will not recalculate in Tachiko. A new Excel download writes the value. Saving in place can preserve the original formula. Importing does not change the original Excel file.',
         "Unsupported — disabled: Something new was not kept.",
       ]);
     }, true);

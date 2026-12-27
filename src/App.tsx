@@ -3,7 +3,7 @@ import { COLUMN_SAVE_UNAVAILABLE, DUPLICATE_SAVE_UNAVAILABLE, columnSavePrefligh
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { AppearancePreferenceController } from "./application/appearance-preference.js";
-import { applyViewHistory, emptyLocalHistory, groupLatestWorkSteps, observeLocalHistory, recordViewHistory, type LocalHistorySnapshot, type ViewHistoryChange } from "./application/local-history.js";
+import { applyViewHistory, emptyLocalHistory, groupLatestWorkSteps, historyAfterImport, observeLocalHistory, recordViewHistory, type LocalHistorySnapshot, type ViewHistoryChange } from "./application/local-history.js";
 import { DetachedReportPresentations } from "./application/detached-report-presentations.js";
 import { readWorkFile, requireWorkFileName, sameWorkFileOmissions, workFileOmissions, WORK_FILE_SAVE_UNAVAILABLE } from "./application/work-file.js";
 import { createMutationCompletion, settledSaveStatus, salesRevisionHasChanged, type MutationRecovery } from "./app/mutation-completion.js";
@@ -1557,10 +1557,10 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
       const target = inspectedXlsxRef.current.get(pending);
       const imported = await runtime.importSpreadsheet(bytes, pending.format, { delimiter: pending.csv?.delimiter ?? ",", header: true, ...(pending.keepSummaryRows ? { keep_summary_rows: true } : {}) }, selection, typeof target === "function");
       openedXlsxRef.current = target === undefined ? null : { occurrence: imported.view.occurrence, name: pending.name, target };
-      // Import installs a different work occurrence. Never present an older
-      // work's groups or definition IDs against this newly imported view.
+      // Reset groups and history for the newly confirmed import.
       installJ4DefinitionIds([]);
       clearJ4Results();
+      installLocalHistory(historyAfterImport(imported, pending.source));
       installView(imported.view);
       abandonSalesOccurrenceMarkers();
       const presentation = presentationAfterConfirmedImport(reportRef.current);

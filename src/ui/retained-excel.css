@@ -1,0 +1,26 @@
+.ts-cell--retained-excel::before {
+  content: "";
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  border-top: 9px solid var(--ts-warn);
+  border-right: 9px solid transparent;
+  pointer-events: none;
+}
+.ts-retained-excel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 12px;
+  color: var(--ts-ink);
+  border-inline-start: 3px solid var(--ts-warn);
+  padding-inline-start: 8px;
+}
+.ts-retained-original {
+  min-width: 0;
+  max-height: 4.5em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.ts-retained-original code { white-space: pre-wrap; }

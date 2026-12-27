@@ -148,8 +148,8 @@ export function findingMessage(message: string, code?: string, location?: string
     return "This row totals the column above it and becomes a live table footer. To import it as a data row, choose “Keep the Total row as data”.";
   }
   if (code === "unsupported_formula_kept_value") {
-    const kept = /^Kept Excel's last calculated value of (=.+); it will not recalculate in Tachiko, and export writes the value\.(?: [^.]+\.)? Tachiko calculates numeric arithmetic, comparisons, binary MIN\/MAX, IF, AND, OR, NOT, ROUND, ISBLANK(?:, YEAR, MONTH, DAY, WEEKDAY, DAYS, SUM, AVERAGE or COUNT over one whole column, SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference, and exact VLOOKUP, XLOOKUP or INDEX\/MATCH over whole columns with numeric results \(IFNA supplies a missing-key fallback\)|, YEAR, MONTH, DAY, WEEKDAY, DAYS, SUM, AVERAGE or COUNT over one whole column, SUM, AVERAGE, COUNT, MIN or MAX over a supported partial vertical range, SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference, and exact VLOOKUP, XLOOKUP or INDEX\/MATCH over aligned data ranges with numeric results \(IFNA supplies a missing-key fallback\)| and SUM, AVERAGE or COUNT over one whole column|, SUM, AVERAGE or COUNT over one whole column, and SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference)\.$/.exec(message);
-    if (kept) return `Tachiko kept the value Excel last calculated for ${kept[1]}. It is a plain value now: it will not recalculate, and downloads write the value, not the formula.`;
+    const formula = keptFormulaSource(message);
+    if (formula) return `Tachiko kept the value Excel last calculated for ${formula}. It will not recalculate in Tachiko. ${KEPT_EXCEL_SAVE_NOTE}`;
   }
   if (code === "native_tables_formula_value_only") {
     const count = /^The workbook holds more than (\d+) formulas, so they export as computed values\. Retain the Tachiko source to keep the formulas\.$/.exec(message);
@@ -180,7 +180,7 @@ const WORKSHEET_CONSTRUCT = "Source worksheet construct is not represented or em
 const GRID_ATTRIBUTE = "Source row/column attribute is not represented or emitted; original source retains it";
 
 /** How many findings Work counted when it lists only the first 100 of a kind; null for an ordinary finding. */
-function omittedFindingsTotal({ message, location }: FidelityFinding): number | null {
+export function omittedFindingsTotal({ message, location }: FidelityFinding): number | null {
   const total = /^(\d+) findings of this kind on /.exec(message)?.[1];
   return total && message === `${total} findings of this kind on ${location}; the first 100 are listed` ? Number(total) : null;
 }
@@ -242,6 +242,13 @@ export function worksheetLossText({ code, location, message }: FidelityFinding):
   const loss = Object.hasOwn(WORKSHEET_LOSSES, code) ? WORKSHEET_LOSSES[code]! : null;
   return loss && construct === `${MAIN_NAMESPACE}${loss[0]}` && message === WORKSHEET_CONSTRUCT
     ? `${sheet}: ${loss[1]} not imported or included in downloads.` : null;
+}
+
+export const KEPT_EXCEL_SAVE_NOTE = "A new Excel download writes the value. Saving in place can preserve the original formula.";
+
+export function keptFormulaSource(message: string): string | null {
+  const kept = /^Kept Excel's last calculated value of (=[\s\S]+); it will not recalculate in Tachiko, and export writes the value\.(?: [^.]+\.)? Tachiko calculates numeric arithmetic, comparisons, binary MIN\/MAX, IF, AND, OR, NOT, ROUND, ISBLANK(?:, YEAR, MONTH, DAY, WEEKDAY, DAYS, SUM, AVERAGE or COUNT over one whole column, SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference, and exact VLOOKUP, XLOOKUP or INDEX\/MATCH over whole columns with numeric results \(IFNA supplies a missing-key fallback\)|, YEAR, MONTH, DAY, WEEKDAY, DAYS, SUM, AVERAGE or COUNT over one whole column, SUM, AVERAGE, COUNT, MIN or MAX over a supported partial vertical range, SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference, and exact VLOOKUP, XLOOKUP or INDEX\/MATCH over aligned data ranges with numeric results \(IFNA supplies a missing-key fallback\)| and SUM, AVERAGE or COUNT over one whole column|, SUM, AVERAGE or COUNT over one whole column, and SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference)\.$/.exec(message);
+  return kept?.[1] ?? null;
 }
 
 export function isKeptFormulaValue(finding: FidelityFinding): boolean {

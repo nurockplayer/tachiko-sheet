@@ -204,6 +204,43 @@ try {
     assert.equal(await warning.count(), 1, "kept value names the actual Excel cell");
     assert.match(await warning.innerText(), /(?:not|n’t|n't) recalculate/i);
     assert.match(await warning.innerText(), /IF\(B2/);
+    // #773: a cached formula result and an ordinary number both read 10.
+    await cachedPage.getByRole("tab", { name: "Table", exact: true }).click();
+    const cells = cachedPage.getByRole("grid", { name: "Table", exact: true }).locator("tbody tr").first().locator("td[data-work-field]");
+    const qty = cells.nth(1), price = cells.nth(2), total = cells.nth(3);
+    const reason = /(?:not|n’t|n't) recalculate/i;
+    const description = async cell => cell.evaluate(el => [
+      el.getAttribute("aria-description"),
+      ...(el.getAttribute("aria-describedby") ?? "").split(/\s+/).map(id => document.getElementById(id)?.textContent),
+    ].join(" "));
+    await total.click();
+    assert.equal((await total.innerText()).trim(), "10");
+    assert.match(await description(total), reason, "the grid explains why the retained total is static");
+    assert.doesNotMatch(await description(price), reason, "a matching price is not a cached formula");
+    assert.ok((await cachedPage.locator("body").innerText()).includes('=IF(B2="","",B2*C2)'), "the selected cell exposes its original Excel formula");
+    assert.equal(await cachedPage.getByTestId("formula-bar-input").inputValue(), "10", "the original formula is not editable as a live calculation");
+
+    async function replaceNumber(cell, value) {
+      await cell.dblclick();
+      const input = cachedPage.getByTestId("cell-editor");
+      await input.fill(value);
+      await input.press("Enter");
+      await cell.filter({ hasText: value }).waitFor();
+      await ready(cachedPage);
+    }
+    await replaceNumber(qty, "999");
+    assert.equal((await total.innerText()).trim(), "10");
+    assert.match(await description(total), reason);
+    await replaceNumber(total, "55");
+    assert.doesNotMatch(await description(total), reason, "an explicit replacement removes the mark");
+    await total.click();
+    await cachedPage.keyboard.press("Control+z");
+    await total.filter({ hasText: "10" }).waitFor();
+    assert.match(await description(total), reason, "Undo restores the mark");
+    await cachedPage.keyboard.press("Control+y");
+    await total.filter({ hasText: "55" }).waitFor();
+    assert.doesNotMatch(await description(total), reason, "Redo removes it again");
+    console.log(JSON.stringify({ case: "#773 retained value in the grid, edit and history", status: "PASS" }));
     await cachedContext.close();
     console.log(JSON.stringify({ case: "#778 Excel preview shows data and types before scrolling", status: "PASS" }));
   } finally {
