@@ -181,7 +181,10 @@ try {
     assert.match(await metadata.innerText(), /row@spans/);
     await review.getByRole("button", { name: "Import file", exact: true }).click();
     await ready(ordersPage);
-    await ordersPage.getByRole("grid", { name: "Table", exact: true }).getByText("item 300", { exact: true }).waitFor();
+    const ordersGrid = ordersPage.getByRole("grid", { name: "Table", exact: true });
+    await ordersGrid.getByText("item 1", { exact: true }).click();
+    await ordersPage.keyboard.press("Control+End");
+    await ordersGrid.getByText("item 300", { exact: true }).waitFor();
     await ordersContext.close();
 
     // The core may only identify a kept formula after the user confirms types.
