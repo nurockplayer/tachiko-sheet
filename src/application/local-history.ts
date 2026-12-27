@@ -1,5 +1,5 @@
 import type { PublicationProjection } from "../../public/core-kit/experimental-client.js";
-import { retainedAtImport, survivingMarks, type RetainedExcel } from "./retained-excel.js";
+import { retainedFromLedger, retainedAtImport, survivingMarks, type RetainedExcel } from "./retained-excel.js";
 import type { ImportedWorkbook, SourceWorkbook, WorkbookView } from "../contracts.js";
 
 export const KNOWN_HISTORY_LIMIT = 64;
@@ -23,6 +23,10 @@ export function emptyLocalHistory(view?: WorkbookView | null): LocalHistorySnaps
 
 export function historyAfterImport(imported: ImportedWorkbook, source: SourceWorkbook): LocalHistorySnapshot {
   return { ...emptyLocalHistory(imported.view), retainedExcel: retainedAtImport(imported, source) };
+}
+
+export function historyAfterLocalOpen(view: WorkbookView, ledger: ImportedWorkbook["ledger"]): LocalHistorySnapshot {
+  return { ...emptyLocalHistory(view), retainedExcel: retainedFromLedger(ledger) };
 }
 
 export function recordViewHistory(current: LocalHistorySnapshot, change: ViewHistoryChange): LocalHistorySnapshot {

@@ -8,11 +8,18 @@ type Mark = FieldTarget & { schema: string; formula: string | null };
 type Marks = readonly Mark[];
 
 export interface RetainedExcel {
+  historical?: boolean;
   imported: number;
   unavailable: number;
   cells: Marks;
   undo: readonly Marks[];
   redo: readonly Marks[];
+}
+
+/** Saved findings describe the import, even if every value has since been replaced. */
+export function retainedFromLedger(ledger: ImportedWorkbook["ledger"]): RetainedExcel | undefined {
+  const imported = findingCount(ledger.filter(isKeptFormulaValue));
+  if (imported) return { historical: true, imported, unavailable: imported, cells: [], undo: [], redo: [] };
 }
 
 /** Resolve source coordinates only once, while the confirmed import and its layout agree. */

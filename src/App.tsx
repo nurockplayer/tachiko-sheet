@@ -3,7 +3,7 @@ import { COLUMN_SAVE_UNAVAILABLE, DUPLICATE_SAVE_UNAVAILABLE, columnSavePrefligh
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { AppearancePreferenceController } from "./application/appearance-preference.js";
-import { applyViewHistory, emptyLocalHistory, groupLatestWorkSteps, historyAfterImport, observeLocalHistory, recordViewHistory, type LocalHistorySnapshot, type ViewHistoryChange } from "./application/local-history.js";
+import { applyViewHistory, emptyLocalHistory, groupLatestWorkSteps, historyAfterImport, historyAfterLocalOpen, observeLocalHistory, recordViewHistory, type LocalHistorySnapshot, type ViewHistoryChange } from "./application/local-history.js";
 import { DetachedReportPresentations } from "./application/detached-report-presentations.js";
 import { readWorkFile, requireWorkFileName, sameWorkFileOmissions, workFileOmissions, WORK_FILE_SAVE_UNAVAILABLE } from "./application/work-file.js";
 import { createMutationCompletion, settledSaveStatus, salesRevisionHasChanged, type MutationRecovery } from "./app/mutation-completion.js";
@@ -887,6 +887,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
     abandonSalesOccurrenceMarkers();
     bindCopy(next.occurrence, provenance.boundCopy ?? null);
     installView(next);
+    if (provenance.importedSource) installLocalHistory(historyAfterLocalOpen(next, provenance.importedSource.ledger));
     // Discovery must not detach the previous occurrence's current report.
     installReport(recoveredReport);
     installJ4Results(results);
@@ -898,9 +899,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
     if (typeof provenance.savedRevision === "string") {
       savedRevisionRef.current = next.revision;
       setSaveStatus("saved");
-    } else {
-      markNotSaved();
-    }
+    } else markNotSaved();
     importedSourceRef.current = provenance.importedSource ?? null;
     importOriginRef.current = provenance.importedSource?.format ?? provenance.importOrigin ?? null;
     setImportMappingUntrusted(false);
@@ -2431,6 +2430,7 @@ export function App({ runtime, copies, appearancePreference }: AppProps) {
             return;
           }
           installReport(recoveredReport);
+          if (pendingReplacement.importedSource) installLocalHistory(historyAfterLocalOpen(next, pendingReplacement.importedSource.ledger));
           bindCopy(next.occurrence, pendingReplacement.boundCopy);
           if (pendingReplacement.savedRevision !== null) {
             savedRevisionRef.current = next.revision;
