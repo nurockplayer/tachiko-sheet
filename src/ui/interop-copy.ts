@@ -236,14 +236,25 @@ const WORKSHEET_LOSSES: Readonly<Record<string, readonly [element: string, subje
   worksheet_hyperlinks: ["hyperlinks", "Links are"],
 };
 
-/** An import finding with its sheet or cell; unrecognised ones keep Work's exact location and wording. */
-export function importWarningText({ code, location, message }: FidelityFinding): string {
+/** Plain words for a worksheet feature Work names exactly as not imported; null for anything else. */
+export function worksheetLossText({ code, location, message }: FidelityFinding): string | null {
   const [sheet, construct] = sheetConstruct(location) ?? [];
   const loss = Object.hasOwn(WORKSHEET_LOSSES, code) ? WORKSHEET_LOSSES[code]! : null;
-  if (loss && construct === `${MAIN_NAMESPACE}${loss[0]}` && message === WORKSHEET_CONSTRUCT) {
-    return `${sheet}: ${loss[1]} not imported or included in downloads. The original file still has this.`;
-  }
-  return `${location}: ${findingMessage(message, code, location)}`;
+  return loss && construct === `${MAIN_NAMESPACE}${loss[0]}` && message === WORKSHEET_CONSTRUCT
+    ? `${sheet}: ${loss[1]} not imported or included in downloads.` : null;
+}
+
+export function isKeptFormulaValue(finding: FidelityFinding): boolean {
+  return finding.code === "unsupported_formula_kept_value";
+}
+
+/** An import finding with its sheet or cell; unrecognised ones keep Work's exact location and wording. */
+export function importWarningText(finding: FidelityFinding): string {
+  const loss = worksheetLossText(finding);
+  if (loss) return loss;
+  const text = findingMessage(finding.message, finding.code, finding.location);
+  const original = isKeptFormulaValue(finding) && text !== finding.message ? " Importing does not change the original Excel file." : "";
+  return `${finding.location}: ${text}${original}`;
 }
 
 /** A Rust-quoted name without its quotes; the quoted text when it cannot be read. */

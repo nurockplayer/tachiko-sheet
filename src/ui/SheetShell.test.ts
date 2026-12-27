@@ -126,19 +126,19 @@ describe("Excel import preview findings (#778)", () => {
     { category: "lossy_on_export" });
   const unknown = finding("future_code", "Orders!C3", "Something new was not kept.");
 
-  async function withReview(ledger: Finding[], check: (container: HTMLElement) => void | Promise<void>): Promise<void> {
+  async function withReview(ledger: Finding[], check: (container: HTMLElement) => void | Promise<void>, imported = false): Promise<void> {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
     const style = { number_format: null, bold: false, fill: null, wrap: false, border: false, alignment: null };
     try {
-      await act(async () => root.render(createElement(SheetShell, makeProps({ interop: {
-        importInspection: { name: "orders.xlsx", format: "xlsx", source: {
+      await act(async () => root.render(createElement(SheetShell, makeProps({ view: imported ? makeView() : null, interop: {
+        importInspection: imported ? null : { name: "orders.xlsx", format: "xlsx", source: {
           sheets: [{ name: "Orders", has_header: true, columns: [{ name: "Item", width: null }],
             rows: [[{ value: { kind: "text", value: "item 1" }, formula: null, style }]] }], ledger,
         } },
-        metadata: null, ledger: [], cleanupPreview: null, downloadStatus: "idle", downloadError: null,
+        metadata: null, ledger: imported ? ledger : [], cleanupPreview: null, downloadStatus: "idle", downloadError: null,
       } }))));
       await check(container);
     } finally {
@@ -148,7 +148,8 @@ describe("Excel import preview findings (#778)", () => {
   }
   const list = (container: HTMLElement, label: string) => container.querySelector<HTMLElement>(`ul[aria-label="${label}"]`);
   const warnings = (container: HTMLElement) => list(container, "Import preview changes and warnings");
-  const jump = (container: HTMLElement) => Array.from(container.querySelectorAll("button")).find(button => /^Review [\d,]+ warnings?$/.test(button.textContent ?? ""));
+  const more = (container: HTMLElement) => list(container, "More import changes and warnings");
+  const jump = (container: HTMLElement) => Array.from(container.querySelectorAll("button")).find(button => /^Review [\d,]+ (more )?warnings?$/.test(button.textContent ?? ""));
   const precedes = (first: Element, second: Element) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
 
   it("puts Excel metadata behind Import details with every record available", async () => {
@@ -177,24 +178,47 @@ describe("Excel import preview findings (#778)", () => {
     await withReview([...inert, visible], container => {
       expect(Array.from(warnings(container)!.children, item => item.textContent)).toEqual([`${visible.location}: ${visible.message}`]);
       expect(warnings(container)!.closest("details")).toBeNull();
-      expect(jump(container)!.textContent).toBe("Review 1 warning");
+      expect(precedes(warnings(container)!, container.querySelector(".ts-import-columns")!)).toBe(true);
+      expect(jump(container)).toBeUndefined();
     });
   });
 
-  it("names actionable Excel losses in plain words with their sheet", async () => {
+  // Work's findings for acceptance/j3-interop/fixtures/merged-note.xlsx.
+  const merged = finding("merged_cells", `MergedNote:${MAIN}mergeCells`, SHEET);
+  const presentation = [
+    finding("source_metadata_not_exported", "xl/theme/theme1.xml", "Source metadata/layout is not emitted by this profile", { category: "lossy_on_export" }),
+    finding("style_profile", "xl/styles.xml", "Basic bold/italic/RGB solid fill/wrap/border sides/alignment/number format retained; font family, theme colors and other layout details are source-only", { category: "lossy_on_export" }),
+    ...["A1", "B1", "C1"].map(cell => finding("header_style_not_preserved", `Messy!${cell}`, "Header text is retained; source header styling remains in original source bytes", { category: "lossy_on_export" })),
+  ];
+
+  it("shows a merged-cells loss before the column types with no tab stop between them", async () => {
+    await withReview([...presentation, merged], container => {
+      const columns = container.querySelector(".ts-import-columns")!;
+      expect(Array.from(warnings(container)!.children, item => item.textContent)).toEqual(["MergedNote: Merged cells are not imported or included in downloads."]);
+      expect(precedes(warnings(container)!, columns)).toBe(true);
+      expect(container.querySelector(".ts-import-review")!.textContent).toContain("5 more changes and warnings are listed after the data.");
+      expect(container.querySelector(".ts-dialog-scroll")!.querySelector("button, input, select, summary, [tabindex='0']")).toBe(columns.querySelector("select"));
+      expect(more(container)!.children).toHaveLength(5);
+      expect(precedes(columns, more(container)!)).toBe(true);
+      expect(more(container)!.textContent).not.toContain("Merged cells");
+    });
+  });
+
+  it("names actionable Excel losses in plain words, each once, and keeps the jump for a long list", async () => {
+    const many = Array.from({ length: 40 }, (_, index) => finding("future_code", `Orders!A${index + 2}`, "Changed."));
     await withReview([
-      ...inert,
+      ...inert, ...many,
       finding("merged_cells", `Orders:${MAIN}mergeCells`, SHEET),
       finding("conditional_formats", `Orders:${MAIN}conditionalFormatting`, SHEET),
       finding("worksheet_protection", `Orders:${MAIN}sheetProtection`, SHEET),
     ], container => {
-      const text = Array.from(warnings(container)!.children, item => item.textContent);
-      expect(text).toEqual([
-        expect.stringMatching(/^Orders: Merged cells /),
-        expect.stringMatching(/^Orders: Conditional formatting /),
-        expect.stringMatching(/^Orders: Sheet protection /),
+      expect(Array.from(warnings(container)!.children, item => item.textContent)).toEqual([
+        "Orders: Merged cells are not imported or included in downloads.",
+        "Orders: Conditional formatting is not imported or included in downloads.",
       ]);
-      expect(text.join()).not.toContain("{http");
+      expect(jump(container)!.textContent).toBe("Review 41 more warnings");
+      expect(more(container)!.children).toHaveLength(41);
+      expect(more(container)!.lastElementChild!.textContent).toBe("Orders: Sheet protection is not imported or included in downloads.");
     });
   });
 
@@ -205,7 +229,7 @@ describe("Excel import preview findings (#778)", () => {
       expect(Array.from(problems.children, item => item.textContent)).toEqual([`${blocking.location}: ${blocking.message}`, "Orders!A1: Header needed."]);
       expect(problems.closest("details")).toBeNull();
       expect(container.querySelector(".ts-dialog-scroll")!.firstElementChild!.contains(problems)).toBe(true);
-      expect(precedes(problems, jump(container)!)).toBe(true);
+      expect(precedes(problems, warnings(container)!)).toBe(true);
       expect(warnings(container)!.children).toHaveLength(1);
     });
   });
@@ -235,8 +259,22 @@ describe("Excel import preview findings (#778)", () => {
       expect(risk.textContent).toBe("2 formulas kept Excel’s last value and won’t recalculate. Downloads write the value, not the formula. Saving to the original Excel file is checked separately.");
       expect(precedes(risk, container.querySelector(".ts-import-columns")!)).toBe(true);
       expect(Array.from(warnings(container)!.children, item => item.textContent)).toEqual(["B2", "B9"].map(cell =>
-        `Orders!${cell}: Tachiko kept the value Excel last calculated for =TODAY(). It is a plain value now: it will not recalculate, and downloads write the value, not the formula.`));
+        `Orders!${cell}: Tachiko kept the value Excel last calculated for =TODAY(). It is a plain value now: it will not recalculate, and downloads write the value, not the formula. Importing does not change the original Excel file.`));
     });
+  });
+
+  it("names the cell of a formula Work kept as a value only after import", async () => {
+    const late = finding("unsupported_formula_kept_value", "Orders!D2",
+      kept("D2").message.replace("=TODAY()", '=IF(B2="","",B2*C2)').replace("writes the value. ", "writes the value. formula operands are incompatible with the selected import field types. "),
+      { category: "lossy_on_export" });
+    await withReview([late, unknown], async container => {
+      await act(async () => container.querySelector<HTMLElement>("#ts-tab-interop")!.click());
+      const region = container.querySelector('[aria-label="Import & export changes and warnings"]')!;
+      expect(Array.from(region.querySelectorAll("li"), item => item.textContent)).toEqual([
+        'Export limitations: Orders!D2: Tachiko kept the value Excel last calculated for =IF(B2="","",B2*C2). It is a plain value now: it will not recalculate, and downloads write the value, not the formula. Importing does not change the original Excel file.',
+        "Unsupported — disabled: Something new was not kept.",
+      ]);
+    }, true);
   });
 });
 
