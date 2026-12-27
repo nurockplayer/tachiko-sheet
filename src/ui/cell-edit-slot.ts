@@ -1,6 +1,6 @@
 import type { CellEdit, FieldTarget } from "../contracts.js";
 import { FORMULA_BAR_GUIDANCE } from "./clipboard.js";
-import { scalarEditOf, seedTextOf } from "./field-display.js";
+import { parseBooleanDraft, scalarEditOf, seedTextOf } from "./field-display.js";
 import { fieldForColumn, rowEntity, type TableColumn, type TableRow } from "./projection-access.js";
 import { supportsOptional } from "./column-requiredness.js";
 
@@ -88,6 +88,20 @@ export function emptyCellEdit(slot: CellEditSlot): CellEdit | null {
   }
   if (!supportsOptional(slot.kind) && slot.kind !== "auto") throw new CellClearRefusal("This column cannot be cleared here.");
   return { target: slot.target, input: { kind: "clear" } };
+}
+
+/** A retained result starts as a scalar in the bar. Only an explicit formula replaces it with a calculation. */
+export function retainedValueEdit(slot: CellEditSlot, typed: string): CellEdit["input"] | string {
+  if (typed === "") {
+    try { return emptyCellEdit(slot)!.input; }
+    catch (error) {
+      if (error instanceof CellClearRefusal) return error.message;
+      throw error;
+    }
+  }
+  if (slot.kind !== "boolean") return scalarEditOf(slot.kind, typed);
+  const value = parseBooleanDraft(typed);
+  return value === null ? "Enter true or false for this boolean cell." : { kind: "boolean", value };
 }
 
 export function completionFor(typed: string, values: string[]): string | null {

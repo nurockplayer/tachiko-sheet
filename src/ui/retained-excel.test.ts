@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { FidelityFinding, ImportedWorkbook, SourceWorkbook } from "../contracts.js";
 import { confirmHistoryCommand, confirmScalarHistory, historyAfterImport, observeLocalHistory } from "../application/local-history.js";
 import { entityA, entityB, makeProps, makeView } from "./sheet-shell.test.fixtures.js";
@@ -47,6 +47,46 @@ describe("retained Excel results", () => {
       expect(document.activeElement).toBe(cell(entityA));
       expect(container.textContent).toContain('=IF(B2="","",B2*C2)');
       expect(container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')!.value).toBe("5");
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+
+  it("keeps scalar edits scalar and shows the warning through refusal and cancellation", async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const { imported, source, view } = fixture();
+    const onCommit = vi.fn(async () => ({ accepted: false as const, message: "Refused" }));
+    const onEditCells = vi.fn(async () => ({ kind: "refused" as const, message: "Refused" }));
+    view.table.columns[1]!.required = false;
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      const localHistory = historyAfterImport(imported, source);
+      await act(async () => root.render(createElement(SheetShell, makeProps({ view, localHistory, onCommit, onEditCells }))));
+      const target = { entity: entityA, field: "c-impact" };
+      const cell = container.querySelector<HTMLElement>(`td[data-work-entity="${entityA}"][data-work-field="c-impact"]`)!;
+      await act(async () => cell.focus());
+      const input = container.querySelector<HTMLInputElement>('[data-testid="formula-bar-input"]')!;
+      const enter = async (value: string, key = "Enter") => {
+        await act(async () => {
+          input.focus();
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+        expect(cell.getAttribute("aria-description")).toContain("not recalculate");
+      };
+      await enter("55", "Escape");
+      expect(onCommit).not.toHaveBeenCalled();
+      expect(input.value).toBe("5");
+      await enter("55");
+      expect(onCommit).toHaveBeenLastCalledWith(expect.anything(), target, { kind: "number", input: "55" });
+      await enter("");
+      expect(onEditCells).toHaveBeenCalledWith(expect.anything(), [{ target, input: { kind: "clear" } }]);
+      await enter("=1+2");
+      expect(onCommit).toHaveBeenLastCalledWith(expect.anything(), target, { kind: "formula", source: "1+2" });
     } finally {
       await act(async () => root.unmount());
       container.remove();
