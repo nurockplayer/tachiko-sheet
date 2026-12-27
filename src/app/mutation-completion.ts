@@ -169,7 +169,7 @@ export function createMutationCompletion(port: MutationCompletionPort) {
         port.endInitial(command.witness.occurrence);
         const next = await port.readView();
         const results = await port.readResults(next);
-        port.installHistory(confirmScalarHistory(before.history, next, confirmed.publication, true));
+        port.installHistory(confirmScalarHistory(before.history, next, confirmed.publication, true, before.view));
         port.installView(next);
         port.installResults(results);
         port.clearPreview();
@@ -181,7 +181,7 @@ export function createMutationCompletion(port: MutationCompletionPort) {
         const next = confirmed.view;
         port.acceptPublication?.(confirmed.publication);
         published = true;
-        if (command.recordHistory) port.installHistory(confirmScalarHistory(before.history, next, confirmed.publication, true));
+        port.installHistory(confirmScalarHistory(before.history, next, confirmed.publication, command.recordHistory, before.view));
         port.clearResults();
         port.endInitial(command.witness.occurrence);
         port.installView(next);
@@ -195,7 +195,7 @@ export function createMutationCompletion(port: MutationCompletionPort) {
         const history = port.state().history;
         port.installHistory(command.kind === "history"
           ? confirmHistoryCommand(history, confirmed.view, confirmed.publication, command.direction, command.continuingGroup)
-          : confirmScalarHistory(history, confirmed.view, confirmed.publication, true));
+          : confirmScalarHistory(history, confirmed.view, confirmed.publication, true, before.view));
         // Undo/Redo may legitimately remove or restore a saved definition.
         // readResults reads the authoritative complete post-history inventory.
         await observePublication(confirmed.view, command.kind === "history" ? null : prior, command.witness.occurrence);

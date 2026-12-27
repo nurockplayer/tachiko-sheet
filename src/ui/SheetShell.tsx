@@ -50,6 +50,7 @@ import type {
 import type { InterfaceProfileV1 } from "../application/interface-profile-contract.js";
 import { LOCAL_RUNTIME_RELOAD_REQUIRED_MESSAGE, reportPresentationTextLimitViolation, savedCopiesAreVisible } from "../contracts.js";
 import { EDIT_CELLS_MAX, cutBlockRefusal, cutValueEdits, ClipboardRefusal, decodeTsv, encodeTsv, NATIVE_INSERTION_LIMIT_MESSAGE, pasteRefusal, rectangle, routePaste, stepAddress, transposeClipboardRows, type CellAddress, type CellRectangle } from "./clipboard.js";
+import { RETAINED_REASON, retainedGrid, RetainedExcelNotice } from "./RetainedExcelNotice.js";
 import { SelectionStatisticsBar } from "./SelectionStatisticsBar.js";
 import { selectionStatisticsRange } from "./selection-statistics.js";
 import type { SelectionStatisticsRange } from "../../public/core-kit/runtime/protocol.js";
@@ -1246,6 +1247,8 @@ export function SheetShell(props: SheetShellProps) {
     const [entity, field] = focusedKey?.split("\u0000") ?? [];
     return entity && field ? { entity, field } : null;
   }, [focusedKey]);
+  const retained = useMemo(() => retainedGrid(localHistory, view, rowIndexByEntity, columns),
+    [localHistory, view, rowIndexByEntity, columns]);
   const focusedEntity = focusedPosition?.entity;
   const focusedEntityVisible = Boolean(focusedEntity && (focusedEntity === DRAFT_ROW
     ? hasDraftRow
@@ -1352,7 +1355,9 @@ export function SheetShell(props: SheetShellProps) {
   const renderedText = renderedFormulas?.witness === witness && renderedFormulas.geometry === formulaGeometry
     ? renderedFormulas.sources.get(formulaKey) : undefined;
   const formulaText = enteredText ?? (showA1 ? renderedText : projectedFormulaState.source);
-  const formulaState = { ...projectedFormulaState, source: formulaText ?? "" };
+  const retainedTarget = retained?.byKey.get(formulaKey);
+  const retainedValue = retainedTarget && fieldForColumn(storedRowFor(retainedTarget.entity)!, retainedTarget.field);
+  const formulaState = { ...projectedFormulaState, source: retainedValue ? seedTextOf(retainedValue) : formulaText ?? "" };
   // A changed, identity-bound draft is unapplied user input: it blocks the same
   // operations as an open cell editor instead of silently vanishing with a new
   // revision. An unchanged bar value is only a selection, not a draft.
@@ -6512,6 +6517,11 @@ export function SheetShell(props: SheetShellProps) {
               onChange={changeFormulaDraft}
               onKeyDown={onFormulaKeyDown}
             />
+            {retained && <RetainedExcelNotice grid={retained} focusedKey={focusedKey}
+              disabled={controlsLocked || historyInteractionLocked} onSelect={({ entity, field }) => {
+                setCellSelection(null);
+                focusCell(entity, field);
+              }} />}
             {rowError?.aboveGrid ? <p className="ts-dialog-error ts-row-error" role="alert">{rowError.message}</p> : null}
             <div className="ts-grid-scroll" ref={gridScrollRef} tabIndex={onSetTableVisibility && (!displayRows.length || !columns.length) ? -1 : undefined} onKeyDown={event => { if (event.target === event.currentTarget) visibilityShortcut(event, null); }} onWheelCapture={cancelPasteReveal} onTouchMoveCapture={cancelPasteReveal} onScroll={() => { if (gridWindowed) onGridScroll(); schedulePasteReveal(); repositionOpenColumnMenu(); }}>
               {/* React removes old keyed rows/spacers before adding their replacements.
@@ -6900,6 +6910,8 @@ export function SheetShell(props: SheetShellProps) {
     if (frozenColumnClass(column.id)) classes.push("ts-frozen-first-column");
     if (display.calculationFailed) classes.push("ts-cell--calc-failed");
     if (formulaCell) classes.push("ts-cell--formula");
+    const marked = retained?.byKey.has(key);
+    if (marked) classes.push("ts-cell--retained-excel");
     const coordinate = { row: rowIndexByEntity.get(entity) ?? -1, column: columnIndex };
     const rangeSelected = !draft && selectionRectangle && coordinate.row >= selectionRectangle.top && coordinate.row <= selectionRectangle.bottom && coordinate.column >= selectionRectangle.left && coordinate.column <= selectionRectangle.right;
     // Highlight the same stored rows Work resolves when the formula is applied.
@@ -6938,7 +6950,7 @@ export function SheetShell(props: SheetShellProps) {
         data-address={worksheet ? `${a1ColumnLetter(sheetColumnIndex)}${referencedRow}` : undefined}
         data-entry-field={draft ? column.id : undefined}
         aria-label={draft ? `New row ${column.display_name} (${column.field_type === "boolean" ? "Yes/No" : column.field_type === "number" ? "Number" : column.field_type === "date" ? "Date" : "Text"})` : undefined}
-        aria-description={draft ? undefined : display.description}
+        aria-description={draft ? undefined : marked ? [RETAINED_REASON, display.description].join(" ").trim() : display.description}
         aria-invalid={draft && !rowError?.missing && rowError?.fields?.includes(column.id) ? true : undefined}
         aria-describedby={draft && rowError?.fields?.includes(column.id) ? editing ? "ts-row-error" : `ts-draft-message-${column.id}` : undefined}
         data-work-occurrence={view.occurrence}
@@ -6951,7 +6963,7 @@ export function SheetShell(props: SheetShellProps) {
         tabIndex={focusedKey === key || (!focusedEntityVisible && isFirstCell(entity, column)) ? 0 : -1}
         aria-selected={Boolean(rangeSelected) || (!selectionRectangle && focusedKey === key)}
         aria-readonly={!editable}
-        title={display.title === display.description ? undefined : display.title ?? undefined}
+        title={marked ? [RETAINED_REASON, display.title].join(" ").trim() : display.title === display.description ? undefined : display.title ?? undefined}
         onMouseDown={(event) => {
           // A press inside the cell's own editor belongs to that editor: its
           // native caret placement must survive, and it inserts no reference.

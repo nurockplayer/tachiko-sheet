@@ -7,6 +7,8 @@ import { startDesignerWorker } from "../../public/core-kit/runtime/worker-runtim
 import * as kit from "../../public/core-kit/experimental-client.js";
 import { adaptWorkerCapacityReplies } from "../core-loader.js";
 import { importRefusalMessage } from "../ui/import-suggestions.js";
+import { confirmHistoryCommand, confirmScalarHistory, historyAfterImport } from "../application/local-history.js";
+import type { ConfirmedPublication } from "../contracts.js";
 import { createSheetRuntime } from "./session.js";
 
 // Keep the actual public worker protocol, importer and WASM; only the Worker
@@ -40,13 +42,13 @@ const options = { delimiter: ",", header: true };
 const selection = { column_types: [["text", "number", "number"]] as ("text" | "number")[][], extra_columns: [[]] };
 
 /** `formula` makes B2 a formula; `excel` adds the row `spans` Excel writes; `unpacked` is over 8 MiB unpacked. */
-function largeXlsx(rows: number, columns: number, variant: "plain" | "formula" | "excel" | "unpacked" = "plain") {
+function largeXlsx(rows: number, columns: number, variant: "plain" | "formula" | "cached" | "excel" | "unpacked" = "plain") {
   const oracle = fileURLToPath(new URL("../../acceptance/mixed-import/oracle.py", import.meta.url));
   const bytes = execFileSync("python3", ["-c", `
 import io, runpy, sys, zipfile
 oracle = runpy.run_path(sys.argv[1])
 data = oracle["xlsx_bytes"](oracle["values"](int(sys.argv[2]), int(sys.argv[3])))
-change = {"formula": (b'<c r="B2" t="n"><v>', b'<c r="B2" t="n"><f>0+1</f><v>'), "excel": (b'<row ', b'<row spans="1:%d" ' % int(sys.argv[3])),
+change = {"cached": (b'<c r="B2" t="n"><v>', b'<c r="B2" t="n"><f>IF(B3="","",B3*2)</f><v>'), "formula": (b'<c r="B2" t="n"><v>', b'<c r="B2" t="n"><f>0+1</f><v>'), "excel": (b'<row ', b'<row spans="1:%d" ' % int(sys.argv[3])),
   "unpacked": (b'<sheetData>', b' ' * (9 << 20) + b'<sheetData>')}.get(sys.argv[4])
 if change:
   source, output = zipfile.ZipFile(io.BytesIO(data)), io.BytesIO()
@@ -60,6 +62,48 @@ sys.stdout.buffer.write(data)
 }
 
 describe("working-size imported sessions with the vendored kit", () => {
+  it("checks same-value publication for a retained Excel result", async () => {
+    const client = await realClient();
+    const runtime = createSheetRuntime(async () => ({ ...kit, createExperimentalDesignerClient: () => client }));
+    try {
+      const bytes = largeXlsx(2, 2, "cached");
+      const source = await runtime.inspectSpreadsheet(bytes, "xlsx", options);
+      const imported = await runtime.importSpreadsheet(bytes, "xlsx", options, { column_types: [["text", "number"]], extra_columns: [[]] });
+      const target = imported.view.table.rows[0]!.fields[1]!.target;
+      expect(imported.ledger).toContainEqual(expect.objectContaining({ location: "Mixed!B2", code: "unsupported_formula_kept_value" }));
+      await expect(runtime.editConfirmed(imported.view, target, { kind: "number", input: "1" })).rejects.toThrow("nothing was published");
+      const key = imported.view.table.collection.key;
+      let history = historyAfterImport(imported, source);
+      let current = imported.view;
+      expect(history.retainedExcel?.cells).toEqual([{ ...target, schema: current.table.collection.id, formula: '=IF(B3="","",B3*2)' }]);
+      function publish({ view, publication }: ConfirmedPublication, count: number) {
+        history = confirmScalarHistory(history, view, publication, true, current);
+        current = view;
+        expect(history.retainedExcel?.cells).toHaveLength(count);
+      }
+      async function move(direction: "undo" | "redo", count: number) {
+        const { view, publication } = await runtime.trackerHistory(current, direction);
+        history = confirmHistoryCommand(history, view, publication, direction);
+        current = view;
+        expect(history.retainedExcel?.cells).toHaveLength(count);
+      }
+      publish(await runtime.setCellStyle(current, key, { entities: [target.entity] }, [target.field], [{ kind: "bold", value: true }]), 1);
+      const pasted = await runtime.pasteCells(current, key, target.entity, target.field, [["1"], ["12"]]);
+      expect(pasted.publication.fields).toEqual([current.table.rows[1]!.fields[1]!.target]);
+      publish(pasted, 1);
+      publish(await runtime.editConfirmed(current, target, { kind: "number", input: "55" }), 0);
+      await move("undo", 1);
+      await move("redo", 0);
+      await move("undo", 1);
+      publish(await runtime.editCells(current, [{ target, input: { kind: "clear" } }]), 0);
+      await move("undo", 1);
+      publish(await runtime.pasteCells(current, key, target.entity, target.field, [["55"]]), 0);
+      await move("undo", 1);
+      publish(await runtime.editConfirmed(current, target, { kind: "formula", source: "1+0" }), 0);
+      await move("undo", 1);
+    } finally { client.close(); }
+  });
+
   it.each([[20_000, 3], [20_001, 2]])("inspects a plain XLSX with %i rows and %i columns", async (rows, columns) => {
     const client = await realClient();
     const runtime = createSheetRuntime(async () => ({ ...kit, createExperimentalDesignerClient: () => client }));

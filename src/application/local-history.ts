@@ -1,5 +1,6 @@
 import type { PublicationProjection } from "../../public/core-kit/experimental-client.js";
-import type { WorkbookView } from "../contracts.js";
+import { retainedAtImport, survivingMarks, type RetainedExcel } from "./retained-excel.js";
+import type { ImportedWorkbook, SourceWorkbook, WorkbookView } from "../contracts.js";
 
 export const KNOWN_HISTORY_LIMIT = 64;
 
@@ -11,12 +12,17 @@ type HistoryStep = "work" | number | ViewHistoryChange;
 export interface LocalHistorySnapshot {
   occurrence: string | null;
   revision: string | null;
+  retainedExcel?: RetainedExcel;
   undo: readonly HistoryStep[];
   redo: readonly HistoryStep[];
 }
 
 export function emptyLocalHistory(view?: WorkbookView | null): LocalHistorySnapshot {
   return { occurrence: view?.occurrence ?? null, revision: view?.revision ?? null, undo: [], redo: [] };
+}
+
+export function historyAfterImport(imported: ImportedWorkbook, source: SourceWorkbook): LocalHistorySnapshot {
+  return { ...emptyLocalHistory(imported.view), retainedExcel: retainedAtImport(imported, source) };
 }
 
 export function recordViewHistory(current: LocalHistorySnapshot, change: ViewHistoryChange): LocalHistorySnapshot {
@@ -71,14 +77,22 @@ export function confirmScalarHistory(
   view: WorkbookView,
   publication: PublicationProjection,
   admitted: boolean,
+  before: WorkbookView | null = null,
 ): LocalHistorySnapshot {
-  if (!sameOccurrencePublication(current, view, publication) || !admitted) return emptyLocalHistory(view);
+  if (!sameOccurrencePublication(current, view, publication)) return emptyLocalHistory(view);
+  const retained = current.retainedExcel;
+  const marks = retained && {
+    ...retained, cells: survivingMarks(retained.cells, before, view),
+    undo: admitted ? [...retained.undo, retained.cells].slice(-KNOWN_HISTORY_LIMIT) : [], redo: [],
+  };
+  if (!admitted) return { ...emptyLocalHistory(view), retainedExcel: marks };
   // Once Work evicts its oldest step, the timeline cannot cross that step.
   const atCapacity = current.undo.reduce<number>((count, step) => count + workHistoryStepCount(step), 0) === KNOWN_HISTORY_LIMIT;
   const undo = atCapacity ? current.undo.slice(current.undo.findIndex(step => workHistoryStepCount(step) > 0) + 1) : current.undo;
   return {
     occurrence: view.occurrence,
     revision: view.revision,
+    ...(marks && { retainedExcel: marks }),
     undo: [...undo, "work"],
     redo: [],
   };
@@ -93,5 +107,13 @@ export function confirmHistoryCommand(
 ): LocalHistorySnapshot {
   if (!sameOccurrencePublication(current, view, publication)) return emptyLocalHistory(view);
   const moved = { ...moveHistoryStep(current, direction), revision: view.revision };
+  const retained = current.retainedExcel;
+  if (retained) {
+    const opposite = direction === "undo" ? "redo" : "undo";
+    moved.retainedExcel = {
+      ...retained, cells: retained[direction].at(-1)!,
+      [direction]: retained[direction].slice(0, -1), [opposite]: [...retained[opposite], retained.cells],
+    };
+  }
   return continuingGroup ? groupLatestWorkSteps(moved, direction === "undo" ? "redo" : "undo") : moved;
 }
