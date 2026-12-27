@@ -3,16 +3,18 @@
   "qualificationStatus": "qualified producer pin; product acceptance separate",
   "defaultKit": "public/core-kit",
   "sourceRepository": "nurockplayer/tachiko-work",
-  "sourceCommit": "64f201e24214a8067655fdbfcc2a5a37d3b317d0",
+  "sourceCommit": "a98329572cdbba93a27777ef77d9c1b90c3a6a88",
+  "archiveUrl": "https://github.com/nurockplayer/tachiko-work/releases/download/core-kit-a98329572cdbba93a27777ef77d9c1b90c3a6a88/tachiko-core-kit-a98329572cdbba93a27777ef77d9c1b90c3a6a88.tar.gz",
+  "archiveSha256": "34d16b71064bfd419e74a5ea79a6df3c561ef64749ee32de4b25c9b427f4dff9",
   "artifactManifest": "public/core-kit/artifact-manifest.json",
-  "artifactManifestSha256": "e9ed186683b1cdc34c84bb83c91b8855c0c307ab0d9e7a3a591780057840b6f7",
+  "artifactManifestSha256": "456e46be357c20b472298f86170b7d0997ef7141a67df9f245e92df4d4487d2a",
   "entry": "experimental-client.js",
   "playwrightVersion": "1.62.1",
-  "qualificationHandback": "https://github.com/nurockplayer/tachiko-sheet/commit/048fa02815500c9bc2c5cdb67203dfd0549e2610",
+  "qualificationHandback": "https://github.com/nurockplayer/tachiko-work/releases/tag/core-kit-a98329572cdbba93a27777ef77d9c1b90c3a6a88",
   "qualificationArtifactReview": {
-    "sourceCommit": "64f201e24214a8067655fdbfcc2a5a37d3b317d0",
-    "artifactManifestSha256": "e9ed186683b1cdc34c84bb83c91b8855c0c307ab0d9e7a3a591780057840b6f7",
-    "url": "https://github.com/nurockplayer/tachiko-sheet/commit/048fa02815500c9bc2c5cdb67203dfd0549e2610"
+    "sourceCommit": "a98329572cdbba93a27777ef77d9c1b90c3a6a88",
+    "artifactManifestSha256": "456e46be357c20b472298f86170b7d0997ef7141a67df9f245e92df4d4487d2a",
+    "url": "https://github.com/nurockplayer/tachiko-work/releases/tag/core-kit-a98329572cdbba93a27777ef77d9c1b90c3a6a88"
   },
-  "notes": "Re-pin to Work 64f201e2 (XLSX times, finite lookups, invoice headers and 20,000-row plain lists). Two clean detached exports matched byte for byte. Product acceptance and independent PR review remain separate."
+  "notes": "Work's immutable CI-built snapshot at a9832957 replaces the prior snapshot. The release receipt binds this manifest to Work main CI run 49024840471. Sheet product acceptance and independent PR review remain separate."
 }
