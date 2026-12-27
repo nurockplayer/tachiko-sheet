@@ -1,6 +1,7 @@
 import { useRef, type ReactNode } from "react";
 import type { FidelityFinding } from "../../public/core-kit/runtime/interop-protocol.js";
 import { findingCount, findingMessage, importWarningText, isInertExcelMetadata, isKeptFormulaValue, worksheetLossText } from "./interop-copy.js";
+import "./import-findings.css";
 
 const INFORMATIONAL_FINDINGS = new Set<string>(["native_equivalent", "preserved_readable"]);
 
