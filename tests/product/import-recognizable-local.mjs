@@ -55,6 +55,8 @@ parts = {
 if options.get("excelMetadata"):
     book = "xl/workbook.xml"
     sheet = "xl/worksheets/sheet1.xml"
+    if options.get("cachedFormula"):
+        parts[sheet] = parts[sheet].replace('<c r="B2" t="str"><v>1</v></c>', '<c r="B2"><v>1</v></c>').replace('<c r="C2" t="str"><v>10</v></c>', '<c r="C2"><v>10</v></c>').replace('<c r="D2" t="str"><v>10</v></c>', '<c r="D2"><f>IF(B2="","",B2*C2)</f><v>10</v></c>')
     parts[book] = parts[book].replace("<sheets>", '<fileVersion appName="xl"/><workbookPr/><bookViews><workbookView/></bookViews><sheets>').replace("</workbook>", '<calcPr calcId="124519"/></workbook>')
     parts[sheet] = parts[sheet].replace("<sheetData>", '<sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><sheetData>').replace("<row ", '<row spans="1:2" ')
 with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -174,13 +176,32 @@ try {
     }
     assert.doesNotMatch(await review.innerText(), /}fileVersion|}sheetViews|row@spans/);
     const metadata = review.locator("details").filter({ hasText: "}fileVersion" });
-    await metadata.locator("summary").click();
+    await metadata.locator("summary").press("Enter");
     assert.match(await metadata.innerText(), /}sheetViews/);
     assert.match(await metadata.innerText(), /row@spans/);
     await review.getByRole("button", { name: "Import file", exact: true }).click();
     await ready(ordersPage);
     await ordersPage.getByRole("grid", { name: "Table", exact: true }).getByText("item 300", { exact: true }).waitFor();
     await ordersContext.close();
+
+    // The core may only identify a kept formula after the user confirms types.
+    const cached = writeXlsx(path.join(previewWork, "cached.xlsx"), "Orders", ["Item", "Qty", "Price", "Total"],
+      [["PEN", "1", "10", "10"]], { excelMetadata: true, cachedFormula: true });
+    const cachedContext = await browser.newContext();
+    await installDistRoutes(cachedContext, dist);
+    const cachedPage = await cachedContext.newPage();
+    await cachedPage.goto(LOCAL_ORIGIN);
+    await waitForColdHome(cachedPage);
+    await (await homeImportInput(cachedPage)).setInputFiles(cached);
+    await cachedPage.getByRole("dialog", { name: "Review import preview" }).getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(cachedPage);
+    await cachedPage.getByRole("tab", { name: "Import & export", exact: true }).click();
+    const warning = cachedPage.getByRole("region", { name: "Import & export changes and warnings" })
+      .getByRole("listitem").filter({ hasText: "Orders!D2" });
+    assert.equal(await warning.count(), 1, "kept value names the actual Excel cell");
+    assert.match(await warning.innerText(), /(?:not|n’t|n't) recalculate/i);
+    assert.match(await warning.innerText(), /IF\(B2/);
+    await cachedContext.close();
     console.log(JSON.stringify({ case: "#778 Excel preview shows data and types before scrolling", status: "PASS" }));
   } finally {
     await rm(previewWork, { recursive: true, force: true });
