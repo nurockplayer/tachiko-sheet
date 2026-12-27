@@ -52,6 +52,11 @@ parts = {
         body,
     ),
 }
+if options.get("excelMetadata"):
+    book = "xl/workbook.xml"
+    sheet = "xl/worksheets/sheet1.xml"
+    parts[book] = parts[book].replace("<sheets>", '<fileVersion appName="xl"/><workbookPr/><bookViews><workbookView/></bookViews><sheets>').replace("</workbook>", '<calcPr calcId="124519"/></workbook>')
+    parts[sheet] = parts[sheet].replace("<sheetData>", '<sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><sheetData>').replace("<row ", '<row spans="1:2" ')
 with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
     for name, content in sorted(parts.items()):
         entry = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
@@ -146,6 +151,41 @@ try {
 
   // #772: an Excel file with a declared column width and more rows than an
   // ordinary import takes still opens, and keeps the width.
+  // #778: Excel's repeated worksheet metadata must not bury the user's data.
+  const previewWork = await mkdtemp(path.join(tmpdir(), "tachiko-import-preview-"));
+  try {
+    const file = writeXlsx(path.join(previewWork, "orders.xlsx"), "Orders", ["Item", "Note"],
+      Array.from({ length: 300 }, (_, i) => [`item ${i + 1}`, "in stock"]), { excelMetadata: true });
+    const ordersContext = await browser.newContext({ viewport: { width: 1200, height: 700 } });
+    await installDistRoutes(ordersContext, dist);
+    const ordersPage = await ordersContext.newPage();
+    await ordersPage.goto(LOCAL_ORIGIN);
+    await waitForColdHome(ordersPage);
+    await (await homeImportInput(ordersPage)).setInputFiles(file);
+    const review = ordersPage.getByRole("dialog", { name: "Review import preview" });
+    await review.waitFor();
+    const first = review.getByRole("cell", { name: "item 1", exact: true });
+    const type = review.locator(".ts-import-column select").first();
+    for (const target of [first, type]) {
+      assert.ok(await target.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      }), "first data cell and column type are visible before scrolling");
+    }
+    assert.doesNotMatch(await review.innerText(), /}fileVersion|}sheetViews|row@spans/);
+    const metadata = review.locator("details").filter({ hasText: "}fileVersion" });
+    await metadata.locator("summary").click();
+    assert.match(await metadata.innerText(), /}sheetViews/);
+    assert.match(await metadata.innerText(), /row@spans/);
+    await review.getByRole("button", { name: "Import file", exact: true }).click();
+    await ready(ordersPage);
+    await ordersPage.getByRole("grid", { name: "Table", exact: true }).getByText("item 300", { exact: true }).waitFor();
+    await ordersContext.close();
+    console.log(JSON.stringify({ case: "#778 Excel preview shows data and types before scrolling", status: "PASS" }));
+  } finally {
+    await rm(previewWork, { recursive: true, force: true });
+  }
+
   // Work #638/#639: a sheet over the import limit is refused with its own
   // name and the limit, before any preview or work opens.
   const sizeWork = await mkdtemp(path.join(tmpdir(), "tachiko-import-size-"));
