@@ -241,6 +241,25 @@ try {
     await total.filter({ hasText: "55" }).waitFor();
     assert.doesNotMatch(await description(total), reason, "Redo removes it again");
     console.log(JSON.stringify({ case: "#773 retained value in the grid, edit and history", status: "PASS" }));
+    // After a local restart only historical findings are available. Never
+    // retarget one at a replaced cell, even if it once held the cached value.
+    const action = name => cachedPage.getByRole("button", { name, exact: true });
+    await action("Save a copy").click();
+    await cachedPage.getByRole("textbox", { name: "Copy name", exact: true }).fill("Kept results");
+    await action("Create copy").click();
+    await cachedPage.getByTestId("save-status").filter({ hasText: "Saved on this device" }).waitFor();
+    await cachedPage.reload();
+    await waitForColdHome(cachedPage);
+    await action("Open saved Kept results").click();
+    await ready(cachedPage);
+    assert.equal((await total.innerText()).trim(), "55");
+    assert.doesNotMatch(await description(total), reason, "a historical finding cannot mark the replacement");
+    const notice = cachedPage.locator(".ts-retained-excel");
+    assert.equal(await notice.count(), 1, "the saved copy discloses the historical Excel risk in Table");
+    assert.match(await notice.innerText(), /1 formula/i);
+    assert.match(await notice.innerText(), reason);
+    assert.equal(await action("Next retained Excel result").count(), 0);
+    console.log(JSON.stringify({ case: "#773 saved import history does not mark a replacement", status: "PASS" }));
     await cachedContext.close();
     console.log(JSON.stringify({ case: "#778 Excel preview shows data and types before scrolling", status: "PASS" }));
   } finally {
